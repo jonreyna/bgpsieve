@@ -1,0 +1,261 @@
+package irrd
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+)
+
+const maxHeaderLineBytes = 4096
+
+// NormalizeAddr parses addr ("host", "host:port", "2001:db8::1", "[::1]:43")
+// and returns a canonical "host:port" string defaulting to [DefaultPort] (43).
+func NormalizeAddr(addr string) (string, error) {
+
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", fmt.Errorf("%w: empty server address", ErrInvalidCommand)
+	}
+
+	if host, port, err := net.SplitHostPort(addr); err == nil {
+		if host == "" || port == "" {
+			return "", fmt.Errorf("%w: invalid address %q", ErrInvalidCommand, addr)
+		}
+
+		return net.JoinHostPort(host, port), nil
+	}
+
+	// Bracketed bare IPv6 literal without port (e.g. "[::1]").
+	if strings.HasPrefix(addr, "[") && strings.HasSuffix(addr, "]") {
+		inner := addr[1 : len(addr)-1]
+		if ip, err := netip.ParseAddr(inner); err == nil && ip.Zone() == "" {
+			return net.JoinHostPort(inner, DefaultPort), nil
+		}
+
+		return "", fmt.Errorf("%w: invalid bracketed address %q", ErrInvalidCommand, addr)
+	}
+
+	// Bare IPv6 address (e.g. "::1" or "2001:db8::1").
+	if ip, err := netip.ParseAddr(addr); err == nil {
+		if ip.Zone() != "" {
+			return "", fmt.Errorf("%w: zoned address not supported %q", ErrInvalidCommand, addr)
+		}
+
+		return net.JoinHostPort(addr, DefaultPort), nil
+	}
+
+	if strings.ContainsRune(addr, ':') {
+		return "", fmt.Errorf("%w: invalid address %q", ErrInvalidCommand, addr)
+	}
+
+	return net.JoinHostPort(addr, DefaultPort), nil
+}
+
+// CanonicalSources validates and normalizes an ordered list of IRRd source
+// names into a comma-separated string suitable for the !s command and pool
+// bucket keying. Source ordering is preserved because IRRd evaluates sources
+// in priority order.
+func CanonicalSources(sources []string) (string, error) {
+
+	if len(sources) == 0 {
+		return "", nil
+	}
+
+	var normalized []string
+	for _, entry := range sources {
+		for part := range strings.SplitSeq(entry, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+
+			if err := validateSourceToken(token); err != nil {
+				return "", err
+			}
+
+			normalized = append(normalized, strings.ToUpper(token))
+		}
+	}
+
+	return strings.Join(normalized, ","), nil
+}
+
+func validateSourceToken(token string) error {
+
+	for i := range len(token) {
+		ch := token[i]
+		if ch <= 0x20 || ch >= 0x7F {
+			return fmt.Errorf("%w: forbidden character in source %q", ErrInvalidSource, token)
+		}
+	}
+
+	return nil
+}
+
+func validateCommand(cmd string) error {
+
+	if cmd == "" {
+		return fmt.Errorf("%w: empty command", ErrInvalidCommand)
+	}
+
+	for i := range len(cmd) {
+		ch := cmd[i]
+		if ch < 0x20 || ch == 0x7F {
+			return fmt.Errorf("%w: control character 0x%02x in command", ErrInvalidCommand, ch)
+		}
+	}
+
+	return nil
+}
+
+func readLineBounded(br *bufio.Reader) (string, error) {
+
+	var buf []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(buf)+len(frag) > maxHeaderLineBytes {
+			return "", fmt.Errorf("%w: line exceeds %d bytes", ErrMalformedReply, maxHeaderLineBytes)
+		}
+
+		if err == nil {
+			var line string
+			if len(buf) == 0 {
+				line = string(frag)
+			} else {
+				buf = append(buf, frag...)
+				line = string(buf)
+			}
+
+			line = strings.TrimSuffix(line, "\n")
+			line = strings.TrimSuffix(line, "\r")
+			return line, nil
+		}
+
+		if errors.Is(err, bufio.ErrBufferFull) {
+			buf = append(buf, frag...)
+			continue
+		}
+
+		return "", err
+	}
+}
+
+func readResponse(br *bufio.Reader, maxPayloadBytes int) (Response, error) {
+
+	if maxPayloadBytes <= 0 {
+		maxPayloadBytes = DefaultMaxPayloadBytes
+	}
+
+	line, err := readLineBounded(br)
+	if err != nil {
+		return Response{}, err
+	}
+
+	if line == "" {
+		return Response{}, fmt.Errorf("%w: empty reply line", ErrMalformedReply)
+	}
+
+	switch line[0] {
+	case 'A':
+		return readAResponse(br, line[1:], maxPayloadBytes)
+
+	case 'C':
+		return Response{Code: 'C'}, nil
+
+	case 'D':
+		return Response{Code: 'D'}, nil
+
+	case 'E':
+		return Response{Code: 'E', Message: strings.TrimSpace(line[1:])}, nil
+
+	case 'F':
+		return Response{Code: 'F', Message: strings.TrimSpace(line[1:])}, nil
+
+	default:
+		return Response{}, fmt.Errorf("%w: unexpected code %q", ErrMalformedReply, line)
+	}
+}
+
+func readAResponse(br *bufio.Reader, lenStr string, maxPayloadBytes int) (Response, error) {
+
+	if lenStr == "" {
+		return Response{}, fmt.Errorf("%w: missing length in A reply", ErrMalformedReply)
+	}
+
+	for i := range len(lenStr) {
+		if lenStr[i] < '0' || lenStr[i] > '9' {
+			return Response{}, fmt.Errorf("%w: non-numeric length %q in A reply", ErrMalformedReply, lenStr)
+		}
+	}
+
+	declaredLen, err := strconv.ParseInt(lenStr, 10, 64)
+	if err != nil || declaredLen < 0 {
+		return Response{}, fmt.Errorf("%w: invalid length %q in A reply", ErrMalformedReply, lenStr)
+	}
+
+	if declaredLen > int64(maxPayloadBytes) {
+		return Response{}, fmt.Errorf("%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, declaredLen, maxPayloadBytes)
+	}
+
+	payloadLen := int(declaredLen)
+	var payload []byte
+	if payloadLen > 0 {
+		payload = make([]byte, payloadLen)
+		if _, err = io.ReadFull(io.LimitReader(br, declaredLen), payload); err != nil {
+			return Response{}, fmt.Errorf("read A payload (%d bytes): %w", payloadLen, err)
+		}
+	}
+
+	trailer, err := readLineBounded(br)
+	if err != nil {
+		return Response{}, fmt.Errorf("read A trailing status: %w", err)
+	}
+
+	if trailer == "" {
+		return Response{}, fmt.Errorf("%w: empty trailing status after A payload", ErrMalformedReply)
+	}
+
+	switch trailer[0] {
+	case 'C':
+		return Response{
+			Code:         'A',
+			Tokens:       tokenizePayload(payload),
+			PayloadBytes: payloadLen,
+		}, nil
+
+	case 'E', 'F':
+		return Response{
+			Code:         trailer[0],
+			PayloadBytes: payloadLen,
+			Message:      strings.TrimSpace(trailer[1:]),
+		}, nil
+
+	default:
+		return Response{}, fmt.Errorf("%w: unexpected trailing status %q after A payload", ErrMalformedReply, trailer)
+	}
+}
+
+func tokenizePayload(payload []byte) []string {
+
+	if len(payload) == 0 {
+		return nil
+	}
+
+	fields := bytes.Fields(payload)
+	if len(fields) == 0 {
+		return nil
+	}
+
+	tokens := make([]string, len(fields))
+	for i, f := range fields {
+		tokens[i] = string(f)
+	}
+
+	return tokens
+}
