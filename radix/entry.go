@@ -8,10 +8,15 @@ import "net/netip"
 // When IsAggregate is true, the entry matches prefixes covered by Prefix
 // whose mask length is within [AggregateLow, AggregateHi] inclusive.
 type Entry struct {
-	Prefix       netip.Prefix
-	IsAggregate  bool
+	// Prefix is the canonical masked IPv4 or IPv6 network prefix for this rule.
+	Prefix netip.Prefix
+	// IsAggregate reports whether this entry matches a prefix-length range
+	// [AggregateLow, AggregateHi] rather than matching Prefix exactly.
+	IsAggregate bool
+	// AggregateLow is the minimum matched mask length when IsAggregate is true.
 	AggregateLow uint8
-	AggregateHi  uint8
+	// AggregateHi is the maximum matched mask length when IsAggregate is true.
+	AggregateHi uint8
 }
 
 // Matches reports whether candidate prefix q is matched by e.
