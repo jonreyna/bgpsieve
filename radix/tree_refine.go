@@ -19,6 +19,7 @@ func (t *Tree) Refine(maxLen uint8) {
 }
 
 func refineNode(n *node, maxLen uint8) {
+
 	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	switch {
 	case !n.isGlue && nBits < maxLen:
@@ -37,6 +38,7 @@ func refineNode(n *node, maxLen uint8) {
 }
 
 func refineChildrenAfterGlue(n *node, maxLen uint8) {
+
 	if n.left != nil {
 		markGlueUpTo(n.left, maxLen)
 		refineNode(n.left, maxLen)
@@ -53,6 +55,7 @@ func refineChildrenAfterGlue(n *node, maxLen uint8) {
 // [Tree.Refine]), and covered descendants with mask length <= minLen are
 // marked as glue.
 func (t *Tree) RefineLow(minLen uint8) {
+
 	if t == nil || t.root == nil {
 		return
 	}
@@ -64,6 +67,7 @@ func (t *Tree) RefineLow(minLen uint8) {
 }
 
 func refineLowNode(n *node, minLen, maxBits uint8) {
+
 	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	switch {
 	case !n.isGlue && nBits <= minLen:
@@ -93,6 +97,7 @@ func refineLowNode(n *node, minLen, maxBits uint8) {
 }
 
 func markGlueUpTo(n *node, maxLen uint8) {
+
 	if uint8(n.prefix.Bits()) <= maxLen { //nolint:gosec // Masked prefix Bits is 0..128.
 		n.isGlue = true
 	}
@@ -143,6 +148,7 @@ var (
 // RFC 6598, RFC 5737, RFC 3849, RFC 9637, RFC 6890, loopback, link-local,
 // ULA, multicast, and reserved space).
 func IsBogon(p netip.Prefix) bool {
+
 	if !p.IsValid() {
 		return false
 	}
@@ -169,6 +175,7 @@ func IsBogon(p netip.Prefix) bool {
 // StripBogons should be called on a raw tree prior to [Tree.Refine],
 // [Tree.RefineLow], [Tree.Aggregate], or [Tree.HyperAggregate].
 func (t *Tree) StripBogons() int {
+
 	if t == nil || t.root == nil {
 		return 0
 	}

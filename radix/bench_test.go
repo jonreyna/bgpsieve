@@ -12,6 +12,7 @@ import (
 )
 
 func syntheticIPv4Prefixes(n int) []netip.Prefix {
+
 	out := make([]netip.Prefix, n)
 	var b [4]byte
 	for i := range n {
@@ -35,6 +36,7 @@ func syntheticIPv4Prefixes(n int) []netip.Prefix {
 }
 
 func syntheticIPv6Prefixes(n int) []netip.Prefix {
+
 	out := make([]netip.Prefix, n)
 	var b [16]byte
 	for i := range n {
@@ -47,6 +49,7 @@ func syntheticIPv6Prefixes(n int) []netip.Prefix {
 }
 
 func BenchmarkParsePrefix(b *testing.B) {
+
 	b.Run("IPv4_CIDR", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -74,6 +77,7 @@ func BenchmarkParsePrefix(b *testing.B) {
 }
 
 func BenchmarkRadixInsert(b *testing.B) {
+
 	for _, n := range []int{100, 10_000, 250_000} {
 		v4 := syntheticIPv4Prefixes(n)
 		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
@@ -100,6 +104,7 @@ func BenchmarkRadixInsert(b *testing.B) {
 }
 
 func BenchmarkRadixClone(b *testing.B) {
+
 	for _, n := range []int{1_000, 50_000, 250_000} {
 		tr := NewIPv4Tree()
 		for _, p := range syntheticIPv4Prefixes(n) {
@@ -118,6 +123,7 @@ func BenchmarkRadixClone(b *testing.B) {
 }
 
 func BenchmarkRadixAggregate(b *testing.B) {
+
 	for _, n := range []int{1_000, 50_000, 250_000} {
 		base := NewIPv4Tree()
 		for _, p := range syntheticIPv4Prefixes(n) {
@@ -136,6 +142,7 @@ func BenchmarkRadixAggregate(b *testing.B) {
 }
 
 func BenchmarkRadixHyperAggregate(b *testing.B) {
+
 	for _, n := range []int{1_000, 50_000, 250_000} {
 		base := NewIPv4Tree()
 		for _, p := range syntheticIPv4Prefixes(n) {
@@ -155,6 +162,7 @@ func BenchmarkRadixHyperAggregate(b *testing.B) {
 }
 
 func BenchmarkRadixRefine(b *testing.B) {
+
 	base := NewIPv4Tree()
 	for _, p := range syntheticIPv4Prefixes(50_000) {
 		base.Insert(p)

@@ -11,6 +11,7 @@ import (
 )
 
 func FuzzParsePrefix(f *testing.F) {
+
 	seeds := []string{
 		"192.0.2.0/24",
 		"10.11.12.13/24",
@@ -49,6 +50,7 @@ func FuzzParsePrefix(f *testing.F) {
 }
 
 func FuzzParsePrefixRange(f *testing.F) {
+
 	seeds := []string{
 		"10.0.0.0/22^24",
 		"10.0.0.0/22^23-24",
@@ -96,6 +98,7 @@ func FuzzParsePrefixRange(f *testing.F) {
 //     by at least one emitted supernet, no emitted Entry has IsAggregate set,
 //     and no emitted supernet is covered by another emitted supernet.
 func FuzzRadixAggregationInvariants(f *testing.F) {
+
 	f.Add(false, []byte{0x00, 0x04, 0x01, 0x04, 0x02, 0x04, 0x03, 0x04, 0x00, 0x02})
 	f.Add(false, []byte{0x00, 0x02, 0x00, 0x04, 0x10, 0x04, 0x20, 0x04, 0x30, 0x04})
 	f.Add(true, []byte{0x00, 0x02, 0x00, 0x03, 0x40, 0x03, 0x80, 0x03, 0xc0, 0x03})

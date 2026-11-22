@@ -10,6 +10,7 @@ import (
 )
 
 func BenchmarkSetAddAndIterate(b *testing.B) {
+
 	for _, n := range []int{100, 10_000, 100_000} {
 		asns := make([]ASN, n)
 		for i := range n {

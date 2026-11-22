@@ -11,6 +11,7 @@ import (
 )
 
 func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
+
 	t.Helper()
 	entries := collectEntries(agg)
 	origSet := make(map[netip.Prefix]struct{}, len(orig))
@@ -55,6 +56,7 @@ func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
 }
 
 func TestAggregateAllFiveBranches(t *testing.T) {
+
 	t.Parallel()
 
 	// Nil & empty safety.
@@ -251,6 +253,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 }
 
 func TestHyperAggregate(t *testing.T) {
+
 	t.Parallel()
 
 	// Active /22 + all 4 /24s (which creates son [24,24] during Aggregate)
@@ -278,6 +281,7 @@ func TestHyperAggregate(t *testing.T) {
 }
 
 func TestRefineAndRefineLow(t *testing.T) {
+
 	t.Parallel()
 
 	t.Run("refine_upper_only", func(t *testing.T) {

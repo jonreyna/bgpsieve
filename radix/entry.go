@@ -22,6 +22,7 @@ type Entry struct {
 // Both IPv4 and IPv6 prefixes are canonicalized via [netip.Prefix.Masked]
 // before comparison.
 func (e Entry) Matches(q netip.Prefix) bool {
+
 	if !e.Prefix.IsValid() || !q.IsValid() {
 		return false
 	}

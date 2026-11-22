@@ -50,6 +50,7 @@ type ASN uint32
 // AS0 (for example, BGP route origins or output AS-path filters) should check
 // a == 0 explicitly.
 func Parse(s string) (ASN, error) {
+
 	raw := s
 	if len(s) >= 2 && (s[0] == 'A' || s[0] == 'a') && (s[1] == 'S' || s[1] == 's') {
 		s = s[2:]
@@ -90,6 +91,7 @@ func (a ASN) FormatAsplain() string {
 // (<= 65535) are formatted as plain decimal ("20597"), and 32-bit ASNs
 // (> 65535) are formatted as "<high>.<low>" ("3.3", "4.0").
 func (a ASN) FormatAsdot() string {
+
 	if a <= maxASN16 {
 		return a.FormatAsplain()
 	}
@@ -138,6 +140,7 @@ func (a ASN) IsSpecial() bool {
 }
 
 func parseUint16Digits(s string) (uint16, error) {
+
 	if !isAllASCIIDigits(s) {
 		return 0, ErrInvalidASN
 	}
@@ -149,6 +152,7 @@ func parseUint16Digits(s string) (uint16, error) {
 }
 
 func isAllASCIIDigits(s string) bool {
+
 	if s == "" {
 		return false
 	}

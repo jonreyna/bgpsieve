@@ -19,6 +19,7 @@ func (t *Tree) Aggregate() {
 }
 
 func (t *Tree) aggregateNode(n *node) {
+
 	if n.left != nil {
 		t.aggregateNode(n.left)
 	}
@@ -58,6 +59,7 @@ func (t *Tree) aggregateNode(n *node) {
 }
 
 func (t *Tree) mergeExactChildren(n, l, r *node, nBits uint8) {
+
 	n.isAggregate = true
 	r.isGlue = true
 	l.isGlue = true
@@ -81,6 +83,7 @@ func (t *Tree) mergeExactChildren(n, l, r *node, nBits uint8) {
 }
 
 func (t *Tree) mergeAggregateChildren(n, l, r *node, nBits uint8) {
+
 	switch {
 	case n.isGlue:
 		r.isGlue = true
@@ -115,6 +118,7 @@ func (t *Tree) mergeAggregateChildren(n, l, r *node, nBits uint8) {
 }
 
 func (t *Tree) mergeNodeAndSon(n, aggChild, sonChild *node) {
+
 	if n.isGlue {
 		aggChild.isGlue = true
 		sonChild.isGlue = true
@@ -130,6 +134,7 @@ func (t *Tree) mergeNodeAndSon(n, aggChild, sonChild *node) {
 }
 
 func (t *Tree) newAggregateSon(parent *node, low, hi uint8) *node {
+
 	t.nodeCount++
 	return &node{
 		prefix:       parent.prefix,
@@ -155,6 +160,7 @@ func (t *Tree) HyperAggregate() {
 }
 
 func hyperAggregateNode(n *node) {
+
 	if !n.isGlue {
 		n.isAggregate = false
 		n.aggregateLow = 0
@@ -177,6 +183,7 @@ func hyperAggregateNode(n *node) {
 }
 
 func markSubtreeGlue(n *node) {
+
 	n.isGlue = true
 	markSonChainGlue(n.son)
 	if n.left != nil {

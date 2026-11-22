@@ -39,6 +39,7 @@ func NewSet() *Set {
 
 // Add inserts a into s. It returns true if a was not previously present.
 func (s *Set) Add(a ASN) bool {
+
 	hi := uint16(a >> 16)
 	lo := uint16(a & low16Mask)
 
@@ -62,6 +63,7 @@ func (s *Set) Add(a ASN) bool {
 
 // Delete removes a from s. It returns true if a was previously present.
 func (s *Set) Delete(a ASN) bool {
+
 	if s == nil || s.count == 0 {
 		return false
 	}
@@ -83,6 +85,7 @@ func (s *Set) Delete(a ASN) bool {
 
 // Contains reports whether a is present in s.
 func (s *Set) Contains(a ASN) bool {
+
 	if s == nil || s.count == 0 {
 		return false
 	}
@@ -111,6 +114,7 @@ func (s *Set) Empty() bool {
 // Clone returns an independent deep copy of s.
 // If s is nil, Clone returns nil.
 func (s *Set) Clone() *Set {
+
 	if s == nil {
 		return nil
 	}
@@ -128,6 +132,7 @@ func (s *Set) Clone() *Set {
 // All returns an iterator yielding every ASN in s in strictly ascending
 // numeric order.
 func (s *Set) All() iter.Seq[ASN] {
+
 	return func(yield func(ASN) bool) {
 		if s == nil || s.count == 0 {
 			return
@@ -157,6 +162,7 @@ func (s *Set) All() iter.Seq[ASN] {
 
 // Slice returns all ASNs in s in strictly ascending numeric order.
 func (s *Set) Slice() []ASN {
+
 	if s == nil || s.count == 0 {
 		return nil
 	}

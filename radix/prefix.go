@@ -24,6 +24,7 @@ import (
 // Standard valid CIDR strings take a zero-allocation fast path via
 // [netip.ParsePrefix].
 func ParsePrefix(s string, opts ParseOptions) (netip.Prefix, error) {
+
 	if p, err := netip.ParsePrefix(s); err == nil {
 		return p.Masked(), nil
 	}
@@ -60,6 +61,7 @@ func ParsePrefix(s string, opts ParseOptions) (netip.Prefix, error) {
 // (for example, 255.255.255.0 for a /24 or ffff:ffff:: for a /32).
 // It returns the zero [netip.Addr] if p is invalid.
 func PrefixMask(p netip.Prefix) netip.Addr {
+
 	if !p.IsValid() {
 		return netip.Addr{}
 	}
@@ -77,6 +79,7 @@ func PrefixMask(p netip.Prefix) netip.Addr {
 // prefix length (for example, 0.0.0.255 for a /24).
 // It returns the zero [netip.Addr] if p is invalid.
 func PrefixInverseMask(p netip.Prefix) netip.Addr {
+
 	if !p.IsValid() {
 		return netip.Addr{}
 	}
@@ -97,6 +100,7 @@ func PrefixInverseMask(p netip.Prefix) netip.Addr {
 }
 
 func fillMaskBytes(dst []byte, bits int) {
+
 	full := bits / 8
 	for i := range full {
 		dst[i] = 0xFF
@@ -107,6 +111,7 @@ func fillMaskBytes(dst []byte, bits int) {
 }
 
 func parseAddrFlexible(s string) (netip.Addr, bool) {
+
 	if addr, err := netip.ParseAddr(s); err == nil {
 		if addr.Zone() != "" {
 			return netip.Addr{}, false
@@ -120,6 +125,7 @@ func parseAddrFlexible(s string) (netip.Addr, bool) {
 }
 
 func parseIPv4DecimalOctets(s string) (netip.Addr, bool) {
+
 	var octets [4]byte
 	rest := s
 	for i := range 4 {
@@ -156,6 +162,7 @@ func parseIPv4DecimalOctets(s string) (netip.Addr, bool) {
 }
 
 func parseMaskLen(s string, maxBits int, compatClamp bool) (int, error) {
+
 	start := 0
 	if s[0] == '-' {
 		if !compatClamp || len(s) == 1 {

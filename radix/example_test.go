@@ -12,6 +12,7 @@ import (
 )
 
 func ExampleTree_Aggregate() {
+
 	tree := radix.NewIPv4Tree()
 	for _, s := range []string{"10.0.0.0/22", "10.0.0.0/24", "10.0.1.0/24"} {
 		tree.Insert(netip.MustParsePrefix(s))
@@ -34,6 +35,7 @@ func ExampleTree_Aggregate() {
 }
 
 func ExampleExpandRange() {
+
 	prefixes, err := radix.ExpandRange("198.51.100.0/24^25-26", radix.ParseOptions{}, 0, 1024)
 	if err != nil {
 		panic(err)

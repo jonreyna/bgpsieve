@@ -11,6 +11,7 @@ import (
 )
 
 func ExampleParse() {
+
 	a, err := asn.Parse("AS3.3")
 	if err != nil {
 		panic(err)
@@ -21,6 +22,7 @@ func ExampleParse() {
 }
 
 func ExampleSet() {
+
 	s := asn.NewSet()
 	s.Add(201499)
 	s.Add(20597)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSetBasicOperations(t *testing.T) {
+
 	t.Parallel()
 
 	var zeroSet Set
@@ -107,6 +108,7 @@ func TestSetBasicOperations(t *testing.T) {
 }
 
 func TestSetNilSafety(t *testing.T) {
+
 	t.Parallel()
 
 	var s *Set
@@ -134,6 +136,7 @@ func TestSetNilSafety(t *testing.T) {
 }
 
 func TestSetCloneIndependence(t *testing.T) {
+
 	t.Parallel()
 
 	orig := NewSet()

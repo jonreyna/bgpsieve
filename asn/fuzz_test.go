@@ -7,6 +7,7 @@ package asn
 import "testing"
 
 func FuzzParseASN(f *testing.F) {
+
 	seeds := []string{
 		"0",
 		"1",

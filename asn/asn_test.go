@@ -11,6 +11,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+
 	t.Parallel()
 
 	valid := []struct {
@@ -79,6 +80,8 @@ func TestParse(t *testing.T) {
 		"999999999999999999999",
 		"AS-ELTEL",
 		"0x10",
+		"AS１２３", // fullwidth UTF-8 digits
+		"١٢٣",   // Arabic-Indic UTF-8 digits
 	}
 
 	for _, in := range invalid {
@@ -96,6 +99,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestFormatting(t *testing.T) {
+
 	t.Parallel()
 
 	cases := []struct {
@@ -130,6 +134,7 @@ func TestFormatting(t *testing.T) {
 }
 
 func TestClassification(t *testing.T) {
+
 	t.Parallel()
 
 	cases := []struct {

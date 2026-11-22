@@ -12,6 +12,7 @@ import (
 )
 
 func mustPrefix(t *testing.T, s string) netip.Prefix {
+
 	t.Helper()
 	p, err := netip.ParsePrefix(s)
 	if err != nil {
@@ -29,6 +30,7 @@ func collectEntries(t *Tree) []Entry {
 }
 
 func TestParsePrefix(t *testing.T) {
+
 	t.Parallel()
 
 	strictCases := []struct {
@@ -125,6 +127,7 @@ func TestParsePrefix(t *testing.T) {
 }
 
 func TestPrefixMaskAndInverseMask(t *testing.T) {
+
 	t.Parallel()
 
 	if PrefixMask(netip.Prefix{}).IsValid() {
@@ -162,6 +165,7 @@ func TestPrefixMaskAndInverseMask(t *testing.T) {
 }
 
 func TestExpandRangeAndInsertRange(t *testing.T) {
+
 	t.Parallel()
 
 	// Single-length ^n (fixes C bgpq3 uninitialized max bug).
@@ -286,6 +290,7 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 }
 
 func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
+
 	t.Parallel()
 
 	// Nil-receiver safety.
@@ -447,6 +452,7 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 }
 
 func TestTreeIPv6Operations(t *testing.T) {
+
 	t.Parallel()
 
 	tree := NewIPv6Tree()
@@ -486,6 +492,7 @@ func TestTreeIPv6Operations(t *testing.T) {
 }
 
 func TestEntryMatches(t *testing.T) {
+
 	t.Parallel()
 
 	exact := Entry{Prefix: mustPrefix(t, "10.0.0.0/24")}
@@ -526,6 +533,7 @@ func TestEntryMatches(t *testing.T) {
 }
 
 func TestIsBogonAndStripBogons(t *testing.T) {
+
 	t.Parallel()
 
 	if IsBogon(netip.Prefix{}) {

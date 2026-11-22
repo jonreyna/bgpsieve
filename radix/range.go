@@ -27,6 +27,7 @@ const DefaultMaxExpandedPrefixes = 1 << 20 // 1,048,576 prefixes
 // returns [ErrRangeTooLarge] if it exceeds maxExpanded (or
 // [DefaultMaxExpandedPrefixes] when maxExpanded <= 0).
 func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]netip.Prefix, error) {
+
 	base, minLen, maxRangeLen, count, err := parseAndCountRange(s, opts, maxLen, maxExpanded)
 	if err != nil {
 		return nil, err
@@ -49,6 +50,7 @@ func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]
 // If the base prefix's address family does not match t, InsertRange returns
 // [ErrFamilyMismatch].
 func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded int) (int, error) {
+
 	base, minLen, maxRangeLen, count, err := parseAndCountRange(s, opts, maxLen, maxExpanded)
 	if err != nil {
 		return 0, err
@@ -70,6 +72,7 @@ func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded
 }
 
 func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) (netip.Prefix, uint8, uint8, int, error) {
+
 	prefixPart, rangePart, hasCaret := strings.Cut(s, "^")
 	if !hasCaret || prefixPart == "" || rangePart == "" {
 		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, s)
@@ -118,6 +121,7 @@ func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded i
 }
 
 func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8, uint8, error) {
+
 	switch spec {
 	case "+":
 		return baseBits, effectiveMax, nil
@@ -154,6 +158,7 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 }
 
 func parseRangeLength(s string) (uint8, error) {
+
 	if s == "" {
 		return 0, errors.New("empty range bound")
 	}
@@ -170,6 +175,7 @@ func parseRangeLength(s string) (uint8, error) {
 }
 
 func countRangeExpansion(baseBits, minLen, maxRangeLen uint8, limit int) (int, error) {
+
 	total := 0
 	for k := int(minLen); k <= int(maxRangeLen); k++ {
 		shift := k - int(baseBits)
@@ -186,6 +192,7 @@ func countRangeExpansion(baseBits, minLen, maxRangeLen uint8, limit int) (int, e
 }
 
 func emitSpecifics(p netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Prefix)) {
+
 	curBits := uint8(p.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	if curBits >= minLen {
 		emit(p)
@@ -202,6 +209,7 @@ func emitSpecifics(p netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Pr
 }
 
 func setBit(addr netip.Addr, bit1Based uint8) netip.Addr {
+
 	byteIdx := (bit1Based - 1) / 8
 	mask := byte(0x80 >> ((bit1Based - 1) % 8))
 	if addr.Is4() {
