@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: BSD-2-Clause
-// Copyright (c) 2007-2026 Alexandre Snarskii <snar@snar.spb.ru> (original bgpq3)
-// Copyright (c) 2026 Jon Reyna (Go port)
-
 package asn_test
 
 import (

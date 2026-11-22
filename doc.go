@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: BSD-2-Clause
-// Copyright (c) 2007-2026 Alexandre Snarskii <snar@snar.spb.ru> (original bgpq3)
-// Copyright (c) 2026 Jon Reyna (Go port)
-
 // Package bgpsieve generates BGP routing policy filters (prefix-lists, extended
 // access-lists, route-filters, route-filter-lists, AS-path filters, and AS-sets)
 // from Internet Routing Registry (IRR) data.
