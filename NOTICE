@@ -1,0 +1,29 @@
+bgpsieve
+Copyright (c) 2026 Jon Reyna
+
+This software is a derivative work and clean-room Go implementation based on
+bgpq3, originally designed, authored, and maintained by:
+
+  Alexandre Snarskii <snar@snar.spb.ru>
+  Copyright (c) 2007-2026 Alexandre Snarskii <snar@snar.spb.ru>
+  Original Homepage:   http://snar.spb.ru/prog/bgpq3/
+  Original Repository: https://github.com/snar/bgpq3
+  Upstream Reference:  bgpq3 v0.1.38 (commit 798970e174fdeb551396efd2d0d37f282e81d404)
+  License:             BSD 2-Clause ("Simplified" BSD License)
+
+Upstream bgpq3 Contributors
+===========================
+
+The design, vendor syntax specifications, and real-world IRR edge-case fixes
+preserved in bgpsieve also reflect years of contributions to upstream bgpq3
+documented in its CHANGES history, including work and reports by:
+
+  Job Snijders, Claudio Jeker, Denis Fondras, Peter Hessler, Michail Litvak,
+  Greg Hankins, Jochen Kornitzky, Mikhail A. Grishin, Tore Anderson,
+  Tom Eichhorn, Henrik Thostrup Jensen, Jay Ford, Brooks Swinnerton,
+  Antti Ristimäki, Tassos Chatzithomaoglou, Dmitry Tejblum, Sergey Gonchar,
+  Pavel Gulchouck, Martin J. Levy, Arnoud Vermeer, Eugene Demidov,
+  Alexander Shikoff, Alexandr Turovsky, Nikolay Shopik, Andreas Lundin,
+  Sergey Matveychuk, Kris O'Connell, Jiri Mikulas, Pedro Caetano,
+  Mansoor Ali Khan, Pier Carlo Chiodi, Alexander Wagberg, Mathias Wolkert,
+  Saku Ytti, Troy2914, mfisher128, and JKejsjwq.

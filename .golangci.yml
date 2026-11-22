@@ -1,0 +1,228 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  modules-download-mode: readonly
+
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/jonreyna/bgpsieve)
+
+linters:
+  default: none
+  enable:
+    # --- Correctness & Bug Prevention ---
+    - errcheck
+    - errorlint
+    - exhaustive
+    - fatcontext
+    - forcetypeassert
+    - govet
+    - ineffassign
+    - makezero
+    - nilerr
+    - nilnil
+    - noctx
+    - contextcheck
+    - bodyclose
+    - durationcheck
+    - staticcheck
+    - unused
+    - wastedassign
+    - copyloopvar
+    - intrange
+
+    # --- Security & Safety (Critical for HTTP Service & Wire Parser) ---
+    - gosec
+    - bidichk
+
+    # --- Performance & Allocation Discipline ---
+    - prealloc
+    - perfsprint
+    - unconvert
+    - gocritic
+
+    # --- Maintainability, Complexity & Clean Idiomatic Go ---
+    - cyclop
+    - gocognit
+    - nestif
+    - revive
+    - unparam
+    - usestdlibvars
+    - modernize
+    - nolintlint
+    - depguard
+
+    # --- Documentation & Godoc Hygiene ---
+    - godot
+    - misspell
+    - dupword
+
+    # --- Logging & Testing Best Practices ---
+    - sloglint
+    - thelper
+    - tparallel
+    - testpackage
+
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # run separately via standalone check to avoid noisy diffs
+
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+
+    exhaustive:
+      default-signifies-exhaustive: false
+      check:
+        - switch
+        - map
+
+    gosec:
+      excludes: []
+      config:
+        global:
+          audit: true
+
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+        - experimental
+        - opinionated
+      disabled-checks:
+        - unnamedResult
+
+    cyclop:
+      max-complexity: 18
+      package-average: 10.0
+
+    gocognit:
+      min-complexity: 20
+
+    nestif:
+      min-complexity: 5
+
+    revive:
+      enable-all-rules: false
+      rules:
+        - name: exported
+          arguments:
+            - checkPrivateReceivers
+            - sayRepetitiveInsteadOfStutters
+        - name: package-comments
+        - name: var-naming
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: empty-block
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: early-return
+        - name: defer
+        - name: atomic
+        - name: datarace
+
+    sloglint:
+      no-mixed-args: true
+      kv-only: false
+      attr-only: true
+      context: all
+      static-msg: true
+      key-naming-case: snake
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+    godot:
+      scope: declarations
+      capital: true
+
+    depguard:
+      rules:
+        core_stdlib_only:
+          files:
+            - "$all"
+            - "!**/cmd/**"
+            - "!**/internal/config/**"
+            - "!**/internal/httpapi/**"
+            - "!**/internal/obs/**"
+          allow:
+            - "$gostd"
+            - "github.com/jonreyna/bgpsieve"
+          deny:
+            - pkg: "math/rand$"
+              desc: "use math/rand/v2 instead"
+            - pkg: "io/ioutil"
+              desc: "deprecated; use io and os packages"
+            - pkg: "log$"
+              desc: "use log/slog instead of global log package"
+        modern_observability:
+          files:
+            - "$all"
+          deny:
+            - pkg: "gopkg.in/yaml.v3"
+              desc: "unmaintained upstream; use go.yaml.in/yaml/v3 instead"
+            - pkg: "github.com/go-kit/log"
+              desc: "use stdlib log/slog with obs.TraceContextHandler instead of go-kit/log"
+            - pkg: "github.com/go-kit/kit/log"
+              desc: "use stdlib log/slog instead of deprecated go-kit/kit/log"
+            - pkg: "github.com/go-kit/kit/tracing/opentracing"
+              desc: "use native OpenTelemetry middlewares (internal/obs) instead of legacy OpenTracing"
+            - pkg: "github.com/go-kit/kit/tracing/opencensus"
+              desc: "use native OpenTelemetry middlewares (internal/obs) instead of legacy OpenCensus"
+            - pkg: "go.opentelemetry.io/contrib/instrumentation/github.com/go-kit/kit/otelkit"
+              desc: "otelkit is deprecated and removed; use otelhttp + native Go kit OTel middlewares"
+
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+    rules:
+      # Relax complexity & certain rules inside tests, benchmarks, and fuzz targets.
+      - path: _test\.go
+        linters:
+          - cyclop
+          - gocognit
+          - nestif
+          - errcheck
+          - gosec
+          - forcetypeassert
+          - prealloc
+          - sloglint
+      # Allow white-box tests where internal tree/bitset invariants are checked directly.
+      - path: (radix|asn|irrd|format|expander)/.*_test\.go
+        linters:
+          - testpackage
+      # Allow radix.Aggregate's inherently branchy 5-case merge logic slightly higher complexity.
+      - path: radix/tree_aggregate\.go
+        linters:
+          - cyclop
+          - gocognit
+      # CLI main.go may call os.Exit and write to os.Stdout/os.Stderr.
+      - path: cmd/bgpsieve/
+        linters:
+          - sloglint

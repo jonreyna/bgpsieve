@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint & Static Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14
+          args: --build-tags=integration,live_irrd
+
+      - name: Verify go doc
+        run: |
+          set -euo pipefail
+          for pkg in $(go list ./...); do
+            go doc -all "${pkg}" >/dev/null
+          done
+
+      - name: Lint shell scripts
+        run: shellcheck scripts/*.sh
+
+  test:
+    name: Test (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.24", "stable"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go ${{ matrix.go }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit tests (race)
+        run: go test -race -count=3 -coverprofile=coverage.out ./...
+
+      - name: Integration tests (hermetic)
+        run: go test -tags=integration -race ./...
+
+  security:
+    name: Vulnerability & Deadcode Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Run deadcode
+        run: |
+          set -euo pipefail
+          if [[ -d cmd ]]; then
+            go run golang.org/x/tools/cmd/deadcode@latest ./...
+          else
+            echo "No cmd/ main packages yet; skipping deadcode check."
+          fi
+
+  c-oracle:
+    name: Reference C bgpq3 & Oracle Diff
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Build reference C bgpq3
+        run: ./scripts/build-c-bgpq3.sh .cache/bin/bgpq3
+
+      - name: Run C-oracle differential tests
+        run: |
+          set -euo pipefail
+          if [[ -d internal/oracle ]]; then
+            BGPQ3_BIN="${PWD}/.cache/bin/bgpq3" go test -race -v ./internal/oracle/...
+          else
+            echo "internal/oracle not yet implemented; reference C bgpq3 build verified."
+          fi
+
+  smoke-fuzz:
+    name: Smoke Fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Run 10s smoke fuzz on all fuzz targets
+        run: |
+          set -euo pipefail
+          found=0
+          for pkg in $(go list ./...); do
+            targets=$(go test -list='^Fuzz' "${pkg}" | grep '^Fuzz' || true)
+            for target in ${targets}; do
+              found=1
+              echo "Fuzzing ${pkg} :: ${target}"
+              go test -run=^$ -fuzz="^${target}$" -fuzztime=10s "${pkg}"
+            done
+          done
+          if [[ "${found}" -eq 0 ]]; then
+            echo "No fuzz targets defined yet."
+          fi
