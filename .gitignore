@@ -1,0 +1,28 @@
+# Build outputs & binaries
+/bin/
+/dist/
+/bgpsieve
+/bgpsieved
+
+# Local caches & C-oracle build artifacts
+/.cache/
+
+# Coverage & profiling outputs
+*.out
+*.prof
+*.test
+coverage.html
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local config overrides & secrets
+bgpsieved.yaml
+bgpsieved.yml
+.env
+.env.*
