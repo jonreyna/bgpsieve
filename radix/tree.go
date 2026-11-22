@@ -238,8 +238,10 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 			}
 
 			return candidateEntry(candidate)
+
 		case eb < curBits:
 			return candidateEntry(candidate)
+
 		default: // eb == curBits && eb < pBits
 			if !cur.isGlue {
 				candidate = cur
@@ -254,6 +256,7 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 
 // LookupExact searches t for an active entry whose prefix equals p exactly.
 func (t *Tree) LookupExact(p netip.Prefix) (Entry, bool) {
+
 	n := t.findExactNode(p)
 	if n == nil || n.isGlue {
 		return Entry{}, false
@@ -292,8 +295,10 @@ func (t *Tree) findExactNode(p netip.Prefix) *node {
 		switch {
 		case curBits == pBits && eb == curBits:
 			return cur
+
 		case eb < curBits:
 			return nil
+
 		default:
 			cur = *childSlot(cur, p, eb+1)
 		}

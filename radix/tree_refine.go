@@ -24,6 +24,7 @@ func refineNode(n *node, maxLen uint8) {
 		n.aggregateLow = nBits
 		n.aggregateHi = maxLen
 		refineChildrenAfterGlue(n, maxLen)
+
 	case n.isGlue || nBits == maxLen:
 		if n.left != nil {
 			refineNode(n.left, maxLen)

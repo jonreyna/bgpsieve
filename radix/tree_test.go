@@ -19,6 +19,7 @@ func mustPrefix(t *testing.T, s string) netip.Prefix {
 }
 
 func collectEntries(t *Tree) []Entry {
+
 	var out []Entry
 	for e := range t.Entries() {
 		out = append(out, e)

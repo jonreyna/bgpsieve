@@ -19,6 +19,7 @@ func syntheticIPv4Prefixes(n int) []netip.Prefix {
 		switch i % 10 {
 		case 0:
 			prefixLen = 22
+
 		case 1, 2:
 			prefixLen = 23
 		}

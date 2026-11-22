@@ -131,6 +131,7 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 	switch spec {
 	case "+":
 		return baseBits, effectiveMax, nil
+
 	case "-":
 		if baseBits == afMaxBits {
 			return afMaxBits, 0, nil // yields zero specifics cleanly
