@@ -16,6 +16,7 @@ func ExampleParse() {
 	if err != nil {
 		panic(err)
 	}
+
 	fmt.Printf("asplain=%s asdot=%s is32bit=%v\n", a.FormatAsplain(), a.FormatAsdot(), a.Is32Bit())
 	// Output:
 	// asplain=196611 asdot=3.3 is32bit=true

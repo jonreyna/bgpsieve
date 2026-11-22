@@ -70,6 +70,7 @@ func (t *Tree) Empty() bool {
 	for range t.Entries() {
 		return false
 	}
+
 	return true
 }
 
@@ -79,6 +80,7 @@ func (t *Tree) Len() int {
 	if t == nil || t.root == nil {
 		return 0
 	}
+
 	return countActive(t.root)
 }
 
@@ -88,17 +90,21 @@ func countActive(n *node) int {
 	if !n.isGlue {
 		total++
 	}
+
 	for s := n.son; s != nil; s = s.son {
 		if !s.isGlue {
 			total++
 		}
 	}
+
 	if n.left != nil {
 		total += countActive(n.left)
 	}
+
 	if n.right != nil {
 		total += countActive(n.right)
 	}
+
 	return total
 }
 
@@ -110,6 +116,7 @@ func (t *Tree) Insert(p netip.Prefix) bool {
 	if t == nil || !t.validFamily(p) {
 		return false
 	}
+
 	p = p.Masked()
 
 	if t.root == nil {
@@ -142,6 +149,7 @@ func (t *Tree) Insert(p netip.Prefix) bool {
 				t.nodeCount++
 				return true
 			}
+
 			slot = nextSlot
 			cur = *nextSlot
 
@@ -150,6 +158,7 @@ func (t *Tree) Insert(p netip.Prefix) bool {
 				cur.isGlue = false
 				return true
 			}
+
 			return false
 		}
 	}
@@ -162,10 +171,12 @@ func (t *Tree) insertGlueSplit(slot **node, cur *node, p netip.Prefix, eb int) {
 		parent: cur.parent,
 		isGlue: true,
 	}
+
 	leaf := &node{
 		prefix: p,
 		parent: glue,
 	}
+
 	if bitIsSet(p, eb+1) {
 		glue.left = cur
 		glue.right = leaf
@@ -173,6 +184,7 @@ func (t *Tree) insertGlueSplit(slot **node, cur *node, p netip.Prefix, eb int) {
 		glue.left = leaf
 		glue.right = cur
 	}
+
 	cur.parent = glue
 	*slot = glue
 	t.nodeCount += 2
@@ -184,11 +196,13 @@ func (t *Tree) insertSupernet(slot **node, cur *node, p netip.Prefix, eb int) {
 		prefix: p,
 		parent: cur.parent,
 	}
+
 	if bitIsSet(cur.prefix, eb+1) {
 		n.right = cur
 	} else {
 		n.left = cur
 	}
+
 	cur.parent = n
 	*slot = n
 	t.nodeCount++
@@ -198,6 +212,7 @@ func childSlot(cur *node, p netip.Prefix, bit1Based int) **node {
 	if bitIsSet(p, bit1Based) {
 		return &cur.right
 	}
+
 	return &cur.left
 }
 
@@ -209,6 +224,7 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 	if t == nil || t.root == nil || !t.validFamily(p) {
 		return Entry{}, false
 	}
+
 	p = p.Masked()
 	pBits := p.Bits()
 
@@ -224,6 +240,7 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 			if !cur.isGlue {
 				return cur.entry(), true
 			}
+
 			return candidateEntry(candidate)
 		case eb < curBits:
 			return candidateEntry(candidate)
@@ -231,6 +248,7 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 			if !cur.isGlue {
 				candidate = cur
 			}
+
 			cur = *childSlot(cur, p, eb+1)
 		}
 	}
@@ -244,6 +262,7 @@ func (t *Tree) LookupExact(p netip.Prefix) (Entry, bool) {
 	if n == nil || n.isGlue {
 		return Entry{}, false
 	}
+
 	return n.entry(), true
 }
 
@@ -255,6 +274,7 @@ func (t *Tree) Delete(p netip.Prefix) bool {
 	if n == nil || n.isGlue {
 		return false
 	}
+
 	t.unlinkNode(n)
 	return true
 }
@@ -264,6 +284,7 @@ func (t *Tree) findExactNode(p netip.Prefix) *node {
 	if t == nil || t.root == nil || !t.validFamily(p) {
 		return nil
 	}
+
 	p = p.Masked()
 	pBits := p.Bits()
 	cur := t.root
@@ -281,6 +302,7 @@ func (t *Tree) findExactNode(p netip.Prefix) *node {
 			cur = *childSlot(cur, p, eb+1)
 		}
 	}
+
 	return nil
 }
 
@@ -291,6 +313,7 @@ func (t *Tree) unlinkNode(n *node) {
 		for s := n.son; s != nil; s = s.son {
 			t.nodeCount--
 		}
+
 		n.son = nil
 		n.isAggregate = false
 		n.aggregateLow = 0
@@ -323,6 +346,7 @@ func (t *Tree) unlinkNode(n *node) {
 			n = parent
 			continue
 		}
+
 		return
 	}
 }
@@ -333,6 +357,7 @@ func (t *Tree) replaceInParent(oldNode, newNode *node) {
 		t.root = newNode
 		return
 	}
+
 	if oldNode.parent.left == oldNode {
 		oldNode.parent.left = newNode
 	} else {
@@ -351,13 +376,16 @@ func (t *Tree) Clone() *Tree {
 	if t == nil {
 		return nil
 	}
+
 	cp := &Tree{
 		ipv6:      t.ipv6,
 		nodeCount: t.nodeCount,
 	}
+
 	if t.root == nil {
 		return cp
 	}
+
 	slab := make([]node, t.nodeCount)
 	idx := 0
 	cp.root = cloneNode(t.root, nil, slab, &idx)
@@ -376,15 +404,19 @@ func cloneNode(src, parent *node, slab []node, idx *int) *node {
 		isGlue:       src.isGlue,
 		isAggregate:  src.isAggregate,
 	}
+
 	if src.son != nil {
 		dst.son = cloneNode(src.son, nil, slab, idx)
 	}
+
 	if src.left != nil {
 		dst.left = cloneNode(src.left, dst, slab, idx)
 	}
+
 	if src.right != nil {
 		dst.right = cloneNode(src.right, dst, slab, idx)
 	}
+
 	return dst
 }
 
@@ -398,6 +430,7 @@ func (t *Tree) Entries() iter.Seq[Entry] {
 		if t == nil || t.root == nil {
 			return
 		}
+
 		walkEntries(t.root, yield)
 	}
 }
@@ -409,6 +442,7 @@ func walkEntries(n *node, yield func(Entry) bool) bool {
 			return false
 		}
 	}
+
 	for s := n.son; s != nil; s = s.son {
 		if !s.isGlue {
 			if !yield(s.entry()) {
@@ -416,12 +450,15 @@ func walkEntries(n *node, yield func(Entry) bool) bool {
 			}
 		}
 	}
+
 	if n.left != nil && !walkEntries(n.left, yield) {
 		return false
 	}
+
 	if n.right != nil && !walkEntries(n.right, yield) {
 		return false
 	}
+
 	return true
 }
 
@@ -429,6 +466,7 @@ func (t *Tree) validFamily(p netip.Prefix) bool {
 	if !p.IsValid() || p.Addr().Zone() != "" {
 		return false
 	}
+
 	return p.Addr().Is6() == t.ipv6
 }
 
@@ -436,6 +474,7 @@ func candidateEntry(n *node) (Entry, bool) {
 	if n == nil {
 		return Entry{}, false
 	}
+
 	return n.entry(), true
 }
 
@@ -448,12 +487,14 @@ func eqBits(a, b netip.Prefix) int {
 		diff := binary.BigEndian.Uint32(a4[:]) ^ binary.BigEndian.Uint32(b4[:])
 		return min(bits.LeadingZeros32(diff), limit)
 	}
+
 	a16 := a.Addr().As16()
 	b16 := b.Addr().As16()
 	hiDiff := binary.BigEndian.Uint64(a16[:8]) ^ binary.BigEndian.Uint64(b16[:8])
 	if hiDiff != 0 {
 		return min(bits.LeadingZeros64(hiDiff), limit)
 	}
+
 	loDiff := binary.BigEndian.Uint64(a16[8:]) ^ binary.BigEndian.Uint64(b16[8:])
 	return min(64+bits.LeadingZeros64(loDiff), limit)
 }
@@ -464,18 +505,22 @@ func bitIsSet(p netip.Prefix, bit1Based int) bool {
 		if bit1Based < 1 || bit1Based > 32 {
 			return false
 		}
+
 		a4 := p.Addr().As4()
 		v := binary.BigEndian.Uint32(a4[:])
 		return v&(uint32(1)<<(32-bit1Based)) != 0
 	}
+
 	if bit1Based < 1 || bit1Based > 128 {
 		return false
 	}
+
 	a16 := p.Addr().As16()
 	if bit1Based <= 64 {
 		hi := binary.BigEndian.Uint64(a16[:8])
 		return hi&(uint64(1)<<(64-bit1Based)) != 0
 	}
+
 	lo := binary.BigEndian.Uint64(a16[8:])
 	return lo&(uint64(1)<<(128-bit1Based)) != 0
 }

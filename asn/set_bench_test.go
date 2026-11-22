@@ -43,6 +43,7 @@ func BenchmarkSetAddAndIterate(b *testing.B) {
 					sum += uint64(a)
 				}
 			}
+
 			_ = sum
 		})
 	}

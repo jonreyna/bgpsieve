@@ -26,6 +26,7 @@ func FuzzParseASN(f *testing.F) {
 		"-1",
 		"1.2.3",
 	}
+
 	for _, s := range seeds {
 		f.Add(s)
 	}

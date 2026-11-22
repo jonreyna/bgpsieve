@@ -15,6 +15,7 @@ func (t *Tree) Refine(maxLen uint8) {
 	if t == nil || t.root == nil {
 		return
 	}
+
 	refineNode(t.root, maxLen)
 }
 
@@ -31,6 +32,7 @@ func refineNode(n *node, maxLen uint8) {
 		if n.left != nil {
 			refineNode(n.left, maxLen)
 		}
+
 		if n.right != nil {
 			refineNode(n.right, maxLen)
 		}
@@ -43,6 +45,7 @@ func refineChildrenAfterGlue(n *node, maxLen uint8) {
 		markGlueUpTo(n.left, maxLen)
 		refineNode(n.left, maxLen)
 	}
+
 	if n.right != nil {
 		markGlueUpTo(n.right, maxLen)
 		refineNode(n.right, maxLen)
@@ -59,10 +62,12 @@ func (t *Tree) RefineLow(minLen uint8) {
 	if t == nil || t.root == nil {
 		return
 	}
+
 	maxBits := uint8(32)
 	if t.ipv6 {
 		maxBits = 128
 	}
+
 	refineLowNode(t.root, minLen, maxBits)
 }
 
@@ -78,18 +83,22 @@ func refineLowNode(n *node, minLen, maxBits uint8) {
 		} else {
 			n.aggregateLow = minLen
 		}
+
 		if n.left != nil {
 			markGlueUpTo(n.left, minLen)
 			refineLowNode(n.left, minLen, maxBits)
 		}
+
 		if n.right != nil {
 			markGlueUpTo(n.right, minLen)
 			refineLowNode(n.right, minLen, maxBits)
 		}
+
 	case n.isGlue:
 		if n.left != nil {
 			refineLowNode(n.left, minLen, maxBits)
 		}
+
 		if n.right != nil {
 			refineLowNode(n.right, minLen, maxBits)
 		}
@@ -101,9 +110,11 @@ func markGlueUpTo(n *node, maxLen uint8) {
 	if uint8(n.prefix.Bits()) <= maxLen { //nolint:gosec // Masked prefix Bits is 0..128.
 		n.isGlue = true
 	}
+
 	if n.left != nil {
 		markGlueUpTo(n.left, maxLen)
 	}
+
 	if n.right != nil {
 		markGlueUpTo(n.right, maxLen)
 	}
@@ -152,6 +163,7 @@ func IsBogon(p netip.Prefix) bool {
 	if !p.IsValid() {
 		return false
 	}
+
 	p = p.Masked()
 	if p.Bits() == 0 {
 		return true
@@ -161,11 +173,13 @@ func IsBogon(p netip.Prefix) bool {
 	if p.Addr().Is6() {
 		list = ipv6Bogons
 	}
+
 	for _, bogon := range list {
 		if p.Bits() >= bogon.Bits() && bogon.Contains(p.Addr()) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -179,17 +193,20 @@ func (t *Tree) StripBogons() int {
 	if t == nil || t.root == nil {
 		return 0
 	}
+
 	var toDelete []netip.Prefix
 	for e := range t.Entries() {
 		if IsBogon(e.Prefix) {
 			toDelete = append(toDelete, e.Prefix)
 		}
 	}
+
 	removed := 0
 	for _, p := range toDelete {
 		if t.Delete(p) {
 			removed++
 		}
 	}
+
 	return removed
 }

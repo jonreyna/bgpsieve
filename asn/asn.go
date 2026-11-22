@@ -55,6 +55,7 @@ func Parse(s string) (ASN, error) {
 	if len(s) >= 2 && (s[0] == 'A' || s[0] == 'a') && (s[1] == 'S' || s[1] == 's') {
 		s = s[2:]
 	}
+
 	if s == "" {
 		return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 	}
@@ -64,20 +65,24 @@ func Parse(s string) (ASN, error) {
 		if err != nil {
 			return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 		}
+
 		lo, err := parseUint16Digits(loStr)
 		if err != nil {
 			return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 		}
+
 		return ASN((uint32(hi) << 16) | uint32(lo)), nil
 	}
 
 	if !isAllASCIIDigits(s) {
 		return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 	}
+
 	v, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 	}
+
 	return ASN(v), nil
 }
 
@@ -95,6 +100,7 @@ func (a ASN) FormatAsdot() string {
 	if a <= maxASN16 {
 		return a.FormatAsplain()
 	}
+
 	hi := uint64(a >> 16)
 	lo := uint64(a & maxASN16)
 	return strconv.FormatUint(hi, 10) + "." + strconv.FormatUint(lo, 10)
@@ -144,10 +150,12 @@ func parseUint16Digits(s string) (uint16, error) {
 	if !isAllASCIIDigits(s) {
 		return 0, ErrInvalidASN
 	}
+
 	v, err := strconv.ParseUint(s, 10, 16)
 	if err != nil {
 		return 0, err
 	}
+
 	return uint16(v), nil
 }
 
@@ -156,10 +164,12 @@ func isAllASCIIDigits(s string) bool {
 	if s == "" {
 		return false
 	}
+
 	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
 	}
+
 	return true
 }

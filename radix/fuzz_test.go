@@ -28,6 +28,7 @@ func FuzzParsePrefix(f *testing.F) {
 		"",
 		"garbage",
 	}
+
 	for _, s := range seeds {
 		f.Add(s, false)
 		f.Add(s, true)
@@ -39,9 +40,11 @@ func FuzzParsePrefix(f *testing.F) {
 		if err != nil {
 			return
 		}
+
 		if !p.IsValid() || p != p.Masked() || p.Addr().Zone() != "" {
 			t.Fatalf("ParsePrefix(%q, %+v) returned non-canonical prefix %v", input, opts, p)
 		}
+
 		roundTrip, err := ParsePrefix(p.String(), opts)
 		if err != nil || roundTrip != p {
 			t.Fatalf("round-trip failed for %q -> %s: got (%s, %v)", input, p, roundTrip, err)
@@ -62,6 +65,7 @@ func FuzzParsePrefixRange(f *testing.F) {
 		"192.0.2.1/32^-",
 		"bad^range",
 	}
+
 	for _, s := range seeds {
 		f.Add(s, uint8(0))
 		f.Add(s, uint8(24))
@@ -74,13 +78,16 @@ func FuzzParsePrefixRange(f *testing.F) {
 		if err != nil {
 			return
 		}
+
 		if len(prefixes) > maxExpanded {
 			t.Fatalf("ExpandRange(%q) returned %d prefixes > cap %d", input, len(prefixes), maxExpanded)
 		}
+
 		for _, p := range prefixes {
 			if !p.IsValid() || p != p.Masked() {
 				t.Fatalf("ExpandRange(%q) emitted invalid/unmasked prefix %v", input, p)
 			}
+
 			if maxLen > 0 && uint8(p.Bits()) > maxLen {
 				t.Fatalf("ExpandRange(%q, maxLen=%d) emitted %s exceeding maxLen", input, maxLen, p)
 			}
@@ -130,9 +137,11 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 				b[4] = offset
 				p = netip.PrefixFrom(netip.AddrFrom16(b), 32+depth).Masked()
 			}
+
 			origSet[p] = struct{}{}
 			tree.Insert(p)
 		}
+
 		if len(origSet) == 0 {
 			return
 		}
@@ -152,6 +161,7 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 					return true
 				}
 			}
+
 			return false
 		}
 
@@ -160,6 +170,7 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 		if ipv6 {
 			baseBits = 32
 		}
+
 		for depth := range 7 {
 			bitsLen := baseBits + depth
 			count := 1 << depth
@@ -178,6 +189,7 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 					b[4] = off
 					q = netip.PrefixFrom(netip.AddrFrom16(b), bitsLen).Masked()
 				}
+
 				_, want := origSet[q]
 				if got := matchesAgg(q); got != want {
 					t.Fatalf("Aggregate equivalence violated for ipv6=%v probe=%s: got=%v want=%v; orig=%v; entries=%v",
@@ -196,6 +208,7 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 				t.Fatalf("HyperAggregate emitted aggregate range entry %+v", e)
 			}
 		}
+
 		for orig := range origSet {
 			covered := false
 			for _, e := range hyperEntries {
@@ -204,15 +217,18 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 					break
 				}
 			}
+
 			if !covered {
 				t.Fatalf("HyperAggregate dropped coverage of %s; entries=%v", orig, hyperEntries)
 			}
 		}
+
 		for i, a := range hyperEntries {
 			for j, b := range hyperEntries {
 				if i == j {
 					continue
 				}
+
 				if b.Prefix.Bits() >= a.Prefix.Bits() && a.Prefix.Contains(b.Prefix.Addr()) {
 					t.Fatalf("HyperAggregate emitted redundant covered prefix %s under %s", b.Prefix, a.Prefix)
 				}

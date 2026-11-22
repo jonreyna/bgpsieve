@@ -15,6 +15,7 @@ func (t *Tree) Aggregate() {
 	if t == nil || t.root == nil {
 		return
 	}
+
 	t.aggregateNode(t.root)
 }
 
@@ -23,9 +24,11 @@ func (t *Tree) aggregateNode(n *node) {
 	if n.left != nil {
 		t.aggregateNode(n.left)
 	}
+
 	if n.right != nil {
 		t.aggregateNode(n.right)
 	}
+
 	if n.left == nil || n.right == nil {
 		return
 	}
@@ -128,6 +131,7 @@ func (t *Tree) mergeNodeAndSon(n, aggChild, sonChild *node) {
 		n.aggregateLow = aggChild.aggregateLow
 		return
 	}
+
 	n.son = t.newAggregateSon(n, aggChild.aggregateLow, aggChild.aggregateHi)
 	aggChild.isGlue = true
 	sonChild.isGlue = true
@@ -156,6 +160,7 @@ func (t *Tree) HyperAggregate() {
 	if t == nil || t.root == nil {
 		return
 	}
+
 	hyperAggregateNode(t.root)
 }
 
@@ -169,14 +174,18 @@ func hyperAggregateNode(n *node) {
 		if n.left != nil {
 			markSubtreeGlue(n.left)
 		}
+
 		if n.right != nil {
 			markSubtreeGlue(n.right)
 		}
+
 		return
 	}
+
 	if n.left != nil {
 		hyperAggregateNode(n.left)
 	}
+
 	if n.right != nil {
 		hyperAggregateNode(n.right)
 	}
@@ -189,6 +198,7 @@ func markSubtreeGlue(n *node) {
 	if n.left != nil {
 		markSubtreeGlue(n.left)
 	}
+
 	if n.right != nil {
 		markSubtreeGlue(n.right)
 	}

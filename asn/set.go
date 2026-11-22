@@ -46,16 +46,19 @@ func (s *Set) Add(a ASN) bool {
 	if s.blocks == nil {
 		s.blocks = make(map[uint16]*[wordsPerBlock]uint64, 4)
 	}
+
 	blk, ok := s.blocks[hi]
 	if !ok {
 		blk = new([wordsPerBlock]uint64)
 		s.blocks[hi] = blk
 	}
+
 	wordIdx := lo >> wordShift
 	mask := uint64(1) << (lo & wordMask)
 	if blk[wordIdx]&mask != 0 {
 		return false
 	}
+
 	blk[wordIdx] |= mask
 	s.count++
 	return true
@@ -67,17 +70,20 @@ func (s *Set) Delete(a ASN) bool {
 	if s == nil || s.count == 0 {
 		return false
 	}
+
 	hi := uint16(a >> 16)
 	blk, ok := s.blocks[hi]
 	if !ok {
 		return false
 	}
+
 	lo := uint16(a & low16Mask)
 	wordIdx := lo >> wordShift
 	mask := uint64(1) << (lo & wordMask)
 	if blk[wordIdx]&mask == 0 {
 		return false
 	}
+
 	blk[wordIdx] &^= mask
 	s.count--
 	return true
@@ -89,11 +95,13 @@ func (s *Set) Contains(a ASN) bool {
 	if s == nil || s.count == 0 {
 		return false
 	}
+
 	hi := uint16(a >> 16)
 	blk, ok := s.blocks[hi]
 	if !ok {
 		return false
 	}
+
 	lo := uint16(a & low16Mask)
 	return blk[lo>>wordShift]&(uint64(1)<<(lo&wordMask)) != 0
 }
@@ -103,6 +111,7 @@ func (s *Set) Len() int {
 	if s == nil {
 		return 0
 	}
+
 	return s.count
 }
 
@@ -118,14 +127,17 @@ func (s *Set) Clone() *Set {
 	if s == nil {
 		return nil
 	}
+
 	cp := &Set{
 		blocks: make(map[uint16]*[wordsPerBlock]uint64, len(s.blocks)),
 		count:  s.count,
 	}
+
 	for hi, blk := range s.blocks {
 		blkCopy := *blk
 		cp.blocks[hi] = &blkCopy
 	}
+
 	return cp
 }
 
@@ -137,10 +149,12 @@ func (s *Set) All() iter.Seq[ASN] {
 		if s == nil || s.count == 0 {
 			return
 		}
+
 		keys := make([]uint16, 0, len(s.blocks))
 		for hi := range s.blocks {
 			keys = append(keys, hi)
 		}
+
 		slices.Sort(keys)
 
 		for _, hi := range keys {
@@ -153,6 +167,7 @@ func (s *Set) All() iter.Seq[ASN] {
 					if !yield(val) {
 						return
 					}
+
 					word &= word - 1
 				}
 			}
@@ -166,9 +181,11 @@ func (s *Set) Slice() []ASN {
 	if s == nil || s.count == 0 {
 		return nil
 	}
+
 	out := make([]ASN, 0, s.count)
 	for a := range s.All() {
 		out = append(out, a)
 	}
+
 	return out
 }

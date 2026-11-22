@@ -32,6 +32,7 @@ func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]
 	if err != nil {
 		return nil, err
 	}
+
 	if count == 0 {
 		return nil, nil
 	}
@@ -40,6 +41,7 @@ func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]
 	emitSpecifics(base, minLen, maxRangeLen, func(p netip.Prefix) {
 		out = append(out, p)
 	})
+
 	return out, nil
 }
 
@@ -55,9 +57,11 @@ func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded
 	if err != nil {
 		return 0, err
 	}
+
 	if base.Addr().Is6() != t.ipv6 {
 		return 0, fmt.Errorf("%w: prefix %s does not match tree", ErrFamilyMismatch, base)
 	}
+
 	if count == 0 {
 		return 0, nil
 	}
@@ -68,6 +72,7 @@ func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded
 			inserted++
 		}
 	})
+
 	return inserted, nil
 }
 
@@ -77,6 +82,7 @@ func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded i
 	if !hasCaret || prefixPart == "" || rangePart == "" {
 		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, s)
 	}
+
 	rangePart = strings.TrimRight(rangePart, " \t\r\n")
 	if rangePart == "" {
 		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, s)
@@ -102,9 +108,11 @@ func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded i
 	if maxLen > 0 && baseBits > maxLen {
 		return base, 0, 0, 0, nil
 	}
+
 	if maxRangeLen > effectiveMax {
 		maxRangeLen = effectiveMax
 	}
+
 	if minLen > maxRangeLen {
 		return base, 0, 0, 0, nil
 	}
@@ -113,10 +121,12 @@ func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded i
 	if limit <= 0 {
 		limit = DefaultMaxExpandedPrefixes
 	}
+
 	count, err := countRangeExpansion(baseBits, minLen, maxRangeLen, limit)
 	if err != nil {
 		return netip.Prefix{}, 0, 0, 0, err
 	}
+
 	return base, minLen, maxRangeLen, count, nil
 }
 
@@ -129,6 +139,7 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 		if baseBits == afMaxBits {
 			return afMaxBits, 0, nil // yields zero specifics cleanly
 		}
+
 		return baseBits + 1, effectiveMax, nil
 	}
 
@@ -137,6 +148,7 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 	if err != nil {
 		return 0, 0, err
 	}
+
 	maxVal := minVal
 	if hasDash {
 		maxVal, err = parseRangeLength(maxStr)
@@ -148,12 +160,15 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 	if minVal < baseBits {
 		return 0, 0, fmt.Errorf("min %d < prefix length %d", minVal, baseBits)
 	}
+
 	if maxVal > afMaxBits {
 		return 0, 0, fmt.Errorf("max %d > %d", maxVal, afMaxBits)
 	}
+
 	if minVal > maxVal {
 		return 0, 0, fmt.Errorf("min %d > max %d", minVal, maxVal)
 	}
+
 	return minVal, maxVal, nil
 }
 
@@ -162,15 +177,18 @@ func parseRangeLength(s string) (uint8, error) {
 	if s == "" {
 		return 0, errors.New("empty range bound")
 	}
+
 	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return 0, fmt.Errorf("non-numeric range bound %q", s)
 		}
 	}
+
 	v, err := strconv.ParseUint(s, 10, 8)
 	if err != nil {
 		return 0, fmt.Errorf("range bound %q out of bounds", s)
 	}
+
 	return uint8(v), nil
 }
 
@@ -182,12 +200,15 @@ func countRangeExpansion(baseBits, minLen, maxRangeLen uint8, limit int) (int, e
 		if shift >= 62 {
 			return 0, fmt.Errorf("%w: exceeds limit %d", ErrRangeTooLarge, limit)
 		}
+
 		layer := 1 << shift
 		if layer > limit-total {
 			return 0, fmt.Errorf("%w: exceeds limit %d", ErrRangeTooLarge, limit)
 		}
+
 		total += layer
 	}
+
 	return total, nil
 }
 
@@ -197,9 +218,11 @@ func emitSpecifics(p netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Pr
 	if curBits >= minLen {
 		emit(p)
 	}
+
 	if curBits >= maxRangeLen {
 		return
 	}
+
 	nextBits := curBits + 1
 	left := netip.PrefixFrom(p.Addr(), int(nextBits))
 	emitSpecifics(left, minLen, maxRangeLen, emit)
@@ -217,6 +240,7 @@ func setBit(addr netip.Addr, bit1Based uint8) netip.Addr {
 		b[byteIdx] |= mask
 		return netip.AddrFrom4(b)
 	}
+
 	b := addr.As16()
 	b[byteIdx] |= mask
 	return netip.AddrFrom16(b)

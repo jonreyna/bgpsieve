@@ -26,12 +26,14 @@ func syntheticIPv4Prefixes(n int) []netip.Prefix {
 		case 1, 2:
 			prefixLen = 23
 		}
+
 		// Spread across 1.0.0.0 .. 223.255.255.0
 		space := (idx / 4) * 4
 		v := ((1 + ((space >> 16) % 220)) << 24) | ((space & 0xFFFF) << 8) | ((idx % 4) << 8)
 		binary.BigEndian.PutUint32(b[:], v)
 		out[i] = netip.PrefixFrom(netip.AddrFrom4(b), prefixLen).Masked()
 	}
+
 	return out
 }
 
@@ -45,6 +47,7 @@ func syntheticIPv6Prefixes(n int) []netip.Prefix {
 		binary.BigEndian.PutUint32(b[2:6], idx)
 		out[i] = netip.PrefixFrom(netip.AddrFrom16(b), 48).Masked()
 	}
+
 	return out
 }
 
@@ -56,18 +59,21 @@ func BenchmarkParsePrefix(b *testing.B) {
 			_, _ = ParsePrefix("192.0.2.0/24", ParseOptions{})
 		}
 	})
+
 	b.Run("IPv6_CIDR", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			_, _ = ParsePrefix("2001:db8:abcd::/48", ParseOptions{})
 		}
 	})
+
 	b.Run("IPv4_LeadingZero", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			_, _ = ParsePrefix("02.51.252.0/22", ParseOptions{})
 		}
 	})
+
 	b.Run("RPSL_Range", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -110,6 +116,7 @@ func BenchmarkRadixClone(b *testing.B) {
 		for _, p := range syntheticIPv4Prefixes(n) {
 			tr.Insert(p)
 		}
+
 		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
@@ -129,6 +136,7 @@ func BenchmarkRadixAggregate(b *testing.B) {
 		for _, p := range syntheticIPv4Prefixes(n) {
 			base.Insert(p)
 		}
+
 		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
@@ -148,6 +156,7 @@ func BenchmarkRadixHyperAggregate(b *testing.B) {
 		for _, p := range syntheticIPv4Prefixes(n) {
 			base.Insert(p)
 		}
+
 		base.Aggregate()
 		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
 			b.ReportAllocs()
@@ -167,6 +176,7 @@ func BenchmarkRadixRefine(b *testing.B) {
 	for _, p := range syntheticIPv4Prefixes(50_000) {
 		base.Insert(p)
 	}
+
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()

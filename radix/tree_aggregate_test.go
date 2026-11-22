@@ -25,6 +25,7 @@ func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
 				return true
 			}
 		}
+
 		return false
 	}
 
@@ -33,6 +34,7 @@ func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
 		if !matchesAny(p) {
 			t.Fatalf("aggregated tree denied original prefix %s; entries=%v", p, entries)
 		}
+
 		// Check immediate parent and children (if not in origSet, must be denied).
 		if p.Bits() > 0 {
 			parent := netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
@@ -41,6 +43,7 @@ func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
 				t.Fatalf("parent probe %s: got=%v want=%v; entries=%v", parent, got, wantParent, entries)
 			}
 		}
+
 		maxBits := p.Addr().BitLen()
 		if p.Bits() < maxBits {
 			left := netip.PrefixFrom(p.Addr(), p.Bits()+1)
@@ -75,14 +78,17 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
 		}
+
 		for _, p := range in {
 			tr.Insert(p)
 		}
+
 		tr.Aggregate()
 		want := []Entry{{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 24, AggregateHi: 24}}
 		if got := collectEntries(tr); !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+
 		verifyAggregateEquivalence(t, in, tr)
 	})
 
@@ -94,14 +100,17 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
 		}
+
 		for _, p := range in {
 			tr.Insert(p)
 		}
+
 		tr.Aggregate()
 		want := []Entry{{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 23, AggregateHi: 24}}
 		if got := collectEntries(tr); !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+
 		verifyAggregateEquivalence(t, in, tr)
 	})
 
@@ -115,22 +124,27 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
 		}
+
 		subs, err := ExpandRange("10.0.0.0/23^26", ParseOptions{}, 0, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		in = append(in, subs...)
 		for _, p := range in {
 			tr.Insert(p)
 		}
+
 		tr.Aggregate()
 		want := []Entry{
 			{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 24, AggregateHi: 24},
 			{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 26, AggregateHi: 26},
 		}
+
 		if got := collectEntries(tr); !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+
 		verifyAggregateEquivalence(t, in, tr)
 
 		// Verify Clone, early break inside son chain, and Delete handle son chains cleanly.
@@ -138,6 +152,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		if !slices.Equal(collectEntries(cp), want) {
 			t.Fatalf("Clone of tree with son mismatch: got %v, want %v", collectEntries(cp), want)
 		}
+
 		sonBreak := 0
 		for range cp.Entries() {
 			sonBreak++
@@ -145,9 +160,11 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 				break
 			}
 		}
+
 		if sonBreak != 2 {
 			t.Fatalf("early break on son chain yielded %d", sonBreak)
 		}
+
 		if !cp.Delete(mustPrefix(t, "10.0.0.0/23")) {
 			t.Fatal("Delete of node with son failed")
 		}
@@ -161,11 +178,13 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		for _, p := range in2a {
 			tr2a.Insert(p)
 		}
+
 		tr2a.Aggregate()
 		want2a := []Entry{{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: true, AggregateLow: 24, AggregateHi: 24}}
 		if got := collectEntries(tr2a); !slices.Equal(got, want2a) {
 			t.Fatalf("2a got %v, want %v", got, want2a)
 		}
+
 		verifyAggregateEquivalence(t, in2a, tr2a)
 
 		// Branch 2b: /22 + both /23s + all 4 /24s -> 10.0.0.0/22 [22,24].
@@ -174,11 +193,13 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		for _, p := range in2b {
 			tr2b.Insert(p)
 		}
+
 		tr2b.Aggregate()
 		want2b := []Entry{{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: true, AggregateLow: 22, AggregateHi: 24}}
 		if got := collectEntries(tr2b); !slices.Equal(got, want2b) {
 			t.Fatalf("2b got %v, want %v", got, want2b)
 		}
+
 		verifyAggregateEquivalence(t, in2b, tr2b)
 
 		// Branch 2c + son.son: active /22 + all 4 /24s + all 16 /26s (no /23s, no /25s).
@@ -192,18 +213,22 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		for _, p := range in2c {
 			tr2c.Insert(p)
 		}
+
 		tr2c.Aggregate()
 		want2c := []Entry{
 			{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: false},
 			{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: true, AggregateLow: 24, AggregateHi: 24},
 			{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: true, AggregateLow: 26, AggregateHi: 26},
 		}
+
 		if got := collectEntries(tr2c); !slices.Equal(got, want2c) {
 			t.Fatalf("2c son.son got %v, want %v", got, want2c)
 		}
+
 		if tr2c.Len() != 3 {
 			t.Fatalf("Len() with son.son = %d, want 3", tr2c.Len())
 		}
+
 		verifyAggregateEquivalence(t, in2c, tr2c)
 
 		// Calling Aggregate again must be idempotent.
@@ -224,12 +249,14 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			if activeRoot {
 				in3 = append(in3, mustPrefix(t, "10.0.0.0/22"))
 			}
+
 			in3 = append(in3, mustPrefix(t, "10.0.0.0/23"))
 			p25, _ := ExpandRange("10.0.0.0/22^25", ParseOptions{}, 0, 100)
 			in3 = append(in3, p25...)
 			for _, p := range in3 {
 				tr3.Insert(p)
 			}
+
 			tr3.Aggregate()
 			verifyAggregateEquivalence(t, in3, tr3)
 
@@ -241,11 +268,13 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			if activeRoot {
 				in4 = append(in4, mustPrefix(t, "10.0.0.0/22"))
 			}
+
 			in4 = append(in4, mustPrefix(t, "10.0.2.0/23"))
 			in4 = append(in4, p25...)
 			for _, p := range in4 {
 				tr4.Insert(p)
 			}
+
 			tr4.Aggregate()
 			verifyAggregateEquivalence(t, in4, tr4)
 		}
@@ -264,6 +293,7 @@ func TestHyperAggregate(t *testing.T) {
 	for _, p := range p24 {
 		tr.Insert(p)
 	}
+
 	tr.Insert(mustPrefix(t, "192.0.2.0/24"))
 	tr.Insert(mustPrefix(t, "192.0.3.0/24"))
 	tr.Insert(mustPrefix(t, "192.0.2.128/25"))
@@ -275,6 +305,7 @@ func TestHyperAggregate(t *testing.T) {
 		{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: false},
 		{Prefix: mustPrefix(t, "192.0.2.0/23"), IsAggregate: false},
 	}
+
 	if got := collectEntries(tr); !slices.Equal(got, want) {
 		t.Fatalf("HyperAggregate got %v, want %v", got, want)
 	}
@@ -306,6 +337,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 			{Prefix: mustPrefix(t, "192.0.2.0/28"), IsAggregate: false},
 			{Prefix: mustPrefix(t, "192.0.2.128/28"), IsAggregate: false},
 		}
+
 		if got := collectEntries(tr); !slices.Equal(got, want) {
 			t.Fatalf("Refine(24) got %v, want %v", got, want)
 		}
@@ -325,6 +357,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 		want := []Entry{
 			{Prefix: mustPrefix(t, "81.9.0.0/20"), IsAggregate: true, AggregateLow: 29, AggregateHi: 32},
 		}
+
 		if got := collectEntries(tr); !slices.Equal(got, want) {
 			t.Fatalf("Refine(32)+RefineLow(29) got %v, want %v", got, want)
 		}
@@ -347,6 +380,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 			{Prefix: mustPrefix(t, "10.0.3.0/28"), IsAggregate: false},
 			{Prefix: mustPrefix(t, "192.0.2.0/24"), IsAggregate: true, AggregateLow: 24, AggregateHi: 32},
 		}
+
 		if got := collectEntries(v4); !slices.Equal(got, wantV4) {
 			t.Fatalf("v4 RefineLow(24) got %v, want %v", got, wantV4)
 		}
@@ -359,6 +393,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 		wantV6 := []Entry{
 			{Prefix: mustPrefix(t, "2001:db8::/32"), IsAggregate: true, AggregateLow: 48, AggregateHi: 128},
 		}
+
 		if got := collectEntries(v6); !slices.Equal(got, wantV6) {
 			t.Fatalf("v6 RefineLow(48) got %v, want %v", got, wantV6)
 		}

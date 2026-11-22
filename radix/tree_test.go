@@ -18,6 +18,7 @@ func mustPrefix(t *testing.T, s string) netip.Prefix {
 	if err != nil {
 		t.Fatalf("netip.ParsePrefix(%q): %v", s, err)
 	}
+
 	return p.Masked()
 }
 
@@ -26,6 +27,7 @@ func collectEntries(t *Tree) []Entry {
 	for e := range t.Entries() {
 		out = append(out, e)
 	}
+
 	return out
 }
 
@@ -58,9 +60,11 @@ func TestParsePrefix(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParsePrefix(%q) error = %v", tc.in, err)
 			}
+
 			if got.String() != tc.want {
 				t.Fatalf("ParsePrefix(%q) = %s, want %s", tc.in, got, tc.want)
 			}
+
 			if got != got.Masked() {
 				t.Fatalf("ParsePrefix(%q) returned unmasked prefix %s", tc.in, got)
 			}
@@ -84,10 +88,12 @@ func TestParsePrefix(t *testing.T) {
 			if _, err := ParsePrefix(tc.in, ParseOptions{}); !errors.Is(err, ErrInvalidPrefix) {
 				t.Fatalf("strict ParsePrefix(%q) err = %v, want ErrInvalidPrefix", tc.in, err)
 			}
+
 			got, err := ParsePrefix(tc.in, ParseOptions{CompatClampMasklen: true})
 			if err != nil {
 				t.Fatalf("compat ParsePrefix(%q) error = %v", tc.in, err)
 			}
+
 			if got.String() != tc.want {
 				t.Fatalf("compat ParsePrefix(%q) = %s, want %s", tc.in, got, tc.want)
 			}
@@ -114,6 +120,7 @@ func TestParsePrefix(t *testing.T) {
 		"fe80::1%eth0/64",
 		"2001:db8:::1/64",
 	}
+
 	for _, in := range invalid {
 		t.Run("invalid_"+in, func(t *testing.T) {
 			t.Parallel()
@@ -133,6 +140,7 @@ func TestPrefixMaskAndInverseMask(t *testing.T) {
 	if PrefixMask(netip.Prefix{}).IsValid() {
 		t.Fatal("PrefixMask(invalid) should be invalid")
 	}
+
 	if PrefixInverseMask(netip.Prefix{}).IsValid() {
 		t.Fatal("PrefixInverseMask(invalid) should be invalid")
 	}
@@ -158,6 +166,7 @@ func TestPrefixMaskAndInverseMask(t *testing.T) {
 		if got := PrefixMask(p).String(); got != tc.mask {
 			t.Errorf("PrefixMask(%s) = %s, want %s", tc.prefix, got, tc.mask)
 		}
+
 		if got := PrefixInverseMask(p).String(); got != tc.inv {
 			t.Errorf("PrefixInverseMask(%s) = %s, want %s", tc.prefix, got, tc.inv)
 		}
@@ -173,10 +182,12 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandRange(^24) error: %v", err)
 	}
+
 	want := []string{"10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"}
 	if len(got) != len(want) {
 		t.Fatalf("ExpandRange(^24) len=%d, want %d: %v", len(got), len(want), got)
 	}
+
 	for i := range want {
 		if got[i].String() != want[i] {
 			t.Fatalf("ExpandRange(^24)[%d] = %s, want %s", i, got[i], want[i])
@@ -188,10 +199,12 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandRange(^+) error: %v", err)
 	}
+
 	wantPlus := []string{"10.0.0.0/23", "10.0.0.0/24", "10.0.1.0/24"}
 	if len(gotPlus) != len(wantPlus) {
 		t.Fatalf("ExpandRange(^+) = %v, want %v", gotPlus, wantPlus)
 	}
+
 	for i := range wantPlus {
 		if gotPlus[i].String() != wantPlus[i] {
 			t.Fatalf("ExpandRange(^+)[%d] = %s, want %s", i, gotPlus[i], wantPlus[i])
@@ -203,6 +216,7 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandRange(^-) error: %v", err)
 	}
+
 	if len(gotMinus) != 2 || gotMinus[0].String() != "10.0.0.0/24" || gotMinus[1].String() != "10.0.1.0/24" {
 		t.Fatalf("ExpandRange(^-) = %v, want [/24, /24]", gotMinus)
 	}
@@ -212,6 +226,7 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandRange(IPv6) error: %v", err)
 	}
+
 	if len(gotV6) != 6 { // 2 /33s + 4 /34s
 		t.Fatalf("ExpandRange(IPv6) len=%d, want 6", len(gotV6))
 	}
@@ -230,6 +245,7 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 		if rangeErr != nil {
 			t.Fatalf("ExpandRange(%q, maxLen=%d) err=%v, want nil", expr.s, expr.maxLen, rangeErr)
 		}
+
 		if len(res) != 0 {
 			t.Fatalf("ExpandRange(%q, maxLen=%d) = %v, want empty", expr.s, expr.maxLen, res)
 		}
@@ -278,12 +294,15 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	if err != nil || n != 6 || v4.Len() != 6 {
 		t.Fatalf("InsertRange v4 = (%d, %v), len=%d, want (6, nil), 6", n, err, v4.Len())
 	}
+
 	if _, err := InsertRange(v4, "2001:db8::/32^33", ParseOptions{}, 0, 100); !errors.Is(err, ErrFamilyMismatch) {
 		t.Fatalf("InsertRange family mismatch err=%v, want ErrFamilyMismatch", err)
 	}
+
 	if nZero, err := InsertRange(v4, "198.51.100.1/32^-", ParseOptions{}, 32, 100); err != nil || nZero != 0 {
 		t.Fatalf("InsertRange empty = (%d, %v), want (0, nil)", nZero, err)
 	}
+
 	if _, err := InsertRange(v4, "bad^range", ParseOptions{}, 32, 100); !errors.Is(err, ErrInvalidRange) {
 		t.Fatalf("InsertRange invalid err=%v, want ErrInvalidRange", err)
 	}
@@ -298,15 +317,19 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if !nilTree.Empty() || nilTree.Len() != 0 || nilTree.IsIPv6() || nilTree.Clone() != nil {
 		t.Fatal("nil tree invariants failed")
 	}
+
 	if nilTree.Insert(mustPrefix(t, "10.0.0.0/8")) {
 		t.Fatal("nil.Insert should return false")
 	}
+
 	if _, ok := nilTree.Lookup(mustPrefix(t, "10.0.0.0/8")); ok {
 		t.Fatal("nil.Lookup should return false")
 	}
+
 	if nilTree.Delete(mustPrefix(t, "10.0.0.0/8")) {
 		t.Fatal("nil.Delete should return false")
 	}
+
 	for range nilTree.Entries() {
 		t.Fatal("nil.Entries should yield nothing")
 	}
@@ -315,6 +338,7 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if tree.IsIPv6() || !tree.Empty() || tree.Len() != 0 {
 		t.Fatal("fresh IPv4 tree invariants failed")
 	}
+
 	if tree.Clone().Len() != 0 {
 		t.Fatal("clone of empty tree should be empty")
 	}
@@ -323,6 +347,7 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if tree.Insert(netip.Prefix{}) {
 		t.Fatal("Insert(invalid) should fail")
 	}
+
 	if tree.Insert(mustPrefix(t, "2001:db8::/32")) {
 		t.Fatal("Insert(IPv6 into IPv4 tree) should fail")
 	}
@@ -342,15 +367,18 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 		"128.0.0.0/1",
 		"0.0.0.0/0", // promote glue root to active!
 	}
+
 	for _, s := range prefixes {
 		if !tree.Insert(mustPrefix(t, s)) {
 			t.Fatalf("Insert(%s) = false, want true", s)
 		}
 	}
+
 	// Duplicate insert returns false.
 	if tree.Insert(mustPrefix(t, "217.170.80.90/32")) {
 		t.Fatal("duplicate Insert should return false")
 	}
+
 	if tree.Len() != len(prefixes) || tree.Empty() {
 		t.Fatalf("Len() = %d, want %d", tree.Len(), len(prefixes))
 	}
@@ -359,30 +387,38 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if got, ok := tree.Lookup(mustPrefix(t, "127.0.0.1/26")); !ok || got.Prefix.String() != "127.0.0.0/24" {
 		t.Fatalf("Lookup(127.0.0.1/26) = (%v, %v), want 127.0.0.0/24", got, ok)
 	}
+
 	if got, ok := tree.Lookup(mustPrefix(t, "127.0.0.1/32")); !ok || got.Prefix.String() != "127.0.0.1/32" {
 		t.Fatalf("Lookup(127.0.0.1/32) = (%v, %v), want 127.0.0.1/32", got, ok)
 	}
+
 	if got, ok := tree.Lookup(mustPrefix(t, "1.1.1.1/32")); !ok || got.Prefix.String() != "0.0.0.0/0" {
 		t.Fatalf("Lookup(1.1.1.1/32) = (%v, %v), want 0.0.0.0/0", got, ok)
 	}
+
 	if _, ok := tree.LookupExact(mustPrefix(t, "127.0.0.0/25")); ok {
 		t.Fatal("LookupExact(127.0.0.0/25) should be false")
 	}
+
 	if got, ok := tree.LookupExact(mustPrefix(t, "127.0.0.0/24")); !ok || got.Prefix.String() != "127.0.0.0/24" {
 		t.Fatalf("LookupExact(127.0.0.0/24) = (%v, %v)", got, ok)
 	}
+
 	if _, ok := tree.LookupExact(mustPrefix(t, "127.0.0.2/32")); ok {
 		t.Fatal("LookupExact(127.0.0.2/32) descending off leaf should be false")
 	}
+
 	if got, ok := tree.Lookup(mustPrefix(t, "127.0.0.2/32")); !ok || got.Prefix.String() != "127.0.0.0/24" {
 		t.Fatalf("Lookup(127.0.0.2/32) = (%v, %v), want 127.0.0.0/24", got, ok)
 	}
+
 	// Lookup shorter than a single-node root.
 	single := NewIPv4Tree()
 	single.Insert(mustPrefix(t, "192.0.2.0/24"))
 	if _, ok := single.Lookup(mustPrefix(t, "192.0.0.0/16")); ok {
 		t.Fatal("Lookup of supernet above root should be false")
 	}
+
 	if _, ok := single.LookupExact(mustPrefix(t, "192.0.2.1/32")); ok {
 		t.Fatal("LookupExact below leaf should be false")
 	}
@@ -391,12 +427,15 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if !tree.Delete(mustPrefix(t, "0.0.0.0/0")) {
 		t.Fatal("Delete(0.0.0.0/0) = false")
 	}
+
 	if _, ok := tree.Lookup(mustPrefix(t, "1.1.1.1/32")); ok {
 		t.Fatal("Lookup(1.1.1.1/32) should fail after deleting 0.0.0.0/0")
 	}
+
 	if _, ok := tree.Lookup(mustPrefix(t, "0.0.0.0/0")); ok {
 		t.Fatal("Lookup(0.0.0.0/0) on glue root should fail")
 	}
+
 	if tree.Delete(mustPrefix(t, "0.0.0.0/0")) {
 		t.Fatal("second Delete(0.0.0.0/0) should return false")
 	}
@@ -405,9 +444,11 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if !tree.Delete(mustPrefix(t, "127.0.0.0/24")) {
 		t.Fatal("Delete(127.0.0.0/24) = false")
 	}
+
 	if _, ok := tree.LookupExact(mustPrefix(t, "127.0.0.1/32")); !ok {
 		t.Fatal("127.0.0.1/32 should remain after deleting parent 127.0.0.0/24")
 	}
+
 	if !tree.Delete(mustPrefix(t, "217.170.80.90/32")) {
 		t.Fatal("Delete(217.170.80.90/32) = false")
 	}
@@ -419,11 +460,13 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	if !slices.Equal(origEntries, cpEntries) {
 		t.Fatalf("Clone entries mismatch: got %v, want %v", cpEntries, origEntries)
 	}
+
 	cp.Insert(mustPrefix(t, "198.51.100.0/24"))
 	cp.Delete(mustPrefix(t, "81.9.100.10/32"))
 	if _, ok := tree.LookupExact(mustPrefix(t, "198.51.100.0/24")); ok {
 		t.Fatal("orig tree mutated by clone Insert")
 	}
+
 	if _, ok := tree.LookupExact(mustPrefix(t, "81.9.100.10/32")); !ok {
 		t.Fatal("orig tree mutated by clone Delete")
 	}
@@ -434,6 +477,7 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 			t.Fatalf("Delete(%s) failed", e.Prefix)
 		}
 	}
+
 	if !cp.Empty() || cp.Len() != 0 || cp.nodeCount != 0 {
 		t.Fatalf("after deleting all entries: empty=%v len=%d nodeCount=%d", cp.Empty(), cp.Len(), cp.nodeCount)
 	}
@@ -446,6 +490,7 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 			break
 		}
 	}
+
 	if seen != 2 {
 		t.Fatalf("early break yielded %d entries, want 2", seen)
 	}
@@ -468,24 +513,30 @@ func TestTreeIPv6Operations(t *testing.T) {
 		"2001:1b00::8000:0/113",
 		"2001:1b00::/128",
 	}
+
 	for _, s := range v6 {
 		if !tree.Insert(mustPrefix(t, s)) {
 			t.Fatalf("Insert(%s) failed", s)
 		}
 	}
+
 	if tree.Len() != len(v6) {
 		t.Fatalf("IPv6 Len() = %d, want %d", tree.Len(), len(v6))
 	}
+
 	if got, ok := tree.Lookup(mustPrefix(t, "2001:1b00::2/128")); !ok || got.Prefix.String() != "2001:1b00::/33" {
 		t.Fatalf("Lookup(2001:1b00::2/128) = (%v, %v), want 2001:1b00::/33", got, ok)
 	}
+
 	if got, ok := tree.Lookup(mustPrefix(t, "2001:1b00::1/128")); !ok || got.Prefix.String() != "2001:1b00::1/128" {
 		t.Fatalf("Lookup(2001:1b00::1/128) = (%v, %v), want 2001:1b00::1/128", got, ok)
 	}
+
 	// Bit boundary tests around bit 64 and 128.
 	if bitIsSet(mustPrefix(t, "2001:db8::/32"), 0) || bitIsSet(mustPrefix(t, "2001:db8::/32"), 129) {
 		t.Fatal("out-of-range IPv6 bitIsSet should return false")
 	}
+
 	if bitIsSet(mustPrefix(t, "10.0.0.0/8"), 0) || bitIsSet(mustPrefix(t, "10.0.0.0/8"), 33) {
 		t.Fatal("out-of-range IPv4 bitIsSet should return false")
 	}
@@ -499,9 +550,11 @@ func TestEntryMatches(t *testing.T) {
 	if !exact.Matches(mustPrefix(t, "10.0.0.1/24")) {
 		t.Fatal("exact.Matches canonical equivalent failed")
 	}
+
 	if exact.Matches(mustPrefix(t, "10.0.0.0/25")) {
 		t.Fatal("exact.Matches should reject more specific")
 	}
+
 	if (Entry{}).Matches(mustPrefix(t, "10.0.0.0/24")) || exact.Matches(netip.Prefix{}) {
 		t.Fatal("invalid prefix should not match")
 	}
@@ -512,21 +565,27 @@ func TestEntryMatches(t *testing.T) {
 		AggregateLow: 23,
 		AggregateHi:  24,
 	}
+
 	if agg.Matches(mustPrefix(t, "10.0.0.0/22")) {
 		t.Fatal("agg [23,24] should reject /22")
 	}
+
 	if !agg.Matches(mustPrefix(t, "10.0.2.0/23")) {
 		t.Fatal("agg [23,24] should accept 10.0.2.0/23")
 	}
+
 	if !agg.Matches(mustPrefix(t, "10.0.3.0/24")) {
 		t.Fatal("agg [23,24] should accept 10.0.3.0/24")
 	}
+
 	if agg.Matches(mustPrefix(t, "10.0.3.0/25")) {
 		t.Fatal("agg [23,24] should reject /25")
 	}
+
 	if agg.Matches(mustPrefix(t, "10.0.4.0/24")) {
 		t.Fatal("agg should reject outside prefix")
 	}
+
 	if agg.Matches(mustPrefix(t, "2001:db8::/24")) {
 		t.Fatal("IPv4 agg should reject IPv6")
 	}
@@ -569,6 +628,7 @@ func TestIsBogonAndStripBogons(t *testing.T) {
 		"fe80::/64",
 		"ff02::/16",
 	}
+
 	for _, s := range bogons {
 		if !IsBogon(mustPrefix(t, s)) {
 			t.Errorf("IsBogon(%s) = false, want true", s)
@@ -587,6 +647,7 @@ func TestIsBogonAndStripBogons(t *testing.T) {
 		"2606:4700::/32",
 		"2a00:1450::/32",
 	}
+
 	for _, s := range public {
 		if IsBogon(mustPrefix(t, s)) {
 			t.Errorf("IsBogon(%s) = true, want false", s)
@@ -608,6 +669,7 @@ func TestIsBogonAndStripBogons(t *testing.T) {
 	if removed := v4.StripBogons(); removed != 3 {
 		t.Fatalf("StripBogons() = %d, want 3", removed)
 	}
+
 	if v4.Len() != 2 {
 		t.Fatalf("remaining Len() = %d, want 2", v4.Len())
 	}

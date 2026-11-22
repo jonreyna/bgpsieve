@@ -26,13 +26,16 @@ func (e Entry) Matches(q netip.Prefix) bool {
 	if !e.Prefix.IsValid() || !q.IsValid() {
 		return false
 	}
+
 	q = q.Masked()
 	if !e.IsAggregate {
 		return q == e.Prefix
 	}
+
 	qBits := q.Bits()
 	if qBits < e.Prefix.Bits() || qBits < int(e.AggregateLow) || qBits > int(e.AggregateHi) {
 		return false
 	}
+
 	return e.Prefix.Contains(q.Addr())
 }

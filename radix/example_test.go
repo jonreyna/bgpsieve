@@ -40,6 +40,7 @@ func ExampleExpandRange() {
 	if err != nil {
 		panic(err)
 	}
+
 	for _, p := range prefixes {
 		fmt.Println(p)
 	}
