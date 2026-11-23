@@ -1,0 +1,9 @@
+configure router policy-options
+begin
+no prefix-list "NOKIA_PFX"
+prefix-list "NOKIA_PFX"
+    prefix 10.0.0.0/22 exact
+    prefix 10.0.0.0/23 prefix-length-range 24-24
+    prefix 192.0.2.0/24 prefix-length-range 24-25
+exit
+commit

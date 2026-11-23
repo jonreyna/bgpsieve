@@ -1,0 +1,9 @@
+configure router policy-options
+begin
+no as-path-group "NOKIA_AS"
+as-path-group "NOKIA_AS"
+  entry 1 expression "65535+"
+  entry 2 expression "65535.*[100 200 300]"
+  entry 3 expression "65535.*[400 500 196618]"
+exit
+commit

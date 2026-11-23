@@ -1,0 +1,3 @@
+no ip access-list extended ACL_EMPTY
+! generated access-list ACL_EMPTY is empty
+ip access-list extended ACL_EMPTY deny any any

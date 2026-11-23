@@ -1,0 +1,7 @@
+{ "JSON_PFX": [
+    { "prefix": "10.0.0.0/22", "exact": true },
+    { "prefix": "10.0.0.0/23", "exact": false,
+      "greater-equal": 24, "less-equal": 24 },
+    { "prefix": "192.0.2.0/24", "exact": false, "less-equal": 25 },
+    { "prefix": "2001:db8::/32", "exact": false, "less-equal": 33 }
+] }

@@ -1,0 +1,5 @@
+/configure filter match-list
+delete ipv6-prefix-list "MD_V6"
+ipv6-prefix-list "MD_V6" {
+# generated ipv6-prefix-list MD_V6 is empty
+}

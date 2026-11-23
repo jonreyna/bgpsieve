@@ -1,0 +1,4 @@
+undo ip ip-prefix HW_PFX
+ip ip-prefix HW_PFX permit 10.0.0.0 22
+ip ip-prefix HW_PFX permit 10.0.0.0 23 greater-equal 24 less-equal 24
+ip ip-prefix HW_PFX permit 192.0.2.0 24 less-equal 25

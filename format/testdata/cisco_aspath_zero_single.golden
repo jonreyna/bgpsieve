@@ -1,0 +1,2 @@
+no ip as-path access-list RS_IN
+ip as-path access-list RS_IN permit ^.*(20597)$

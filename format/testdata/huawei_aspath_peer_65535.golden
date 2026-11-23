@@ -1,0 +1,4 @@
+undo ip as-path-filter HW_IN
+ip as-path-filter HW_IN permit ^65535(_65535)*$
+ip as-path-filter HW_IN permit ^65535(_[0-9]+)*_(100|200|300)$
+ip as-path-filter HW_IN permit ^65535(_[0-9]+)*_(400|500|196618)$

@@ -1,0 +1,4 @@
+CUSTOM	10.0.0.0/24 (10.0.0.0) mask=255.255.255.0 inv=0.0.0.255 %
+CUSTOM	192.0.2.0/24 (192.0.2.0) mask=255.255.255.0 inv=0.0.0.255 %
+CUSTOM	2001:db8::/32 (2001:db8::) mask=ffff:ffff:: inv=::ffff:ffff:ffff:ffff:ffff:ffff %
+CUSTOM	2001:db8:1::/48 (2001:db8:1::) mask=ffff:ffff:ffff:: inv=::ffff:ffff:ffff:ffff:ffff %

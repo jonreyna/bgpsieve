@@ -1,0 +1,7 @@
+policy-options {
+replace:
+ as-path-group JUN_OAS {
+  as-path a0 "^100(100)*$";
+  as-path a1 "^(.)*(200|300|400|500|65535|196618)$";
+ }
+}

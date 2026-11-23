@@ -1,0 +1,6 @@
+configure router policy-options
+begin
+no as-path-group "NOKIA_OAS"
+as-path-group "NOKIA_OAS"
+  entry 1 expression "100+"
+  entry 2 expression ".*[200]"

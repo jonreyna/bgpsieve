@@ -1,0 +1,6 @@
+/configure filter match-list
+delete ip-prefix-list "MD_V4"
+ip-prefix-list "MD_V4" {
+    prefix 10.0.0.0/24 { }
+    prefix 192.0.2.0/24 { }
+}

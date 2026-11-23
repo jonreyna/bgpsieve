@@ -1,0 +1,9 @@
+policy-options {
+ policy-statement EMPTY_POL { 
+replace:
+  from {
+    route-filter 0.0.0.0/0 orlonger reject;
+    route-filter ::/0 orlonger reject;
+  }
+ }
+}

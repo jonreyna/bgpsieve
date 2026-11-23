@@ -1,0 +1,7 @@
+policy-options {
+replace:
+ as-list-group JUN_LIST_EMPTY {
+  /* generated as-list is empty, using replacement from -a 65534 */
+  as-list aNone members 65534;
+ }
+}

@@ -1,0 +1,6 @@
+no prefix-set XR_PFX
+prefix-set XR_PFX
+  10.0.0.0/22,
+  10.0.0.0/23 ge 24 le 24,
+  192.0.2.0/24 le 25
+end-set
