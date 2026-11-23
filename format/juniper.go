@@ -39,7 +39,7 @@ func juniperSpec() VendorSpec {
 		SupportsMatch:       true,
 		SupportsZeroASPath:  true,
 		SupportsIPv6EACL:    true,
-		Formatter:           FormatterFunc(formatJuniper),
+		Formatter:           Func(formatJuniper),
 	}
 }
 

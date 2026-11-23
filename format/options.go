@@ -11,7 +11,7 @@ import (
 // matching bgpq3's default "NN".
 const DefaultName = "NN"
 
-// Options controls vendor rendering behavior for [Formatter.Format].
+// Options controls vendor rendering behavior for [Interface.Format].
 type Options struct {
 	// Generation selects the policy construct to render. Empty defaults to
 	// [GenPrefixList].

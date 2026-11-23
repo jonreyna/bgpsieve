@@ -35,7 +35,7 @@ func ciscoSpec() VendorSpec {
 		SupportsASDot:       true,
 		SupportsSequence:    true,
 		SupportsZeroASPath:  true,
-		Formatter:           FormatterFunc(formatCisco),
+		Formatter:           Func(formatCisco),
 	}
 }
 

@@ -14,7 +14,7 @@ var (
 	// ErrInvalidMatchEscape indicates that a Juniper -M match string contains an
 	// unsupported backslash escape sequence.
 	ErrInvalidMatchEscape = errors.New("format: invalid match escape sequence")
-	// ErrNilResult indicates that a nil [*Result] was passed to [Formatter.Format].
+	// ErrNilResult indicates that a nil [*Result] was passed to [Interface.Format].
 	ErrNilResult = errors.New("format: nil result")
 	// ErrDuplicateVendor indicates an attempt to register a [Vendor] that already
 	// exists in a [Registry].

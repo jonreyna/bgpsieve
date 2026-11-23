@@ -2,7 +2,7 @@ package format
 
 import "slices"
 
-// VendorSpec pairs a stateless [Formatter] with static capability metadata.
+// VendorSpec pairs a stateless [Interface] with static capability metadata.
 // Request validation and service discovery endpoints (such as HTTP /v1/info)
 // read supported modes and defaults directly from VendorSpec.
 type VendorSpec struct {
@@ -31,7 +31,7 @@ type VendorSpec struct {
 	// SupportsIPv6EACL reports whether IPv6 is supported for [GenEACL] (-E).
 	SupportsIPv6EACL bool
 	// Formatter is the stateless renderer implementing this vendor dialect.
-	Formatter Formatter
+	Formatter Interface
 }
 
 // SupportsGeneration reports whether s supports generation mode g.

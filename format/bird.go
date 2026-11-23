@@ -29,7 +29,7 @@ func birdSpec() VendorSpec {
 		SupportsAggregation: generationFlags(GenPrefixList),
 		SupportsRefine:      generationFlags(GenPrefixList),
 		SupportsZeroASPath:  true,
-		Formatter:           FormatterFunc(formatBIRD),
+		Formatter:           Func(formatBIRD),
 	}
 }
 

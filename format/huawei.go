@@ -29,7 +29,7 @@ func huaweiSpec() VendorSpec {
 		SupportsAggregation: generationFlags(GenPrefixList),
 		SupportsRefine:      generationFlags(GenPrefixList),
 		SupportsZeroASPath:  true,
-		Formatter:           FormatterFunc(formatHuawei),
+		Formatter:           Func(formatHuawei),
 	}
 }
 

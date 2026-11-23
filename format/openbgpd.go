@@ -28,7 +28,7 @@ func openBGPDSpec() VendorSpec {
 		SupportsRefine:      generationFlags(GenPrefixList, GenEACL),
 		SupportsZeroASPath:  false,
 		SupportsIPv6EACL:    true,
-		Formatter:           FormatterFunc(formatOpenBGPD),
+		Formatter:           Func(formatOpenBGPD),
 	}
 }
 

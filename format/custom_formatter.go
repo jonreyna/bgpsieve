@@ -24,7 +24,7 @@ type customToken struct {
 	text string
 }
 
-// CustomFormatter is a compiled, stateless [Formatter] implementing bgpq3's
+// CustomFormatter is a compiled, stateless [Interface] implementing bgpq3's
 // user-defined -F format string syntax (%n/%r, %l, %N, %m, %i, %%, \n, \t, \\).
 //
 // Compiling the pattern ahead of time via [CompileCustom] catches invalid
@@ -140,7 +140,7 @@ func parseBackslashEscape(esc byte) byte {
 	}
 }
 
-// Format implements [Formatter], rendering all prefixes in res according to f's
+// Format implements [Interface], rendering all prefixes in res according to f's
 // compiled pattern. Only [GenPrefixList] is supported.
 func (f *CustomFormatter) Format(w io.Writer, res *Result, opts *Options) error {
 
@@ -210,7 +210,7 @@ func customFormatSpec() VendorSpec {
 		DisplayName:          "User-Defined Format (-F)",
 		SupportedGenerations: []Generation{GenPrefixList},
 		SupportsMixedAF:      true,
-		Formatter: FormatterFunc(func(w io.Writer, res *Result, opts *Options) error {
+		Formatter: Func(func(w io.Writer, res *Result, opts *Options) error {
 			o := normalizeOptions(opts)
 			cf, err := CompileCustom(o.CustomFormat)
 			if err != nil {

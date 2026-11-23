@@ -31,7 +31,7 @@ func nokiaSpec() VendorSpec {
 		SupportsRefine:      generationFlags(GenPrefixList),
 		SupportsZeroASPath:  true,
 		SupportsIPv6EACL:    true,
-		Formatter:           FormatterFunc(formatNokia),
+		Formatter:           Func(formatNokia),
 	}
 }
 

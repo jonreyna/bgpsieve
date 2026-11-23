@@ -29,7 +29,7 @@ func ciscoXRSpec() VendorSpec {
 		SupportsAggregation: generationFlags(GenPrefixList),
 		SupportsRefine:      generationFlags(GenPrefixList),
 		SupportsZeroASPath:  true,
-		Formatter:           FormatterFunc(formatCiscoXR),
+		Formatter:           Func(formatCiscoXR),
 	}
 }
 

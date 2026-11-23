@@ -4,9 +4,9 @@
 // MD-CLI, Huawei VRP, and user-defined -F format strings), plus a startup-only
 // text/template vendor plugin loader.
 //
-// Each built-in or plugin vendor pairs a minimal 1-method [Formatter] with
+// Each built-in or plugin vendor pairs a minimal 1-method [Interface] with
 // static [VendorSpec] capability metadata registered in a [Registry].
-// All formatting state is local to each [Formatter.Format] call with zero
+// All formatting state is local to each [Interface.Format] call with zero
 // package-level mutable state.
 //
 // Derived from bgpq3 (bgpq3_printer.c and sx_prefix.c), originally created by

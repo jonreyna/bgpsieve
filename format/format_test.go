@@ -775,7 +775,7 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	customSpec := format.VendorSpec{
 		Vendor:    "custom-test",
-		Formatter: format.FormatterFunc(func(io.Writer, *format.Result, *format.Options) error { return nil }),
+		Formatter: format.Func(func(io.Writer, *format.Result, *format.Options) error { return nil }),
 	}
 
 	if err := cp.Register(&customSpec); err != nil {

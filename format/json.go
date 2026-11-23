@@ -32,7 +32,7 @@ func jsonSpec() VendorSpec {
 		SupportsAggregation: generationFlags(GenPrefixList),
 		SupportsRefine:      generationFlags(GenPrefixList),
 		SupportsZeroASPath:  true,
-		Formatter:           FormatterFunc(formatJSON),
+		Formatter:           Func(formatJSON),
 	}
 }
 

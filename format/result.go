@@ -5,8 +5,8 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-// Result carries the transformed prefix trees and ASN set to be rendered by a
-// [Formatter].
+// Result carries the transformed prefix trees and ASN set to be rendered by an
+// [Interface].
 type Result struct {
 	// V4 contains the IPv4 prefix tree, or nil if IPv4 prefixes were not generated.
 	V4 *radix.Tree

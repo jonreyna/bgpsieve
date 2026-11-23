@@ -54,7 +54,7 @@ func NewTemplateFormatter(name, src string, maxOutputBytes int64) (*TemplateForm
 	}, nil
 }
 
-// Format implements [Formatter], executing the compiled template against
+// Format implements [Interface], executing the compiled template against
 // [TemplateData] while enforcing the configured maximum output byte limit.
 func (f *TemplateFormatter) Format(w io.Writer, res *Result, opts *Options) error {
 
