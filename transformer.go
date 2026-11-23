@@ -72,6 +72,10 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		stats.BogonsStripped = stripTreeBogons(v4) + stripTreeBogons(v6)
 	}
 
+	// Count retained routes before refinement or aggregation can collapse covered
+	// descendants into glue nodes, excluding routes shorter than RefineLow.
+	retainedRoutes := countRetainedRoutes(v4, o.RefineLow) + countRetainedRoutes(v6, o.RefineLow)
+
 	applyRefine(v4, 32, o.RefineLow, o.RefineHigh)
 	applyRefine(v6, 128, o.RefineLow, o.RefineHigh)
 
@@ -107,8 +111,9 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	}
 
 	// Derive session maximum-prefix guidance from retained routes prior to
-	// filter compression so aggregated prefix ranges never under-size limits.
-	stats.SuggestedMaxPrefix = computeSuggestedMaxPrefix(stats.BeforeAggregateV4 + stats.BeforeAggregateV6)
+	// refinement or aggregation compression (with a floor of emitted entries)
+	// so collapsed prefix ranges never under-size limits.
+	stats.SuggestedMaxPrefix = computeSuggestedMaxPrefix(max(retainedRoutes, totalEntries))
 	if asns != nil {
 		stats.ASNs = asns.Len()
 	}
@@ -200,6 +205,24 @@ func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8) {
 	if refineLow > 0 {
 		t.RefineLow(refineLow)
 	}
+}
+
+func countRetainedRoutes(t *radix.Tree, refineLow uint8) int {
+
+	if t == nil {
+		return 0
+	}
+
+	n := 0
+	for e := range t.Entries() {
+		if refineLow > 0 && uint8(e.Prefix.Bits()) < refineLow { //nolint:gosec // Masked prefix Bits is 0..128.
+			continue
+		}
+
+		n++
+	}
+
+	return n
 }
 
 func countActiveEntries(t *radix.Tree) int {

@@ -360,6 +360,55 @@ func TestTransformerImmutabilityAndLimits(t *testing.T) {
 		t.Fatalf("aggregated stats = %+v, want BeforeAggregateV4=256 IPv4Prefixes=1 SuggestedMaxPrefix=312", aggRes.Stats)
 	}
 
+	// Verify SuggestedMaxPrefix counts retained routes before refinement marks
+	// covered descendants as glue (a /16 plus 256 /24s refined with RefineHigh=24
+	// still admits all 257 routes; adding RefineLow=24 excludes the /16 itself).
+	refineV4 := aggV4.Clone()
+	refineV4.Insert(netip.MustParsePrefix("198.18.0.0/16"))
+
+	refineHiRes, err := xform.Transform(context.Background(), &bgpsieve.RawResult{V4: refineV4}, &bgpsieve.TransformOptions{
+		RefineHigh: 24,
+	})
+
+	if err != nil {
+		t.Fatalf("refineHigh Transform failed: %v", err)
+	}
+
+	if refineHiRes.Stats.IPv4Prefixes != 1 || refineHiRes.Stats.SuggestedMaxPrefix != 313 {
+		t.Fatalf("refineHigh stats = %+v, want IPv4Prefixes=1 SuggestedMaxPrefix=313", refineHiRes.Stats)
+	}
+
+	refineRangeRes, err := xform.Transform(context.Background(), &bgpsieve.RawResult{V4: refineV4}, &bgpsieve.TransformOptions{
+		RefineLow:  24,
+		RefineHigh: 24,
+	})
+
+	if err != nil {
+		t.Fatalf("refineRange Transform failed: %v", err)
+	}
+
+	if refineRangeRes.Stats.IPv4Prefixes != 1 || refineRangeRes.Stats.SuggestedMaxPrefix != 312 {
+		t.Fatalf("refineRange stats = %+v, want IPv4Prefixes=1 SuggestedMaxPrefix=312", refineRangeRes.Stats)
+	}
+
+	// A lone /16 refined with RefineLow=24 still emits 1 range entry and keeps a
+	// non-zero ceiling floor rather than dropping to 0.
+	loneSupernet := radix.NewTree(false)
+	loneSupernet.Insert(netip.MustParsePrefix("198.18.0.0/16"))
+
+	loneRes, err := xform.Transform(context.Background(), &bgpsieve.RawResult{V4: loneSupernet}, &bgpsieve.TransformOptions{
+		RefineLow:  24,
+		RefineHigh: 24,
+	})
+
+	if err != nil {
+		t.Fatalf("lone supernet Transform failed: %v", err)
+	}
+
+	if loneRes.Stats.IPv4Prefixes != 1 || loneRes.Stats.SuggestedMaxPrefix != 6 {
+		t.Fatalf("lone supernet stats = %+v, want IPv4Prefixes=1 SuggestedMaxPrefix=6", loneRes.Stats)
+	}
+
 	// Standalone Transform must reject invalid refine bounds and negative limits.
 	invalidTransformCases := []struct {
 		name      string
