@@ -1,0 +1,35 @@
+services:
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+
+  bgpsieved:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - BGPSIEVE_LISTEN=:8080
+      - BGPSIEVE_METRICS_LISTEN=:9090
+      - BGPSIEVE_LOG_LEVEL=info
+      - BGPSIEVE_LOG_FORMAT=json
+      - BGPSIEVE_ADMIN_TOKEN=e2e-admin-token
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318/v1/traces
+      - OTEL_SERVICE_NAME=bgpsieved
+    ports:
+      - "18080:8080"
+      - "19090:9090"
+    depends_on:
+      - jaeger
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./configs/prometheus.test.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "19091:9090"
+    depends_on:
+      - bgpsieved

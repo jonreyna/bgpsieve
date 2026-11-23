@@ -392,15 +392,13 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _ = pMaxIdle.QueryBatch(context.Background(), &BatchRequest{
 				Backend:  "test",
 				Addr:     srv.Addr(),
 				Commands: []string{"!gas1"},
 			})
-		}()
+		})
 	}
 
 	wg.Wait()

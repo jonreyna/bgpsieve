@@ -1,0 +1,699 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	stdprometheus "github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/format"
+	"github.com/jonreyna/bgpsieve/internal/config"
+	"github.com/jonreyna/bgpsieve/internal/httpapi"
+	"github.com/jonreyna/bgpsieve/internal/obs"
+	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
+	"github.com/jonreyna/bgpsieve/radix"
+)
+
+type testStack struct {
+	handler       http.Handler
+	server        *irrdtest.Server
+	cache         *httpapi.MemoryCache
+	backendStatus *httpapi.BackendStatusTracker
+	ready         *atomic.Bool
+	levelVar      *slog.LevelVar
+	promReg       *stdprometheus.Registry
+	spanRecorder  *tracetest.SpanRecorder
+	logBuf        *bytes.Buffer
+	expandCalls   *atomic.Int64
+	transformCall *atomic.Int64
+}
+
+func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
+
+	t.Helper()
+
+	srv, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatalf("start mock irrd: %v", err)
+	}
+
+	pool := irrd.NewPool(&irrd.PoolConfig{DialTimeout: 2 * time.Second})
+	t.Cleanup(func() {
+		_ = pool.Close()
+		_ = srv.Close()
+	})
+
+	srv.SetFixture("", "!iAS-ELTEL,1", "AS20597", "AS34102")
+	srv.SetFixture("", "!gas20597", "81.9.0.0/22", "81.9.0.0/24", "81.9.1.0/24", "10.0.0.0/24")
+	srv.SetFixture("", "!gas34102", "81.9.2.0/24")
+	srv.SetFixture("", "!6as20597", "2001:db8::/32", "2001:db8:1::/48")
+	srv.SetFixture("RIPE", "!iAS-PINNED,1", "AS20597")
+	srv.SetFixture("RIPE", "!gas20597", "81.9.0.0/24")
+
+	cfg := config.Default()
+	cfg.IRRd.DefaultBackend = "local"
+	cfg.IRRd.Backends = map[string]string{"local": srv.Addr()}
+	cfg.Limits.RateLimitRPMPerIP = 0
+	cfg.Limits.NoCacheLimitRPMPerIP = 0
+	cfg.Cache.TTL = 5 * time.Minute
+	cfg.Cache.StaleTTL = 30 * time.Minute
+	cfg.Security.AdminToken = "test-admin-secret"
+	if mutateCfg != nil {
+		mutateCfg(cfg)
+	}
+
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+
+	sr := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	tracer := tp.Tracer("httpapi.test")
+
+	promReg := stdprometheus.NewRegistry()
+	svcMetrics := obs.NewPrometheusServiceMetrics(promReg)
+
+	var logBuf bytes.Buffer
+	lv := new(slog.LevelVar)
+	lv.Set(slog.LevelInfo)
+	logger, err := obs.NewLogger(&logBuf, "json", lv)
+	if err != nil {
+		t.Fatalf("NewLogger: %v", err)
+	}
+
+	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
+	var expandCalls, transformCalls atomic.Int64
+
+	baseExp := bgpsieve.NewExpander(pool)
+	countedExp := bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+		expandCalls.Add(1)
+		return baseExp.Expand(ctx, req)
+	})
+
+	exp := bgpsieve.ExpanderChain(
+		obs.MiddlewareExpanderLog(logger),
+		obs.MiddlewareExpanderMetrics(svcMetrics),
+		obs.MiddlewareExpanderTrace(tracer),
+		httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+			TTL:             cfg.Cache.TTL,
+			StaleTTL:        cfg.Cache.StaleTTL,
+			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
+			Metrics:         svcMetrics,
+			Logger:          logger,
+		}),
+	)(countedExp)
+
+	baseXform := bgpsieve.DefaultTransformer()
+	countedXform := bgpsieve.TransformerFunc(func(ctx context.Context, raw *bgpsieve.RawResult, opts *bgpsieve.TransformOptions) (*bgpsieve.Result, error) {
+		transformCalls.Add(1)
+		return baseXform.Transform(ctx, raw, opts)
+	})
+
+	xform := obs.MiddlewareTransformerTrace(tracer)(countedXform)
+	rend := obs.MiddlewareRendererTrace(tracer)(bgpsieve.NewRenderer(format.DefaultRegistry()))
+
+	ready := new(atomic.Bool)
+	ready.Store(true)
+
+	statusTracker := httpapi.NewBackendStatusTracker([]string{"local"})
+	limiter := httpapi.NewPerIPLimiter(cfg.Limits.RateLimitRPMPerIP, cfg.Limits.NoCacheLimitRPMPerIP, cfg.Limits.MaxTrackedClientIPs)
+
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
+		Config:        cfg,
+		Version:       "1.0.0-test",
+		Registry:      format.DefaultRegistry(),
+		Expander:      exp,
+		Transformer:   xform,
+		Renderer:      rend,
+		Cache:         cache,
+		Limiter:       limiter,
+		BackendStatus: statusTracker,
+		Metrics:       svcMetrics,
+		Tracer:        tracer,
+		Logger:        logger,
+		LevelVar:      lv,
+		Ready:         ready,
+	})
+
+	return &testStack{
+		handler:       handler,
+		server:        srv,
+		cache:         cache,
+		backendStatus: statusTracker,
+		ready:         ready,
+		levelVar:      lv,
+		promReg:       promReg,
+		spanRecorder:  sr,
+		logBuf:        &logBuf,
+		expandCalls:   &expandCalls,
+		transformCall: &transformCalls,
+	}
+}
+
+func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T) {
+
+	t.Parallel()
+
+	st := newTestStack(t, nil)
+
+	// 1. First POST /v1/generate (Cisco JSON) -> MISS.
+	body := `{"vendor":"cisco","generation":"prefix_list","name":"ELTEL","objects":["AS-ELTEL"],"aggregate":true,"strip_bogons":true}`
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	rec := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Cache") != "MISS" {
+		t.Fatalf("first generate: code=%d x-cache=%q body=%s", rec.Code, rec.Header().Get("X-Cache"), rec.Body.String())
+	}
+
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected non-empty ETag header")
+	}
+
+	var env httpapi.GenerateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	if env.Stats.BogonsStripped != 1 || env.Stats.CacheHit || len(env.Entries) == 0 || !strings.Contains(env.Config, "ip prefix-list ELTEL") {
+		t.Fatalf("unexpected envelope: %+v", env)
+	}
+
+	// 2. Second request for DIFFERENT vendor (Juniper text/plain) -> vendor-agnostic raw cache HIT!
+	bodyJun := `{"vendor":"juniper","generation":"eacl","name":"eltel/spec","objects":["AS-ELTEL"],"aggregate":true,"strip_bogons":true,"match":"community blackhole"}`
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(bodyJun))
+	req2.Header.Set("Accept", "text/plain")
+	rec2 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusOK || rec2.Header().Get("X-Cache") != "HIT" || !strings.HasPrefix(rec2.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("second generate (text/plain): code=%d x-cache=%q ct=%q", rec2.Code, rec2.Header().Get("X-Cache"), rec2.Header().Get("Content-Type"))
+	}
+
+	if !strings.Contains(rec2.Body.String(), "term spec {") || st.expandCalls.Load() != 1 {
+		t.Fatalf("expected 1 upstream expansion + juniper text output, calls=%d out=%s", st.expandCalls.Load(), rec2.Body.String())
+	}
+
+	// 3. Matching If-None-Match short-circuits with 304 BEFORE Transform runs!
+	beforeTransform := st.transformCall.Load()
+	req3 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
+	req3.Header.Set("If-None-Match", etag)
+	rec3 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec3, req3)
+
+	if rec3.Code != http.StatusNotModified || rec3.Body.Len() != 0 {
+		t.Fatalf("304 check: code=%d body=%q", rec3.Code, rec3.Body.String())
+	}
+
+	if st.transformCall.Load() != beforeTransform {
+		t.Fatal("expected 304 Not Modified to short-circuit before Transform")
+	}
+
+	// 4. Cache-Control: no-cache forces a fresh upstream expansion.
+	req4 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
+	req4.Header.Set("Cache-Control", "no-cache")
+	rec4 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec4, req4)
+
+	if rec4.Code != http.StatusOK || st.expandCalls.Load() != 2 {
+		t.Fatalf("no-cache refresh: code=%d expandCalls=%d", rec4.Code, st.expandCalls.Load())
+	}
+
+	// 5. Convenience GET endpoints: prefix-lists, as-paths (in & out), as-sets.
+	for _, tc := range []struct {
+		path   string
+		substr string
+	}{
+		{"/v1/prefix-lists/cisco/AS-ELTEL?af=4&aggregate=true&strip_bogons=true&name=P1&refine_high=24", "ip prefix-list P1"},
+		{"/v1/prefix-lists/juniper/RIPE::AS-PINNED?af=4&name=PIN", "prefix-list PIN"},
+		{"/v1/as-paths/cisco/AS-ELTEL?direction=in&asn=20597&name=AP", "ip as-path access-list AP"},
+		{"/v1/as-paths/juniper/AS-ELTEL?direction=out&asn=20597", "as-path"},
+		{"/v1/as-sets/juniper/AS-ELTEL?name=ASGRP", "as-list-group ASGRP"},
+	} {
+		gReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, http.NoBody)
+		gReq.Header.Set("Accept", "text/plain")
+		gRec := httptest.NewRecorder()
+		st.handler.ServeHTTP(gRec, gReq)
+		if gRec.Code != http.StatusOK || !strings.Contains(gRec.Body.String(), tc.substr) {
+			t.Errorf("GET %s: code=%d body=%q, want %q", tc.path, gRec.Code, gRec.Body.String(), tc.substr)
+		}
+	}
+}
+
+func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
+
+	t.Parallel()
+
+	st := newTestStack(t, func(c *config.Config) {
+		c.Server.CORSAllowedOrigins = []string{"https://netbox.example.net"}
+	})
+
+	// /v1/info attribution & allowlisted backends.
+	rec := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/info", http.NoBody))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Alexandre Snarskii") || !strings.Contains(rec.Body.String(), `"local"`) {
+		t.Fatalf("/v1/info unexpected: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// /v1/status starts in warming_up (< 10 lookups) and omits sensitive fields.
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/status", http.NoBody))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"warming_up"`) {
+		t.Fatalf("/v1/status warming_up unexpected: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Drive 10 lookups -> /v1/status transitions to "active".
+	for range 10 {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/AS-ELTEL", http.NoBody)
+		st.handler.ServeHTTP(httptest.NewRecorder(), r)
+	}
+
+	st.backendStatus.SetState("local", irrd.CircuitOpen)
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/status", http.NoBody))
+	body := rec.Body.String()
+	if !strings.Contains(body, `"state":"active"`) || !strings.Contains(body, `"degraded_stale"`) {
+		t.Fatalf("/v1/status active+degraded unexpected: %s", body)
+	}
+
+	// Privacy invariant: /v1/status must never expose AS-ELTEL or goroutines/heap.
+	if strings.Contains(body, "AS-ELTEL") || strings.Contains(body, "goroutine") || strings.Contains(body, "heap") {
+		t.Fatalf("/v1/status leaked private/internal data: %s", body)
+	}
+
+	// Admin endpoints reject missing/bad token and accept valid bearer token.
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /v1/cache/stats code = %d, want 401", rec.Code)
+	}
+
+	authReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody)
+	authReq.Header.Set("Authorization", "Bearer test-admin-secret")
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, authReq)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hits":9`) {
+		t.Fatalf("auth /v1/cache/stats code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	delReq := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/v1/cache?object=AS-ELTEL&backend=local", http.NoBody)
+	delReq.Header.Set("Authorization", "Bearer test-admin-secret")
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, delReq)
+	if rec.Code != http.StatusNoContent || st.cache.Stats().Entries != 0 {
+		t.Fatalf("DELETE /v1/cache code=%d entries=%d", rec.Code, st.cache.Stats().Entries)
+	}
+
+	// Dynamic log-level toggle via PUT /admin/log-level.
+	lvlReq := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/admin/log-level", strings.NewReader(`{"level":"debug"}`))
+	lvlReq.Header.Set("Authorization", "Bearer test-admin-secret")
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, lvlReq)
+	if rec.Code != http.StatusOK || st.levelVar.Level() != slog.LevelDebug {
+		t.Fatalf("PUT /admin/log-level code=%d level=%v", rec.Code, st.levelVar.Level())
+	}
+
+	// Healthz / Readyz transitions.
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/healthz code=%d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/readyz ready code=%d", rec.Code)
+	}
+
+	st.ready.Store(false)
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", http.NoBody))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/readyz draining code=%d, want 503", rec.Code)
+	}
+
+	// CORS allowlist preflight.
+	optReq := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/v1/generate", http.NoBody)
+	optReq.Header.Set("Origin", "https://netbox.example.net")
+	rec = httptest.NewRecorder()
+	st.handler.ServeHTTP(rec, optReq)
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://netbox.example.net" {
+		t.Fatalf("CORS preflight failed: code=%d hdr=%q", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// SSRF non-allowlisted backend, IRRd injection, and max_prefixes 422.
+	for _, tc := range []struct {
+		name     string
+		payload  string
+		wantCode int
+	}{
+		{"ssrf_arbitrary_host", `{"backend":"169.254.169.254:43","objects":["AS-ELTEL"]}`, http.StatusBadRequest},
+		{"irrd_newline_injection", `{"objects":["AS-ELTEL\n!q"]}`, http.StatusBadRequest},
+		{"unknown_json_field", `{"objects":["192.0.2.0/24"],"bogus":1}`, http.StatusBadRequest},
+		{"max_prefixes_422", `{"objects":["AS-ELTEL"],"max_prefixes":1}`, http.StatusUnprocessableEntity},
+	} {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(tc.payload))
+		w := httptest.NewRecorder()
+		st.handler.ServeHTTP(w, r)
+		if w.Code != tc.wantCode || w.Header().Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s: code=%d ct=%q body=%s, want %d", tc.name, w.Code, w.Header().Get("Content-Type"), w.Body.String(), tc.wantCode)
+		}
+	}
+
+	// Internal metrics + pprof server.
+	metricsHandler := httpapi.NewAdminMetricsHandler(st.promReg, st.levelVar, true, nil)
+	rec = httptest.NewRecorder()
+	metricsHandler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", http.NoBody))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bgpsieve_requests_total") {
+		t.Fatalf("internal /metrics failed: code=%d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	metricsHandler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/pprof/", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("internal /debug/pprof/ failed: code=%d", rec.Code)
+	}
+}
+
+func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
+
+	t.Parallel()
+
+	ext := httpapi.NewClientIPExtractor("CF-Connecting-IP", []string{"10.0.0.0/8", "172.16.0.0/12"})
+
+	// Untrusted RemoteAddr ignores spoofed proxy headers.
+	r1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	r1.RemoteAddr = "198.51.100.7:1234"
+	r1.Header.Set("CF-Connecting-IP", "203.0.113.9")
+	if got := ext.Extract(r1); got != "198.51.100.7" {
+		t.Fatalf("untrusted proxy extract = %q, want 198.51.100.7", got)
+	}
+
+	// Trusted proxy honors CF-Connecting-IP.
+	r2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	r2.RemoteAddr = "10.1.2.3:443"
+	r2.Header.Set("CF-Connecting-IP", "203.0.113.9")
+	if got := ext.Extract(r2); got != "203.0.113.9" {
+		t.Fatalf("CF-Connecting-IP extract = %q, want 203.0.113.9", got)
+	}
+
+	// Trusted proxy falls back to rightmost untrusted X-Forwarded-For hop.
+	r3 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	r3.RemoteAddr = "10.1.2.3:443"
+	r3.Header.Set("X-Forwarded-For", "1.1.1.1, 203.0.113.42, 172.16.0.5")
+	if got := ext.Extract(r3); got != "203.0.113.42" {
+		t.Fatalf("XFF rightmost untrusted = %q, want 203.0.113.42", got)
+	}
+
+	// Bounded LRU eviction prevents memory exhaustion under IP spoofing.
+	lim := httpapi.NewPerIPLimiter(2, 1, 3)
+	for _, ip := range []string{"1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"} {
+		if !lim.Allow(ip, false) {
+			t.Fatalf("first request for %s unexpectedly limited", ip)
+		}
+	}
+
+	if lim.TrackedIPs() != 3 {
+		t.Fatalf("TrackedIPs = %d, want 3 (bounded LRU)", lim.TrackedIPs())
+	}
+
+	// Enforce 429 + Retry-After on HTTP stack.
+	st := newTestStack(t, func(c *config.Config) {
+		c.Limits.RateLimitRPMPerIP = 1
+		c.Limits.NoCacheLimitRPMPerIP = 1
+	})
+
+	reqA := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/192.0.2.0/24", http.NoBody)
+	_ = reqA
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
+	req1.RemoteAddr = "198.51.100.10:5000"
+	rec1 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first allowed request code = %d", rec1.Code)
+	}
+
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
+	req2.RemoteAddr = "198.51.100.10:5001"
+	rec2 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests || rec2.Header().Get("Retry-After") == "" {
+		t.Fatalf("rate-limited response: code=%d retry-after=%q", rec2.Code, rec2.Header().Get("Retry-After"))
+	}
+}
+
+func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
+
+	t.Parallel()
+
+	cache := httpapi.NewMemoryCache(16, 20*time.Millisecond, 5*time.Minute)
+	now := time.Now()
+	var mu sync.Mutex
+	nowFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+
+	var calls atomic.Int64
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var failUpstream atomic.Bool
+
+	stub := bgpsieve.ExpanderFunc(func(ctx context.Context, _ *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(started)
+			<-release
+		}
+
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		if failUpstream.Load() {
+			return nil, errors.New("upstream down")
+		}
+
+		v4 := radix.NewIPv4Tree()
+		v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
+		return &bgpsieve.RawResult{V4: v4}, nil
+	})
+
+	mw := httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+		TTL:             20 * time.Millisecond,
+		StaleTTL:        5 * time.Minute,
+		UpstreamTimeout: 5 * time.Second,
+		Now:             nowFn,
+	})(stub)
+
+	req := &bgpsieve.ExpandRequest{Backend: "local", Objects: []string{"AS-ELTEL"}, AddressFamily: bgpsieve.IPv4, ExpandPrefixes: true}
+
+	// Caller A starts expansion, then cancels its context mid-flight.
+	ctxA, cancelA := context.WithCancel(context.Background())
+	errChA := make(chan error, 1)
+	go func() {
+		_, err := mw.Expand(ctxA, req)
+		errChA <- err
+	}()
+
+	<-started
+
+	// 49 concurrent callers join the same singleflight group.
+	const waiters = 49
+	var wg sync.WaitGroup
+	errs := make(chan error, waiters)
+	for range waiters {
+		wg.Go(func() {
+			res, err := mw.Expand(context.Background(), req)
+			if err != nil || res == nil || res.V4.Len() != 1 {
+				errs <- errors.New("waiter failed")
+			}
+		})
+	}
+
+	// Cancel Caller A while upstream is still blocked; detached ctx MUST keep running!
+	cancelA()
+	if err := <-errChA; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller A err = %v, want context.Canceled", err)
+	}
+
+	close(release)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("coalesced waiter failed after caller A canceled: %v", err)
+	}
+
+	if calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d, want exactly 1", calls.Load())
+	}
+
+	// Advance clock past fresh TTL (within StaleTTL) and simulate upstream outage -> stale-if-error!
+	mu.Lock()
+	now = now.Add(time.Minute)
+	mu.Unlock()
+	failUpstream.Store(true)
+
+	staleRes, err := mw.Expand(context.Background(), req)
+	if err != nil || staleRes == nil || staleRes.V4.Len() != 1 {
+		t.Fatalf("stale-if-error failed: res=%v err=%v", staleRes, err)
+	}
+
+	if cache.Stats().StaleServed != 1 {
+		t.Fatalf("StaleServed = %d, want 1", cache.Stats().StaleServed)
+	}
+}
+
+func TestHTTPConcurrentMultiVendorRaceStress(t *testing.T) {
+
+	t.Parallel()
+
+	st := newTestStack(t, func(c *config.Config) {
+		c.Limits.MaxConcurrentRequests = 128
+	})
+
+	vendors := []string{"cisco", "cisco-xr", "juniper", "json", "bird", "openbgpd", "nokia", "nokia-md", "huawei"}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 100)
+	for i := range 100 {
+		idx := i
+		wg.Go(func() {
+			v := vendors[idx%len(vendors)]
+			payload := `{"vendor":"` + v + `","objects":["AS-ELTEL"],"strip_bogons":true}`
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(payload))
+			if idx%2 == 0 {
+				req.Header.Set("Accept", "text/plain")
+			}
+
+			rec := httptest.NewRecorder()
+			st.handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+				errCh <- errors.New("stress request failed: " + v)
+			}
+		})
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+}
+
+func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
+
+	t.Parallel()
+
+	// MemoryCache LRU eviction + StaleUntil expiration.
+	mc := httpapi.NewMemoryCache(2, time.Minute, time.Minute)
+	now := time.Now()
+	mc.Set(context.Background(), "k1", &httpapi.CachedExpansion{Backend: "b1", Objects: []string{"AS1"}, StaleUntil: now.Add(time.Minute)})
+	mc.Set(context.Background(), "k2", &httpapi.CachedExpansion{Backend: "b2", Objects: []string{"AS2"}, StaleUntil: now.Add(time.Minute)})
+	mc.Set(context.Background(), "k3", &httpapi.CachedExpansion{Backend: "b3", Objects: []string{"AS3"}, StaleUntil: now.Add(-time.Second)})
+
+	if mc.Stats().Evictions != 1 {
+		t.Fatalf("Evictions = %d, want 1", mc.Stats().Evictions)
+	}
+
+	if _, ok := mc.Get(context.Background(), "k3"); ok {
+		t.Fatal("expected expired k3 to miss")
+	}
+
+	// Admin endpoints return 404 when admin_token is unset, plus error mappings for 503/504/400.
+	cfg := config.Default()
+	cfg.IRRd.DefaultBackend = "local"
+	cfg.IRRd.Backends = map[string]string{"local": "127.0.0.1:43"}
+	cfg.Limits.RateLimitRPMPerIP = 0
+	cfg.Limits.NoCacheLimitRPMPerIP = 0
+	cfg.Security.AdminToken = ""
+
+	var mode atomic.Int32
+	stubExp := bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+		switch mode.Load() {
+		case 1:
+			return nil, irrd.ErrCircuitOpen
+
+		case 2:
+			return nil, context.DeadlineExceeded
+
+		default:
+			return nil, errors.New("upstream broke")
+		}
+	})
+
+	h := httpapi.NewHandler(&httpapi.ServerDeps{
+		Config:   cfg,
+		Version:  "test",
+		Expander: stubExp,
+	})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled admin code = %d, want 404", rec.Code)
+	}
+
+	for _, tc := range []struct {
+		m    int32
+		want int
+	}{
+		{0, http.StatusBadGateway},
+		{1, http.StatusServiceUnavailable},
+		{2, http.StatusGatewayTimeout},
+	} {
+		mode.Store(tc.m)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["AS-X"]}`)))
+		if w.Code != tc.want {
+			t.Errorf("mode %d: code=%d, want %d (body=%s)", tc.m, w.Code, tc.want, w.Body.String())
+		}
+	}
+
+	// Convenience query validation errors.
+	for _, q := range []string{
+		"/v1/prefix-lists/cisco/AS1?asn=bad",
+		"/v1/prefix-lists/cisco/AS1?max_prefixes=bad",
+		"/v1/prefix-lists/cisco/AS1?refine_low=999",
+		"/v1/prefix-lists/cisco/AS1?refine_high=999",
+		"/v1/prefix-lists/cisco/AS1?max_length=999",
+		"/v1/prefix-lists/cisco/AS1?max_depth=bad",
+		"/v1/prefix-lists/juniper/192.0.2.0?af=6&sources=RIPE",
+		"/v1/prefix-lists/juniper/192.0.2.0?af=mixed",
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, q, http.NoBody))
+		if w.Code < 400 {
+			t.Errorf("GET %s expected error status, got %d", q, w.Code)
+		}
+	}
+}
+
+// Keep io import referenced cleanly across test helpers.
+var _ = io.Discard
