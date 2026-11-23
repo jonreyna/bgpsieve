@@ -12,7 +12,10 @@ type ExpansionStats struct {
 	// BogonsStripped is the total number of bogon prefixes removed by StripBogons.
 	BogonsStripped int
 	// SuggestedMaxPrefix is a recommended BGP session maximum-prefix ceiling
-	// derived from the final prefix count (with ~20% headroom plus a 5-prefix floor).
+	// derived from retained routes after bogon stripping and prior to refinement
+	// or aggregation compression (excluding routes shorter than RefineLow, with
+	// a floor of the emitted filter entry count), using ~20% headroom plus a
+	// 5-prefix buffer.
 	SuggestedMaxPrefix int
 	// ASNs is the total number of ASNs in the final set.
 	ASNs int

@@ -306,6 +306,8 @@ func buildDifferentialCases() []oracleCase {
 		{name: "ciscoxr_G_empty", args: []string{"-XG", "100", "AS-EMPTY"}, useServer: true},
 
 		{name: "juniper_f_peer", args: []string{"-Jf", "100", "AS-BASIC"}, useServer: true},
+		{name: "juniper_f_then_a_override", args: []string{"-Jf", "100", "-a", "200", "AS100", "AS200"}, useServer: true},
+		{name: "juniper_a_then_f_override", args: []string{"-a", "200", "-Jf", "100", "AS100", "AS200"}, useServer: true},
 		{name: "juniper_f_zero", args: []string{"-Jf", "0", "AS-BASIC"}, useServer: true},
 		{name: "juniper_f_bundled_3", args: []string{"-J3f", "100", "-W", "2", "AS-32BIT"}, useServer: true},
 		{name: "juniper_f_empty", args: []string{"-Jf", "100", "AS-EMPTY"}, useServer: true},
@@ -426,8 +428,8 @@ func TestCOracleDifferentialSuite(t *testing.T) {
 			goOut, goErr, goCode := runCLI(t, goBin, args, tc.env)
 
 			if tc.expectFail {
-				if cCode == 0 || goCode == 0 {
-					t.Fatalf("expected non-zero exit for both: cCode=%d goCode=%d\ncErr=%q\ngoErr=%q", cCode, goCode, cErr, goErr)
+				if cCode <= 0 || goCode != 1 {
+					t.Fatalf("expected positive C exit code and Go exit code 1: cCode=%d goCode=%d\ncErr=%q\ngoErr=%q", cCode, goCode, cErr, goErr)
 				}
 
 				return

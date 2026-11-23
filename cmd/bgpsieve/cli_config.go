@@ -42,7 +42,7 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		asn32        = set.Bool('3', "assume target router is 32-bit ASN safe")
 		af4          = set.Bool('4', "generate IPv4 filters (default)")
 		af6          = set.Bool('6', "generate IPv6 filters")
-		replaceASN   = set.String('a', "", "replacement ASN for empty as-lists/prefix-lists")
+		_            = set.String('a', "", "replacement ASN for empty as-lists/prefix-lists")
 		aggCount     = set.Counter('A', "aggregate prefix-lists/route-filters")
 		vendorBIRD   = set.Bool('b', "generate BIRD output")
 		vendorOBGP   = set.Bool('B', "generate OpenBGPD output (enables -3)")
@@ -50,8 +50,8 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		debugCount   = set.Counter('d', "increase debug verbosity")
 		genEACL      = set.Bool('E', "generate extended ACL / route-filter / prefix-set")
 		customFmt    = set.String('F', "", "generate output in user-defined format")
-		genASPath    = set.String('f', "", "generate input as-path access-list")
-		genOASPath   = set.String('G', "", "generate output as-path access-list")
+		_            = set.String('f', "", "generate input as-path access-list")
+		_            = set.String('G', "", "generate output as-path access-list")
 		hyperAgg     = set.Bool('H', "hyper-aggregation (supernets only)")
 		serverHost   = set.String('h', defaultServer, "IRRd host[:port]")
 		localAddr    = set.String('I', "", "local source IP address to bind")
@@ -86,7 +86,20 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		vendorLong  = set.StringLong("vendor", 0, "", "vendor name (for example, template:arista)")
 	)
 
-	if err := set.Getopt(args, nil); err != nil {
+	var asnFlags []asnFlagEntry
+	err := set.Getopt(args, func(opt getopt.Option) bool {
+		switch opt.ShortName() {
+		case "a", "f", "G":
+			asnFlags = append(asnFlags, asnFlagEntry{
+				flag:  opt.ShortName(),
+				value: opt.String(),
+			})
+		}
+
+		return true
+	})
+
+	if err != nil {
 		return nil, err
 	}
 
@@ -113,7 +126,7 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		return nil, err
 	}
 
-	asNum, err := resolveASNumberFlags(set, *replaceASN, *genASPath, *genOASPath)
+	asNum, err := resolveASNumberFlags(asnFlags)
 	if err != nil {
 		return nil, err
 	}
@@ -318,31 +331,19 @@ func resolveAddressFamilyFlag(af4, af6, afMixed bool) (bgpsieve.AddressFamily, e
 	return bgpsieve.IPv4, nil
 }
 
-func resolveASNumberFlags(set *getopt.Set, replaceASN, asPathASN, oasPathASN string) (asn.ASN, error) {
+type asnFlagEntry struct {
+	flag  string
+	value string
+}
+
+func resolveASNumberFlags(entries []asnFlagEntry) (asn.ASN, error) {
 
 	var out asn.ASN
-	if set.IsSet('a') {
-		a, err := parseFlagASN(replaceASN, false)
+	for _, entry := range entries {
+		allowZero := entry.flag == "f"
+		a, err := parseFlagASN(entry.value, allowZero)
 		if err != nil {
-			return 0, fmt.Errorf("invalid -a ASN %q: %w", replaceASN, err)
-		}
-
-		out = a
-	}
-
-	if set.IsSet('f') {
-		a, err := parseFlagASN(asPathASN, true)
-		if err != nil {
-			return 0, fmt.Errorf("invalid -f ASN %q: %w", asPathASN, err)
-		}
-
-		out = a
-	}
-
-	if set.IsSet('G') {
-		a, err := parseFlagASN(oasPathASN, false)
-		if err != nil {
-			return 0, fmt.Errorf("invalid -G ASN %q: %w", oasPathASN, err)
+			return 0, fmt.Errorf("invalid -%s ASN %q: %w", entry.flag, entry.value, err)
 		}
 
 		out = a

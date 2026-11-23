@@ -51,6 +51,10 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		o = *opts
 	}
 
+	if err := validateTransformOptions(raw.V4, raw.V6, &o); err != nil {
+		return nil, err
+	}
+
 	v4 := raw.V4.Clone()
 	v6 := raw.V6.Clone()
 	asns := raw.ASNs.Clone()
@@ -67,6 +71,10 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	if o.StripBogons {
 		stats.BogonsStripped = stripTreeBogons(v4) + stripTreeBogons(v6)
 	}
+
+	// Count retained routes before refinement or aggregation can collapse covered
+	// descendants into glue nodes, excluding routes shorter than RefineLow.
+	retainedRoutes := countRetainedRoutes(v4, o.RefineLow) + countRetainedRoutes(v6, o.RefineLow)
 
 	applyRefine(v4, 32, o.RefineLow, o.RefineHigh)
 	applyRefine(v6, 128, o.RefineLow, o.RefineHigh)
@@ -96,13 +104,16 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 
 	stats.IPv4Prefixes = countActiveEntries(v4)
 	stats.IPv6Prefixes = countActiveEntries(v6)
-	totalPrefixes := stats.IPv4Prefixes + stats.IPv6Prefixes
+	totalEntries := stats.IPv4Prefixes + stats.IPv6Prefixes
 
-	if o.MaxPrefixes > 0 && totalPrefixes > o.MaxPrefixes {
-		return nil, fmt.Errorf("%w: %d prefixes exceeds limit %d", ErrPrefixLimitExceeded, totalPrefixes, o.MaxPrefixes)
+	if o.MaxPrefixes > 0 && totalEntries > o.MaxPrefixes {
+		return nil, fmt.Errorf("%w: %d prefixes exceeds limit %d", ErrPrefixLimitExceeded, totalEntries, o.MaxPrefixes)
 	}
 
-	stats.SuggestedMaxPrefix = computeSuggestedMaxPrefix(totalPrefixes)
+	// Derive session maximum-prefix guidance from retained routes prior to
+	// refinement or aggregation compression (with a floor of emitted entries)
+	// so collapsed prefix ranges never under-size limits.
+	stats.SuggestedMaxPrefix = computeSuggestedMaxPrefix(max(retainedRoutes, totalEntries))
 	if asns != nil {
 		stats.ASNs = asns.Len()
 	}
@@ -113,6 +124,62 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		ASNs:  asns,
 		Stats: stats,
 	}, nil
+}
+
+func validateTransformOptions(v4, v6 *radix.Tree, o *TransformOptions) error {
+
+	if o.MaxPrefixes < 0 {
+		return &ValidationError{Field: "max_prefixes", Reason: "must be >= 0"}
+	}
+
+	if o.RefineLow == 0 && o.RefineHigh == 0 {
+		return nil
+	}
+
+	if v4 != nil {
+		if err := validateRefineBoundsForAF("ipv4", 32, o.RefineLow, o.RefineHigh); err != nil {
+			return err
+		}
+	}
+
+	if v6 != nil {
+		if err := validateRefineBoundsForAF("ipv6", 128, o.RefineLow, o.RefineHigh); err != nil {
+			return err
+		}
+	}
+
+	if v4 == nil && v6 == nil && o.RefineHigh > 0 && o.RefineLow > o.RefineHigh {
+		return &ValidationError{
+			Field:  "refine_low",
+			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", o.RefineLow, o.RefineHigh),
+		}
+	}
+
+	return nil
+}
+
+func validateRefineBoundsForAF(af string, maxBits, refineLow, refineHigh uint8) error {
+
+	hi := refineHigh
+	if hi == 0 {
+		hi = maxBits
+	}
+
+	if refineLow > maxBits || hi > maxBits {
+		return &ValidationError{
+			Field:  "refine",
+			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", refineLow, hi, maxBits, af),
+		}
+	}
+
+	if refineLow > hi {
+		return &ValidationError{
+			Field:  "refine_low",
+			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", refineLow, hi),
+		}
+	}
+
+	return nil
 }
 
 func stripTreeBogons(t *radix.Tree) int {
@@ -138,6 +205,24 @@ func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8) {
 	if refineLow > 0 {
 		t.RefineLow(refineLow)
 	}
+}
+
+func countRetainedRoutes(t *radix.Tree, refineLow uint8) int {
+
+	if t == nil {
+		return 0
+	}
+
+	n := 0
+	for e := range t.Entries() {
+		if refineLow > 0 && uint8(e.Prefix.Bits()) < refineLow { //nolint:gosec // Masked prefix Bits is 0..128.
+			continue
+		}
+
+		n++
+	}
+
+	return n
 }
 
 func countActiveEntries(t *radix.Tree) int {
