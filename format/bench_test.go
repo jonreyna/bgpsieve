@@ -22,7 +22,7 @@ func BenchmarkFormatVendors10kPrefixes(b *testing.B) {
 
 	tree.Aggregate()
 	res := &format.Result{V4: tree}
-	reg := format.Default()
+	reg := format.DefaultRegistry()
 
 	vendors := []format.Vendor{
 		format.VendorCisco,
@@ -64,7 +64,7 @@ func BenchmarkFormatJuniperASList5kASNs(b *testing.B) {
 	}
 
 	res := &format.Result{ASNs: set}
-	spec, _ := format.Default().Lookup(format.VendorJuniper)
+	spec, _ := format.DefaultRegistry().Lookup(format.VendorJuniper)
 	opts := &format.Options{
 		Generation: format.GenASSet,
 		Name:       "BENCH_AS",
