@@ -20,10 +20,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/docs"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/config"
 	"github.com/jonreyna/bgpsieve/internal/httpapi"
 	"github.com/jonreyna/bgpsieve/internal/obs"
+	"github.com/jonreyna/bgpsieve/internal/webui"
 	"github.com/jonreyna/bgpsieve/irrd"
 )
 
@@ -249,7 +251,16 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	}()
 
 	querier := buildQuerier(cfg, pool, irrdMetrics, statusTracker, tracer, logger)
-	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
+	memCache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
+	var cache httpapi.RawCache = memCache
+	if cfg.Cache.GCSBucket != "" {
+		gcsCache := httpapi.NewGCSCache(&httpapi.GCSCacheOptions{
+			Bucket: cfg.Cache.GCSBucket,
+			Logger: logger,
+		})
+
+		cache = httpapi.NewLayeredCache(memCache, gcsCache)
+	}
 
 	exp := bgpsieve.ExpanderChain(
 		obs.MiddlewareExpanderLog(logger),
@@ -275,6 +286,11 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	ready := new(atomic.Bool)
 	ready.Store(true)
 
+	var uiHandler http.Handler
+	if cfg.UI.Enabled {
+		uiHandler = webui.NewHandler(docs.OpenAPISpec)
+	}
+
 	mainHandler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:        cfg,
 		Version:       version,
@@ -290,6 +306,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		Logger:        logger,
 		LevelVar:      levelVar,
 		Ready:         ready,
+		UIHandler:     uiHandler,
 	})
 
 	mainSrv := newHTTPServer(cfg, mainHandler)

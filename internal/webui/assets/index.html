@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bgpsieve — BGP Routing Policy Filter Generator</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">bgpsieve</span>
+        <span class="brand-sub">BGP Routing Filter Generator</span>
+      </div>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="/" class="nav-link active">Playground</a>
+        <a href="/docs" class="nav-link">API Docs</a>
+        <a href="/openapi.yaml" class="nav-link">OpenAPI YAML</a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="status-strip" aria-label="Service status">
+    <div class="container status-inner">
+      <div class="status-items">
+        <span id="status-health" class="pill pill-muted">Status: loading…</span>
+        <span id="status-cache" class="pill pill-muted">Cache: —</span>
+        <span id="status-limits" class="pill pill-muted">Limits: —</span>
+      </div>
+      <button type="button" id="refresh-status-btn" class="btn btn-ghost btn-sm">Refresh Status</button>
+    </div>
+  </section>
+
+  <main class="container layout">
+    <section class="panel" aria-label="Filter configuration">
+      <div class="panel-header">
+        <h1>Filter Playground</h1>
+        <p class="muted">Generate prefix-lists, route-filters, AS-path filters, and AS-sets from IRR data.</p>
+      </div>
+
+      <form id="generate-form" class="form-grid" novalidate>
+        <div class="field field-full">
+          <label for="objects">IRR Objects / AS-SETs / ASNs / Prefixes</label>
+          <input id="objects" name="objects" type="text" value="AS20597" placeholder="AS-ELTEL, RIPE::AS20597, 192.0.2.0/24" required>
+          <span class="hint">Space or comma separated. Supports SOURCE::OBJECT pinning.</span>
+        </div>
+
+        <div class="field field-full">
+          <label for="except">Except (Stoplist)</label>
+          <input id="except" name="except" type="text" placeholder="Optional space/comma-separated AS-SETs or ASNs to exclude">
+        </div>
+
+        <div class="field">
+          <label for="vendor">Vendor</label>
+          <select id="vendor" name="vendor"></select>
+        </div>
+
+        <div class="field">
+          <label for="generation">Generation Mode</label>
+          <select id="generation" name="generation"></select>
+        </div>
+
+        <div class="field">
+          <label for="af">Address Family</label>
+          <select id="af" name="af">
+            <option value="ipv4">IPv4 (-4)</option>
+            <option value="ipv6">IPv6 (-6)</option>
+            <option value="mixed">Mixed (-x)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="name">List / Policy Name (-l)</label>
+          <input id="name" name="name" type="text" value="NN" placeholder="NN">
+        </div>
+
+        <div class="field">
+          <label for="backend">IRRd Backend</label>
+          <select id="backend" name="backend"></select>
+        </div>
+
+        <div class="field">
+          <label for="sources">Sources (-S)</label>
+          <input id="sources" name="sources" type="text" placeholder="e.g. RIPE,RADB">
+        </div>
+
+        <fieldset class="field field-full toggles">
+          <legend>Transform &amp; Output Options</legend>
+          <label class="check"><input id="aggregate" type="checkbox" checked> Aggregate (-A)</label>
+          <label class="check"><input id="hyperaggregate" type="checkbox"> Hyperaggregate (-H)</label>
+          <label class="check"><input id="strip_bogons" type="checkbox"> Strip Bogons</label>
+          <label class="check"><input id="asn32" type="checkbox"> 32-bit ASNs (-3)</label>
+          <label class="check"><input id="validate_asns" type="checkbox"> Validate ASNs (-w)</label>
+          <label class="check"><input id="sequence" type="checkbox"> Sequence (-s)</label>
+        </fieldset>
+
+        <div class="field">
+          <label for="refine_low">Refine Low (-r)</label>
+          <input id="refine_low" type="number" min="0" max="128" placeholder="0">
+        </div>
+
+        <div class="field">
+          <label for="refine_high">Refine High (-R)</label>
+          <input id="refine_high" type="number" min="0" max="128" placeholder="0">
+        </div>
+
+        <div class="field">
+          <label for="max_length">Max Length (-m)</label>
+          <input id="max_length" type="number" min="0" max="128" placeholder="0">
+        </div>
+
+        <div class="field">
+          <label for="max_depth">Max Depth (-L)</label>
+          <input id="max_depth" type="number" min="0" placeholder="0">
+        </div>
+
+        <div class="field">
+          <label for="max_prefixes">Max Prefixes Guard</label>
+          <input id="max_prefixes" type="number" min="0" placeholder="0 (unlimited)">
+        </div>
+
+        <div class="field">
+          <label for="as_number">Peer / Replacement ASN (-f/-G/-a)</label>
+          <input id="as_number" type="number" min="0" placeholder="0">
+        </div>
+
+        <div class="field field-full actions">
+          <button type="submit" id="generate-btn" class="btn btn-primary">Generate Filter</button>
+          <span id="form-error" class="error-text" role="alert"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel output-column" aria-label="Generated output and commands">
+      <div class="panel-header output-header">
+        <div>
+          <h2>Generated Configuration</h2>
+          <div id="stats-bar" class="stats-bar">
+            <span class="stat-chip">Ready</span>
+          </div>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="copy-config-btn" class="btn btn-secondary btn-sm">Copy</button>
+          <button type="button" id="download-config-btn" class="btn btn-secondary btn-sm">Download</button>
+        </div>
+      </div>
+
+      <pre id="config-output" class="code-box code-output">// Click "Generate Filter" to render vendor configuration.</pre>
+
+      <div class="command-block">
+        <div class="command-header">
+          <h3>Equivalent CLI Command (<code>bgpsieve</code> / <code>bgpq3</code>)</h3>
+          <button type="button" id="copy-cli-btn" class="btn btn-ghost btn-sm">Copy CLI</button>
+        </div>
+        <pre id="cli-preview" class="code-box code-cmd"></pre>
+      </div>
+
+      <div class="command-block">
+        <div class="command-header">
+          <h3>Equivalent <code>curl</code> Request</h3>
+          <button type="button" id="copy-curl-btn" class="btn btn-ghost btn-sm">Copy curl</button>
+        </div>
+        <pre id="curl-preview" class="code-box code-cmd"></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>
+        <strong>bgpsieve</strong> — Derived from and drop-in compatible with
+        <code>bgpq3</code> by <strong>Alexandre Snarskii</strong> (<code>snar@snar.spb.ru</code>, 2007–2026).
+        Licensed under BSD-2-Clause.
+      </p>
+      <p class="footer-links">
+        <a href="/docs">Interactive API Docs</a> · <a href="/openapi.yaml">OpenAPI 3.1</a> · <a href="/v1/info">/v1/info</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -179,11 +179,12 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 			}
 
 			return &endpointGenerateResponse{
-				request:     greq.request,
-				accept:      greq.accept,
-				etag:        etag,
-				cacheStatus: info.status,
-				notModified: true,
+				request:         greq.request,
+				accept:          greq.accept,
+				etag:            etag,
+				cacheStatus:     info.status,
+				notModified:     true,
+				publicCacheable: greq.publicCacheable,
 			}, nil
 		}
 
@@ -201,11 +202,12 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 		}
 
 		return &endpointGenerateResponse{
-			request:     greq.request,
-			result:      res,
-			accept:      greq.accept,
-			etag:        etag,
-			cacheStatus: info.status,
+			request:         greq.request,
+			result:          res,
+			accept:          greq.accept,
+			etag:            etag,
+			cacheStatus:     info.status,
+			publicCacheable: greq.publicCacheable,
 		}, nil
 	}
 }

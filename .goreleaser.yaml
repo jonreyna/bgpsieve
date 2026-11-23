@@ -1,0 +1,85 @@
+version: 2
+
+project_name: bgpsieve
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: bgpsieve
+    main: ./cmd/bgpsieve
+    binary: bgpsieve
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    goos:
+      - linux
+      - darwin
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: freebsd
+        goarch: arm64
+
+  - id: bgpsieved
+    main: ./cmd/bgpsieved
+    binary: bgpsieved
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    goos:
+      - linux
+      - darwin
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: freebsd
+        goarch: arm64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - configs/bgpsieved.example.yaml
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+sboms:
+  - artifacts: archive
+    documents:
+      - "${artifact}.spdx.json"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  header: |
+    ## bgpsieve {{ .Tag }}
+
+    Idiomatic Go BGP routing policy filter generator, library, CLI, and HTTP service
+    derived from and drop-in compatible with `bgpq3` by Alexandre Snarskii (`snar@snar.spb.ru`, 2007-2026).
+  footer: |
+    **Full Changelog**: https://github.com/jonreyna/bgpsieve/compare/{{ .PreviousTag }}...{{ .Tag }}

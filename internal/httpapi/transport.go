@@ -87,8 +87,16 @@ func NewHandler(deps *ServerDeps) http.Handler {
 		return wrapGenerateTransport(name, sharedSem, deps.Metrics, deps.Logger, srv)
 	}
 
+	batchEP := endpoint.Chain(
+		MiddlewareEndpointTrace(deps.Tracer, "generate_batch"),
+		MiddlewareEndpointRateLimit(deps.Limiter),
+	)(makeBatchEndpoint(deps.Expander, deps.Transformer, deps.Renderer))
+
+	batchSrv := kithttp.NewServer(batchEP, decodeBatchRequest(deps), encodeBatchResponse, serverOpts...)
+
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/generate", mountGen("generate", decodeGenerateRequest(deps)))
+	mux.Handle("POST /v1/generate/batch", wrapGenerateTransport("generate_batch", sharedSem, deps.Metrics, deps.Logger, batchSrv))
 	mux.Handle("GET /v1/prefix-lists/{vendor}/{object}", mountGen("prefix_lists", decodeConvenienceRequest(deps, bgpsieve.GenPrefixList)))
 	mux.Handle("GET /v1/as-paths/{vendor}/{object}", mountGen("as_paths", decodeConvenienceRequest(deps, bgpsieve.GenASPath)))
 	mux.Handle("GET /v1/as-sets/{vendor}/{object}", mountGen("as_sets", decodeConvenienceRequest(deps, bgpsieve.GenASSet)))
@@ -100,6 +108,11 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	mux.HandleFunc("PUT /admin/log-level", makeAdminLogLevelHandler(deps.Config.Security.AdminToken, deps.LevelVar, deps.Logger))
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("GET /readyz", makeReadyzHandler(deps))
+	mux.HandleFunc("GET /robots.txt", handleRobotsTxt)
+
+	if deps.UIHandler != nil {
+		mux.Handle("/", deps.UIHandler)
+	}
 
 	var handler http.Handler = mux
 	handler = corsMiddleware(deps.Config.Server.CORSAllowedOrigins, handler)
@@ -129,11 +142,17 @@ func NewAdminMetricsHandler(reg *stdprometheus.Registry, levelVar *slog.LevelVar
 	return mux
 }
 
-func setCacheResponseHeaders(w http.ResponseWriter, etag string, status CacheStatus) {
+func setCacheResponseHeaders(w http.ResponseWriter, etag string, status CacheStatus, publicCacheable bool) {
+
 	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Cache", status.HeaderValue())
 	if status == CacheStatusStale {
 		w.Header().Set("Warning", `110 - "Response is Stale"`)
+		return
+	}
+
+	if publicCacheable {
+		w.Header().Set("Cache-Control", "public, max-age=600, stale-while-revalidate=300")
 	}
 }
 
@@ -147,7 +166,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 
 		span := trace.SpanFromContext(ctx)
 		if resp.notModified {
-			setCacheResponseHeaders(w, resp.etag, resp.cacheStatus)
+			setCacheResponseHeaders(w, resp.etag, resp.cacheStatus, resp.publicCacheable)
 			span.AddEvent("http.etag_not_modified")
 			w.WriteHeader(http.StatusNotModified)
 			return nil
@@ -165,7 +184,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 			return err
 		}
 
-		setCacheResponseHeaders(w, resp.etag, resp.cacheStatus)
+		setCacheResponseHeaders(w, resp.etag, resp.cacheStatus, resp.publicCacheable)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		return json.NewEncoder(w).Encode(toGenerateEnvelope(resp, buf.String()))
@@ -265,9 +284,10 @@ func streamPlainText(
 ) error {
 
 	lazy := &lazyPlainTextWriter{
-		w:           w,
-		etag:        resp.etag,
-		cacheStatus: resp.cacheStatus,
+		w:               w,
+		etag:            resp.etag,
+		cacheStatus:     resp.cacheStatus,
+		publicCacheable: resp.publicCacheable,
 	}
 
 	bw, ok := bufioWriterPool.Get().(*bufio.Writer)
@@ -410,6 +430,7 @@ func makeInfoHandler(deps *ServerDeps) http.HandlerFunc {
 			"limits": map[string]any{
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
+				"max_batch_unauth":        deps.Config.Limits.MaxBatchUnauth,
 				"rate_limit_rpm_per_ip":   deps.Config.Limits.RateLimitRPMPerIP,
 			},
 		})
@@ -447,6 +468,7 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 			"limits": map[string]any{
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
+				"max_batch_unauth":        deps.Config.Limits.MaxBatchUnauth,
 				"rate_limit_rpm_per_ip":   deps.Config.Limits.RateLimitRPMPerIP,
 			},
 		})
@@ -546,6 +568,16 @@ func makeInternalLogLevelHandler(levelVar *slog.LevelVar, logger *slog.Logger) h
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func handleRobotsTxt(w http.ResponseWriter, _ *http.Request) {
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.WriteString(w, "User-agent: *\nDisallow: /v1/\n"); err != nil {
+		return
+	}
 }
 
 func makeReadyzHandler(deps *ServerDeps) http.HandlerFunc {

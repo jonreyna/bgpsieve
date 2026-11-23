@@ -1,0 +1,77 @@
+package webui
+
+import (
+	"embed"
+	"io/fs"
+	"net/http"
+)
+
+const (
+	uiContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+)
+
+//go:embed assets/*
+var embeddedAssets embed.FS
+
+// NewHandler returns an [http.Handler] serving the embedded filter playground
+// (GET /), interactive API documentation (GET /docs), OpenAPI YAML specification
+// (GET /openapi.yaml), and static assets (GET /static/*) with strict security
+// headers and zero third-party dependencies.
+func NewHandler(openAPISpec []byte) http.Handler {
+
+	staticFS, err := fs.Sub(embeddedAssets, "assets")
+	if err != nil {
+		panic(err)
+	}
+
+	indexHTML, err := fs.ReadFile(staticFS, "index.html")
+	if err != nil {
+		panic(err)
+	}
+
+	docsHTML, err := fs.ReadFile(staticFS, "docs.html")
+	if err != nil {
+		panic(err)
+	}
+
+	fileServer := http.StripPrefix("/static/", http.FileServer(http.FS(staticFS)))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		writeAsset(w, "text/html; charset=utf-8", "no-cache", indexHTML)
+	})
+
+	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, _ *http.Request) {
+		writeAsset(w, "text/html; charset=utf-8", "no-cache", docsHTML)
+	})
+
+	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
+		writeAsset(w, "application/yaml; charset=utf-8", "public, max-age=3600", openAPISpec)
+	})
+
+	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		fileServer.ServeHTTP(w, r)
+	})
+
+	return mux
+}
+
+func writeAsset(w http.ResponseWriter, contentType, cacheControl string, body []byte) {
+
+	setSecurityHeaders(w)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", cacheControl)
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(body); err != nil {
+		return
+	}
+}
+
+func setSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Security-Policy", uiContentSecurityPolicy)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+}

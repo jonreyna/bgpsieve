@@ -131,18 +131,20 @@ type GenerateEntryDTO struct {
 }
 
 type endpointGenerateRequest struct {
-	request     bgpsieve.Request
-	accept      string
-	ifNoneMatch string
+	request         bgpsieve.Request
+	accept          string
+	ifNoneMatch     string
+	publicCacheable bool
 }
 
 type endpointGenerateResponse struct {
-	request     bgpsieve.Request
-	result      *bgpsieve.Result
-	accept      string
-	etag        string
-	cacheStatus CacheStatus
-	notModified bool
+	request         bgpsieve.Request
+	result          *bgpsieve.Result
+	accept          string
+	etag            string
+	cacheStatus     CacheStatus
+	notModified     bool
+	publicCacheable bool
 }
 
 func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request) (any, error) {
@@ -317,6 +319,11 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		match = unescaped
 	}
 
+	maxASNs := deps.Config.Limits.MaxASNsUnauth
+	if isAdminAuthorized(r, deps.Config.Security.AdminToken) {
+		maxASNs = 0
+	}
+
 	req := bgpsieve.Request{
 		Backend:                  backendName,
 		Addr:                     backendAddr,
@@ -346,7 +353,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		ValidateASNs:             dto.ValidateASNs,
 		Sequential:               dto.Sequential,
 		MaxExpandedRangePrefixes: deps.Config.Limits.MaxExpandedRangePrefixes,
-		MaxASNs:                  deps.Config.Limits.MaxASNsUnauth,
+		MaxASNs:                  maxASNs,
 	}
 
 	if dto.ASWidth != nil {
@@ -359,9 +366,10 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 	}
 
 	return &endpointGenerateRequest{
-		request:     req,
-		accept:      r.Header.Get("Accept"),
-		ifNoneMatch: r.Header.Get("If-None-Match"),
+		request:         req,
+		accept:          r.Header.Get("Accept"),
+		ifNoneMatch:     r.Header.Get("If-None-Match"),
+		publicCacheable: r.Method == http.MethodGet,
 	}, nil
 }
 

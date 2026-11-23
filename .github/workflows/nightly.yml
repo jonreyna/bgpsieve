@@ -1,0 +1,73 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-irrd-smoke:
+    name: Polite Live IRRd Smoke (Tier 2)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Build reference C bgpq3
+        run: ./scripts/build-c-bgpq3.sh .cache/bin/bgpq3
+
+      - name: Run polite live IRRd smoke tests
+        env:
+          BGPQ3_BIN: ${{ github.workspace }}/.cache/bin/bgpq3
+        run: go test -tags=live_irrd -v -timeout=3m ./test/integration/...
+
+  extended-fuzz:
+    name: Extended Fuzzing (10m per target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Run 10-minute fuzzing across all targets
+        run: |
+          set -euo pipefail
+          for pkg in $(go list ./...); do
+            targets=$(go test -list='^Fuzz' "${pkg}" | grep '^Fuzz' || true)
+            for target in ${targets}; do
+              echo "Fuzzing ${pkg} :: ${target} (10m)"
+              go test -run=^$ -fuzz="^${target}$" -fuzztime=10m "${pkg}"
+            done
+          done
+
+      - name: Upload fuzz crashers on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashers
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
+
+  docker-e2e:
+    name: Full-Stack Docker Compose E2E (Tier 3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run full-stack E2E verification
+        run: ./scripts/e2e-stack.sh

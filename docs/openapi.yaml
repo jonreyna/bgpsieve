@@ -107,6 +107,46 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
 
+  /v1/generate/batch:
+    post:
+      operationId: generateBatch
+      summary: Generate multiple vendor-specific BGP routing policy filters in one request
+      description: >-
+        Executes up to max_batch_unauth (default 10; 50 when admin-authenticated)
+        independent filter generation specifications while sharing raw IRR cache
+        and singleflight deduplication across items.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchRequest"
+      responses:
+        "200":
+          description: Ordered list of per-item filter generation results or problem details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchResponse"
+        "400":
+          description: Malformed JSON or empty requests array
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "422":
+          description: Batch size exceeds configured limit
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "429":
+          description: Per-IP rate limit or server concurrency limit exceeded
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+
   /v1/prefix-lists/{vendor}/{object}:
     get:
       operationId: getPrefixList
@@ -462,3 +502,34 @@ components:
           type: integer
         detail:
           type: string
+
+    BatchRequest:
+      type: object
+      required: [requests]
+      additionalProperties: false
+      properties:
+        requests:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/GenerateRequest"
+
+    BatchResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              etag:
+                type: string
+              cache_status:
+                type: string
+                enum: [HIT, MISS, STALE]
+              result:
+                $ref: "#/components/schemas/GenerateResponse"
+              error:
+                $ref: "#/components/schemas/ProblemDetails"
