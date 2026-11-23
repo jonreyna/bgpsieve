@@ -23,8 +23,12 @@ func main() {
 }
 
 func runMain() int {
+
+	signal.Ignore(syscall.SIGPIPE)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
 	return run(ctx, os.Args, os.Getenv, os.Stdout, os.Stderr)
 }
 
@@ -57,22 +61,20 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return 1
 	}
 
-	clientOpts := []irrd.ClientOption{
-		irrd.WithIdentify("bgpsieve/" + version),
-	}
+	pool := irrd.NewPool(&irrd.PoolConfig{
+		MaxIdlePerKey: 1,
+		MaxTotalConns: 4,
+		Identify:      "bgpsieve/" + version,
+		LocalAddr:     cfg.localAddr,
+	})
 
-	if cfg.localAddr != "" {
-		clientOpts = append(clientOpts, irrd.WithLocalAddr(cfg.localAddr))
-	}
-
-	client := irrd.NewClient(cfg.request.Addr, clientOpts...)
 	defer func() {
-		if closeErr := client.Close(); closeErr != nil && cfg.debugLevel > 0 {
-			_, _ = fmt.Fprintf(stderr, "bgpsieve: close irrd client: %v\n", closeErr)
+		if closeErr := pool.Close(); closeErr != nil && cfg.debugLevel > 0 {
+			_, _ = fmt.Fprintf(stderr, "bgpsieve: close irrd pool: %v\n", closeErr)
 		}
 	}()
 
-	exp := bgpsieve.NewExpander(client)
+	exp := bgpsieve.NewExpander(pool)
 	if cfg.debugLevel > 0 {
 		level := slog.LevelInfo
 		if cfg.debugLevel >= 2 {

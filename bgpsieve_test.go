@@ -337,8 +337,80 @@ func TestTransformerImmutabilityAndLimits(t *testing.T) {
 		t.Fatalf("BeforeAggregateV4=%d IPv4Prefixes=%d, want 3 and 1", res.Stats.BeforeAggregateV4, res.Stats.IPv4Prefixes)
 	}
 
-	if res.Stats.SuggestedMaxPrefix != 6 || res.Stats.ASNs != 1 || res.Stats.IRRdQueries != 3 {
+	if res.Stats.SuggestedMaxPrefix != 8 || res.Stats.ASNs != 1 || res.Stats.IRRdQueries != 3 {
 		t.Fatalf("unexpected stats: %+v", res.Stats)
+	}
+
+	// Verify SuggestedMaxPrefix reflects pre-aggregation retained prefixes even
+	// when 256 /24 routes compress into a single aggregated /16 ge 24 le 24 entry.
+	aggV4 := radix.NewTree(false)
+	for octet := range 256 {
+		aggV4.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, byte(octet), 0}), 24))
+	}
+
+	aggRes, err := xform.Transform(context.Background(), &bgpsieve.RawResult{V4: aggV4}, &bgpsieve.TransformOptions{
+		Aggregate: true,
+	})
+
+	if err != nil {
+		t.Fatalf("aggregate Transform failed: %v", err)
+	}
+
+	if aggRes.Stats.BeforeAggregateV4 != 256 || aggRes.Stats.IPv4Prefixes != 1 || aggRes.Stats.SuggestedMaxPrefix != 312 {
+		t.Fatalf("aggregated stats = %+v, want BeforeAggregateV4=256 IPv4Prefixes=1 SuggestedMaxPrefix=312", aggRes.Stats)
+	}
+
+	// Standalone Transform must reject invalid refine bounds and negative limits.
+	invalidTransformCases := []struct {
+		name      string
+		raw       *bgpsieve.RawResult
+		opts      bgpsieve.TransformOptions
+		wantField string
+	}{
+		{
+			name:      "negative_max_prefixes",
+			raw:       raw,
+			opts:      bgpsieve.TransformOptions{MaxPrefixes: -1},
+			wantField: "max_prefixes",
+		},
+		{
+			name:      "refine_low_gt_high",
+			raw:       raw,
+			opts:      bgpsieve.TransformOptions{RefineLow: 25, RefineHigh: 24},
+			wantField: "refine_low",
+		},
+		{
+			name:      "refine_exceeds_ipv4_max",
+			raw:       raw,
+			opts:      bgpsieve.TransformOptions{RefineHigh: 33},
+			wantField: "refine",
+		},
+		{
+			name:      "refine_low_exceeds_ipv4_max",
+			raw:       raw,
+			opts:      bgpsieve.TransformOptions{RefineLow: 33},
+			wantField: "refine",
+		},
+		{
+			name:      "refine_exceeds_ipv6_max",
+			raw:       &bgpsieve.RawResult{V6: radix.NewTree(true)},
+			opts:      bgpsieve.TransformOptions{RefineHigh: 129},
+			wantField: "refine",
+		},
+		{
+			name:      "refine_low_gt_high_empty_trees",
+			raw:       &bgpsieve.RawResult{},
+			opts:      bgpsieve.TransformOptions{RefineLow: 25, RefineHigh: 24},
+			wantField: "refine_low",
+		},
+	}
+
+	for _, tc := range invalidTransformCases {
+		_, err := xform.Transform(context.Background(), tc.raw, &tc.opts)
+		var valErr *bgpsieve.ValidationError
+		if !errors.As(err, &valErr) || valErr.Field != tc.wantField {
+			t.Errorf("%s: Transform err = %v, want *ValidationError on %q", tc.name, err, tc.wantField)
+		}
 	}
 
 	// Refine + RefineLow + MaxPrefixes limit exceeded.

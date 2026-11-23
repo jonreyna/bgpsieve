@@ -130,6 +130,61 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("source_pin_isolation_with_default_sources", func(t *testing.T) {
+		t.Parallel()
+
+		// RIPE::AS-SHARED resolves AS-SET from RIPE, while member routes must
+		// use the default -S RADB source rather than bleeding RIPE across batches.
+		srv.SetFixture("RIPE", "!iAS-SHARED,1", "AS100")
+		srv.SetFixture("RIPE", "!gas100", "81.9.0.0/24")
+		srv.SetFixture("RADB", "!gas100", "203.0.113.0/24")
+
+		var stdout, stderr bytes.Buffer
+		code := run(context.Background(), []string{
+			"bgpsieve", "-h", srv.Addr(), "-S", "RADB", "RIPE::AS-SHARED",
+		}, emptyEnv, &stdout, &stderr)
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+
+		out := stdout.String()
+		if !strings.Contains(out, "permit 203.0.113.0/24") || strings.Contains(out, "81.9.0.0/24") {
+			t.Fatalf("source pin leaked across batches:\n%s", out)
+		}
+	})
+
+	t.Run("asn_flags_last_wins_in_cli_order", func(t *testing.T) {
+		t.Parallel()
+
+		var stdout, stderr bytes.Buffer
+		code := run(context.Background(), []string{
+			"bgpsieve", "-h", srv.Addr(), "-Jf", "100", "-a", "200", "AS100", "AS200",
+		}, emptyEnv, &stdout, &stderr)
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+
+		if !strings.Contains(stdout.String(), `"^200(200)*$"`) {
+			t.Fatalf("expected -a 200 after -f 100 to override ASNumber:\n%s", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		code = run(context.Background(), []string{
+			"bgpsieve", "-h", srv.Addr(), "-a", "200", "-Jf", "100", "AS100", "AS200",
+		}, emptyEnv, &stdout, &stderr)
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+
+		if !strings.Contains(stdout.String(), `"^100(100)*$"`) {
+			t.Fatalf("expected -f 100 after -a 200 to override ASNumber:\n%s", stdout.String())
+		}
+	})
+
 	t.Run("epipe_exits_cleanly_zero", func(t *testing.T) {
 		t.Parallel()
 
