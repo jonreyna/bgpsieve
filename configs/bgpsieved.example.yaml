@@ -1,0 +1,64 @@
+server:
+  listen: ":8080"                # falls back to :$PORT when BGPSIEVE_LISTEN is unset
+  metrics_listen: ""             # optional internal bind (e.g. "127.0.0.1:9090") for /metrics & pprof
+  enable_pprof: false            # mounts /debug/pprof/* ONLY on metrics_listen when true
+  cors_allowed_origins: []       # optional allowlist (e.g. ["https://netbox.example.net"]); empty = same-origin
+  trusted_proxies:               # proxy headers trusted for per-IP rate limiting
+    header: "CF-Connecting-IP"   # or "X-Forwarded-For" (rightmost untrusted hop)
+    cidrs: []                    # e.g. Cloudflare / Cloud Run proxy CIDRs
+  read_header_timeout: 5s
+  read_timeout: 15s
+  write_timeout: 60s
+  idle_timeout: 120s
+  shutdown_timeout: 15s
+
+ui:
+  enabled: true                  # --enable-ui=false unmounts /, /docs, /static/*
+
+logging:
+  level: info                    # debug | info | warn | error
+  format: json                   # json | gcp_json | text
+
+irrd:
+  default_backend: ntt
+  identify: "bgpsieve/1.0.0 (+https://github.com/jonreyna/bgpsieve)"
+  upstream_timeout: 30s
+  backends:
+    ntt: "rr.ntt.net:43"
+    radb: "whois.radb.net:43"
+  pool:
+    max_idle_per_key: 4
+    max_total_conns: 32
+    dial_timeout: 5s
+    max_conn_lifetime: 10m
+  polite:
+    enabled: true                # BGPSIEVE_PUBLIC_POLITE_MODE=true
+    requests_per_second: 5.0
+    burst: 10
+    max_concurrent_per_backend: 2
+    pipeline_window: 64
+    circuit_failure_threshold: 5
+    circuit_open_duration: 60s
+
+cache:
+  ttl: 20m                       # 5m recommended for private IRRd mirrors; 20m for public polite mode
+  stale_ttl: 2h
+  max_entries: 2048
+  gcs_bucket: ""                 # optional Always-Free GCS bucket for Cloud Run cold-start persistence
+
+limits:
+  rate_limit_rpm_per_ip: 10
+  nocache_limit_rpm_per_ip: 1
+  max_tracked_client_ips: 10000  # bounded LRU IP map prevents memory exhaustion under IP spoofing
+  max_objects_per_request: 100
+  max_asns_unauth: 15000
+  max_batch_unauth: 10
+  max_expanded_range_prefixes: 65536
+  max_irrd_payload_bytes: 33554432
+  max_concurrent_requests: 64
+
+plugins:
+  template_dir: ""               # optional startup-only directory of *.tmpl vendor plugins
+
+security:
+  admin_token: ""                # inject via BGPSIEVE_ADMIN_TOKEN; gates DELETE /v1/cache & GET /v1/cache/stats

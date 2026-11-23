@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Full-stack Docker Compose E2E verification for bgpsieved + Prometheus + Jaeger.
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}"
+
+trap 'docker compose -f docker-compose.test.yml down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+
+docker compose -f docker-compose.test.yml up -d --build
+
+echo "Waiting for bgpsieved readiness..."
+READY=0
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:18080/readyz >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 1
+done
+
+if [[ "${READY}" -ne 1 ]]; then
+  echo "ERROR: bgpsieved did not become ready in time." >&2
+  exit 1
+fi
+
+curl -fsS http://127.0.0.1:18080/healthz | grep -q '"status":"ok"'
+curl -fsS http://127.0.0.1:18080/v1/info | grep -q 'Alexandre Snarskii'
+curl -fsS http://127.0.0.1:18080/v1/status | grep -q '"status":"healthy"'
+
+TRACE_ID="4bf92f3577b34da6a3ce929d0e0e4736"
+curl -fsS -X POST http://127.0.0.1:18080/v1/generate \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/plain" \
+  -H "traceparent: 00-${TRACE_ID}-00f067aa0ba902b7-01" \
+  -d '{"vendor":"juniper","generation":"eacl","name":"e2e/test","objects":["81.9.0.0/24","81.9.1.0/24"],"aggregate":true}' \
+  | grep -q 'route-filter 81.9.0.0/23 prefix-length-range /24-/24;'
+
+echo "Verifying Prometheus metric scrape..."
+PROM_OK=0
+for _ in $(seq 1 20); do
+  if curl -fsS 'http://127.0.0.1:19091/api/v1/query?query=bgpsieve_requests_total' \
+    | grep -q '"__name__":"bgpsieve_requests_total"'; then
+    PROM_OK=1
+    break
+  fi
+  sleep 1
+done
+
+if [[ "${PROM_OK}" -ne 1 ]]; then
+  echo "ERROR: Prometheus did not scrape bgpsieve_requests_total in time." >&2
+  exit 1
+fi
+
+curl -fsS http://127.0.0.1:19090/metrics | grep -q 'bgpsieve_requests_total'
+
+echo "Verifying Jaeger OTLP trace ingestion..."
+for _ in $(seq 1 15); do
+  if curl -fsS "http://127.0.0.1:16686/api/traces/${TRACE_ID}" | grep -q 'bgpsieved'; then
+    echo "E2E stack verification succeeded."
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "ERROR: Jaeger did not ingest trace ${TRACE_ID} in time." >&2
+exit 1

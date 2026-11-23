@@ -1,0 +1,464 @@
+openapi: 3.1.0
+info:
+  title: bgpsieved HTTP API
+  version: 1.0.0
+  description: >-
+    BGP routing policy filter generator HTTP service derived from and drop-in
+    compatible with bgpq3 by Alexandre Snarskii (snar@snar.spb.ru, 2007-2026).
+  license:
+    name: BSD-2-Clause
+    identifier: BSD-2-Clause
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+paths:
+  /v1/generate:
+    post:
+      operationId: generateFilter
+      summary: Generate a vendor-specific BGP routing policy filter
+      parameters:
+        - name: Accept
+          in: header
+          required: false
+          description: Set to `text/plain` to stream raw router configuration directly.
+          schema:
+            type: string
+            enum: [application/json, text/plain]
+        - name: If-None-Match
+          in: header
+          required: false
+          description: ETag from a previous response for 304 Not Modified short-circuiting.
+          schema:
+            type: string
+        - name: Cache-Control
+          in: header
+          required: false
+          description: Pass `no-cache` to bypass fresh cache entries (subject to stricter per-IP limits).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateRequest"
+      responses:
+        "200":
+          description: Generated routing policy filter
+          headers:
+            ETag:
+              schema:
+                type: string
+            X-Cache:
+              schema:
+                type: string
+                enum: [HIT, MISS, STALE]
+            Warning:
+              description: Present when serving a stale cached response during upstream IRRd failure.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+            text/plain:
+              schema:
+                type: string
+        "304":
+          description: Resource unchanged (matching If-None-Match ETag)
+        "400":
+          description: Validation error (invalid vendor, mutually exclusive flags, SSRF/injection rejected)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "422":
+          description: Safety ceiling exceeded (max_prefixes, max objects, range cardinality, or max ASNs)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "429":
+          description: Per-IP rate limit or server concurrency limit exceeded
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "502":
+          description: Upstream IRRd protocol or transport error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "503":
+          description: Upstream IRRd circuit breaker is open
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "504":
+          description: Upstream IRRd request timed out
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+
+  /v1/prefix-lists/{vendor}/{object}:
+    get:
+      operationId: getPrefixList
+      summary: Convenience endpoint for generating a prefix-list
+      parameters:
+        - $ref: "#/components/parameters/VendorPath"
+        - $ref: "#/components/parameters/ObjectPath"
+        - name: af
+          in: query
+          schema:
+            type: string
+            enum: ["4", "6", "mixed", "ipv4", "ipv6"]
+        - name: aggregate
+          in: query
+          schema:
+            type: boolean
+        - name: hyperaggregate
+          in: query
+          schema:
+            type: boolean
+        - name: strip_bogons
+          in: query
+          schema:
+            type: boolean
+        - name: name
+          in: query
+          schema:
+            type: string
+        - name: backend
+          in: query
+          schema:
+            type: string
+        - name: sources
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Generated prefix-list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+            text/plain:
+              schema:
+                type: string
+        "304":
+          description: Not Modified
+        "400":
+          description: Validation error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+
+  /v1/as-paths/{vendor}/{object}:
+    get:
+      operationId: getASPath
+      summary: Convenience endpoint for generating an inbound or outbound AS-path filter
+      parameters:
+        - $ref: "#/components/parameters/VendorPath"
+        - $ref: "#/components/parameters/ObjectPath"
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [in, out]
+            default: in
+        - name: asn
+          in: query
+          schema:
+            type: string
+        - name: name
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Generated AS-path filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+            text/plain:
+              schema:
+                type: string
+
+  /v1/as-sets/{vendor}/{object}:
+    get:
+      operationId: getASSet
+      summary: Convenience endpoint for generating an AS-set / AS-list
+      parameters:
+        - $ref: "#/components/parameters/VendorPath"
+        - $ref: "#/components/parameters/ObjectPath"
+        - name: name
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Generated AS-set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+            text/plain:
+              schema:
+                type: string
+
+  /v1/info:
+    get:
+      operationId: getInfo
+      summary: Static service metadata, registered vendors, allowlisted backends, and attribution
+      responses:
+        "200":
+          description: Service metadata
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/status:
+    get:
+      operationId: getStatus
+      summary: Privacy-safe aggregate upstream health and warm-instance cache efficiency
+      responses:
+        "200":
+          description: Aggregate service status
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/cache/stats:
+    get:
+      operationId: getCacheStats
+      summary: Admin-authenticated detailed cache telemetry
+      security:
+        - BearerAdmin: []
+      responses:
+        "200":
+          description: Detailed cache statistics
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized
+        "404":
+          description: Admin endpoint disabled
+
+  /v1/cache:
+    delete:
+      operationId: invalidateCache
+      summary: Admin-authenticated targeted or full raw-expansion cache invalidation
+      security:
+        - BearerAdmin: []
+      parameters:
+        - name: backend
+          in: query
+          schema:
+            type: string
+        - name: object
+          in: query
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Cache invalidated
+        "401":
+          description: Unauthorized
+        "404":
+          description: Admin endpoint disabled
+
+  /healthz:
+    get:
+      operationId: getHealthz
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Process alive
+
+  /readyz:
+    get:
+      operationId: getReadyz
+      summary: Readiness probe
+      responses:
+        "200":
+          description: Ready to serve requests
+        "503":
+          description: Draining during graceful shutdown
+
+components:
+  securitySchemes:
+    BearerAdmin:
+      type: http
+      scheme: bearer
+  parameters:
+    VendorPath:
+      name: vendor
+      in: path
+      required: true
+      schema:
+        type: string
+    ObjectPath:
+      name: object
+      in: path
+      required: true
+      schema:
+        type: string
+  schemas:
+    GenerateRequest:
+      type: object
+      required: [objects]
+      additionalProperties: false
+      properties:
+        backend:
+          type: string
+        sources:
+          type: array
+          items:
+            type: string
+        vendor:
+          type: string
+          default: cisco
+        generation:
+          type: string
+          default: prefix-list
+        address_family:
+          type: string
+          enum: [ipv4, ipv6, mixed]
+          default: ipv4
+        name:
+          type: string
+          default: NN
+        objects:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        except:
+          type: array
+          items:
+            type: string
+        as_number:
+          type: integer
+          minimum: 0
+        as_width:
+          type: integer
+          minimum: 0
+        asdot:
+          type: boolean
+        sequence:
+          type: boolean
+        match:
+          type: string
+        custom_format:
+          type: string
+        aggregate:
+          type: boolean
+        hyperaggregate:
+          type: boolean
+        strip_bogons:
+          type: boolean
+        max_prefixes:
+          type: integer
+          minimum: 0
+        refine_low:
+          type: integer
+          minimum: 0
+          maximum: 128
+        refine_high:
+          type: integer
+          minimum: 0
+          maximum: 128
+        max_length:
+          type: integer
+          minimum: 0
+          maximum: 128
+        max_depth:
+          type: integer
+          minimum: 0
+        asn32:
+          type: boolean
+        allow_as23456:
+          type: boolean
+        allow_special_asns:
+          type: boolean
+        validate_asns:
+          type: boolean
+        sequential:
+          type: boolean
+
+    GenerateResponse:
+      type: object
+      properties:
+        vendor:
+          type: string
+        generation:
+          type: string
+        name:
+          type: string
+        address_family:
+          type: string
+        stats:
+          type: object
+          properties:
+            ipv4_prefixes:
+              type: integer
+            ipv6_prefixes:
+              type: integer
+            bogons_stripped:
+              type: integer
+            suggested_max_prefix:
+              type: integer
+            asns:
+              type: integer
+            irrd_queries:
+              type: integer
+            irrd_duration_ms:
+              type: integer
+            cache_hit:
+              type: boolean
+        config:
+          type: string
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              prefix:
+                type: string
+              exact:
+                type: boolean
+              greater_equal:
+                type: integer
+              less_equal:
+                type: integer
+        asns:
+          type: array
+          items:
+            type: integer
+
+    ProblemDetails:
+      type: object
+      description: RFC 9457 problem details object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
