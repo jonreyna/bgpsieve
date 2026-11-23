@@ -8,6 +8,20 @@
 // operations are stateless, context-aware, and safe for concurrent invocation
 // inside long-running HTTP services.
 //
+// # Architecture
+//
+// A generation workflow composes three minimal 1-method stage interfaces:
+//
+//  1. Validate a [Request] via [Request.Validate] (data-driven from [format.VendorSpec]).
+//  2. Expand IRR objects into an immutable [RawResult] via [Expander].
+//  3. Clone and transform prefixes (bogon stripping, refine, aggregate,
+//     hyperaggregate, and TCAM prefix caps) via [Transformer].
+//  4. Stream the resulting [Result] into vendor syntax via [Renderer].
+//
+// End-to-end callers can use [Generator] (composed from the three stages via
+// [NewGenerator]). Resource teardown uses stdlib [io.Closer] on the IRRd
+// client or pool owned by the caller.
+//
 // # Supported Vendors
 //
 // Built-in formatters target Cisco IOS, Cisco IOS XR, Juniper JunOS, JSON,

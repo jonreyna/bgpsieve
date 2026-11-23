@@ -1,0 +1,78 @@
+package bgpsieve
+
+import (
+	"context"
+	"io"
+	"slices"
+
+	"github.com/jonreyna/bgpsieve/format"
+)
+
+// Generator executes the full BGP policy generation workflow: request
+// validation, IRR expansion, prefix transformation, and vendor rendering.
+type Generator interface {
+	// Generate validates req, expands and transforms its IRR objects, streams
+	// the rendered vendor output to w, and returns the transformed [Result].
+	Generate(ctx context.Context, req *Request, w io.Writer) (*Result, error)
+}
+
+// GeneratorChain composes an outer-to-inner chain of [MiddlewareGenerator]
+// decorators into a single middleware.
+func GeneratorChain(outer MiddlewareGenerator, others ...MiddlewareGenerator) MiddlewareGenerator {
+
+	return func(next Generator) Generator {
+		for _, mw := range slices.Backward(others) {
+			next = mw(next)
+		}
+
+		return outer(next)
+	}
+}
+
+// NewGenerator composes exp, xform, and rend into an end-to-end [Generator].
+// When xform is nil, [DefaultTransformer] is used; when reg is nil,
+// [format.DefaultRegistry] is used for request validation and default rendering.
+func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Registry) Generator {
+
+	if reg == nil {
+		reg = format.DefaultRegistry()
+	}
+
+	if xform == nil {
+		xform = DefaultTransformer()
+	}
+
+	if rend == nil {
+		rend = NewRenderer(reg)
+	}
+
+	return GeneratorFunc(func(ctx context.Context, req *Request, w io.Writer) (*Result, error) {
+		if req == nil {
+			return nil, ErrNilRequest
+		}
+
+		if w == nil {
+			return nil, ErrNilWriter
+		}
+
+		if err := req.Validate(reg); err != nil {
+			return nil, err
+		}
+
+		raw, err := exp.Expand(ctx, req.ExpandRequest())
+		if err != nil {
+			return nil, err
+		}
+
+		res, err := xform.Transform(ctx, raw, req.TransformOptions())
+		if err != nil {
+			return nil, err
+		}
+
+		if err := rend.Render(ctx, w, res, req.effectiveVendor(), req.FormatOptions()); err != nil {
+			return nil, err
+		}
+
+		return res, nil
+	})
+}
