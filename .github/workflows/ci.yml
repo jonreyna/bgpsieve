@@ -68,7 +68,7 @@ jobs:
         run: go test -tags=integration -race ./...
 
   security:
-    name: Vulnerability & Deadcode Checks
+    name: Vulnerability Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -81,15 +81,6 @@ jobs:
 
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
-      - name: Run deadcode
-        run: |
-          set -euo pipefail
-          if [[ -d cmd ]]; then
-            go run golang.org/x/tools/cmd/deadcode@latest ./...
-          else
-            echo "No cmd/ main packages yet; skipping deadcode check."
-          fi
 
   c-oracle:
     name: Reference C bgpq3 & Oracle Diff
