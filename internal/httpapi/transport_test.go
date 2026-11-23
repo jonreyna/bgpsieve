@@ -695,5 +695,189 @@ func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
 	}
 }
 
+func TestPR8ReviewRegressions(t *testing.T) {
+
+	t.Parallel()
+
+	// 1. ETag must reflect resolved formatter ASN when asn32 is toggled on Cisco with 32-bit as_number.
+	st := newTestStack(t, func(c *config.Config) {
+		c.Server.CORSAllowedOrigins = []string{"https://netbox.example.net"}
+	})
+
+	req16 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+		strings.NewReader(`{"vendor":"cisco","generation":"as-path","as_number":65536,"asn32":false,"objects":["AS100"]}`))
+	rec16 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec16, req16)
+	if rec16.Code != http.StatusOK || !strings.Contains(rec16.Body.String(), "23456") {
+		t.Fatalf("asn32=false failed: code=%d body=%s", rec16.Code, rec16.Body.String())
+	}
+
+	etag16 := rec16.Header().Get("ETag")
+	req32 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+		strings.NewReader(`{"vendor":"cisco","generation":"as-path","as_number":65536,"asn32":true,"objects":["AS100"]}`))
+	req32.Header.Set("If-None-Match", etag16)
+	rec32 := httptest.NewRecorder()
+	st.handler.ServeHTTP(rec32, req32)
+	if rec32.Code != http.StatusOK || rec32.Header().Get("ETag") == etag16 || !strings.Contains(rec32.Body.String(), "65536") {
+		t.Fatalf("asn32=true false 304 or identical ETag: code=%d etag16=%s etag32=%s body=%s",
+			rec32.Code, etag16, rec32.Header().Get("ETag"), rec32.Body.String())
+	}
+
+	// 2. Trailing data after JSON value must be rejected with 400.
+	trailRec := httptest.NewRecorder()
+	st.handler.ServeHTTP(trailRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+		strings.NewReader(`{"objects":["192.0.2.0/24"]} garbage`)))
+	if trailRec.Code != http.StatusBadRequest {
+		t.Fatalf("trailing JSON code=%d, want 400", trailRec.Code)
+	}
+
+	// 3. CORS advertises PUT for /admin/log-level.
+	optReq := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/admin/log-level", http.NoBody)
+	optReq.Header.Set("Origin", "https://netbox.example.net")
+	optRec := httptest.NewRecorder()
+	st.handler.ServeHTTP(optRec, optReq)
+	if !strings.Contains(optRec.Header().Get("Access-Control-Allow-Methods"), "PUT") {
+		t.Fatalf("CORS methods missing PUT: %q", optRec.Header().Get("Access-Control-Allow-Methods"))
+	}
+
+	// 4. Uncached passthrough (TTL=0) still enforces UpstreamTimeout.
+	noCacheExp := httpapi.MiddlewareExpanderCache(nil, &httpapi.CacheMiddlewareOptions{
+		TTL:             0,
+		UpstreamTimeout: 20 * time.Millisecond,
+	})(bgpsieve.ExpanderFunc(func(ctx context.Context, _ *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+
+	if _, err := noCacheExp.Expand(context.Background(), &bgpsieve.ExpandRequest{Objects: []string{"AS100"}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("uncached UpstreamTimeout err=%v, want context.DeadlineExceeded", err)
+	}
+
+	// 5. Stale fallback rechecks nowFn() at failure time (does not serve entry expired during upstream call).
+	mc := httpapi.NewMemoryCache(8, time.Second, 5*time.Second)
+	var clockMu sync.Mutex
+	curTime := time.Now()
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+
+	expKey := &bgpsieve.ExpandRequest{Backend: "local", Objects: []string{"AS-STALE"}}
+	mc.Set(context.Background(), httpapi.CacheKey(expKey), &httpapi.CachedExpansion{
+		Raw:        &bgpsieve.RawResult{V4: radix.NewIPv4Tree()},
+		StoredAt:   curTime.Add(-2 * time.Second),
+		ExpiresAt:  curTime.Add(-1 * time.Second),
+		StaleUntil: curTime.Add(2 * time.Second),
+	})
+
+	staleMW := httpapi.MiddlewareExpanderCache(mc, &httpapi.CacheMiddlewareOptions{
+		TTL:      time.Second,
+		StaleTTL: 5 * time.Second,
+		Now:      nowFn,
+	})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+		// Advance clock past StaleUntil while upstream call is executing.
+		clockMu.Lock()
+		curTime = curTime.Add(10 * time.Second)
+		clockMu.Unlock()
+		return nil, errors.New("upstream failed late")
+	}))
+
+	if _, err := staleMW.Expand(context.Background(), expKey); err == nil {
+		t.Fatal("expected error when StaleUntil expired during upstream failure")
+	}
+
+	// 6. Shared concurrency semaphore across routes held through rendering + pre/post-commit text/plain error handling.
+	cfg := config.Default()
+	cfg.IRRd.DefaultBackend = "local"
+	cfg.IRRd.Backends = map[string]string{"local": "127.0.0.1:43"}
+	cfg.Limits.RateLimitRPMPerIP = 0
+	cfg.Limits.NoCacheLimitRPMPerIP = 0
+	cfg.Limits.MaxConcurrentRequests = 1
+
+	renderEntered := make(chan struct{})
+	renderRelease := make(chan struct{})
+	var renderMode atomic.Int32
+
+	rend := bgpsieve.RendererFunc(func(_ context.Context, w io.Writer, _ *bgpsieve.Result, _ bgpsieve.Vendor, _ *format.Options) error {
+		switch renderMode.Load() {
+		case 1:
+			close(renderEntered)
+			<-renderRelease
+			_, err := w.Write([]byte("ok\n"))
+			return err
+
+		case 2:
+			return errors.New("pre-commit template failure")
+
+		case 3:
+			// Exceed 32 KiB buffer to commit headers, then fail mid-stream.
+			if _, err := w.Write(bytes.Repeat([]byte("a"), 40*1024)); err != nil {
+				return err
+			}
+
+			return errors.New("post-commit stream failure")
+
+		default:
+			_, err := w.Write([]byte("ok\n"))
+			return err
+		}
+	})
+
+	h := httpapi.NewHandler(&httpapi.ServerDeps{
+		Config:  cfg,
+		Version: "test",
+		Expander: bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+			return &bgpsieve.RawResult{}, nil
+		}),
+		Transformer: bgpsieve.DefaultTransformer(),
+		Renderer:    rend,
+	})
+
+	// 6a. Hold slot in render on POST /v1/generate -> GET /v1/prefix-lists must be rejected with 429!
+	renderMode.Store(1)
+	done1 := make(chan int, 1)
+	go func() {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
+		r.Header.Set("Accept", "text/plain")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		done1 <- w.Code
+	}()
+
+	<-renderEntered
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/192.0.2.0", http.NoBody))
+	close(renderRelease)
+
+	if code1 := <-done1; code1 != http.StatusOK {
+		t.Fatalf("first request code=%d, want 200", code1)
+	}
+
+	if w2.Code != http.StatusTooManyRequests {
+		t.Fatalf("cross-route concurrent request during render got code=%d, want 429", w2.Code)
+	}
+
+	// 6b. Pre-commit text/plain render error returns clean 502 application/problem+json.
+	renderMode.Store(2)
+	rPre := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
+	rPre.Header.Set("Accept", "text/plain")
+	wPre := httptest.NewRecorder()
+	h.ServeHTTP(wPre, rPre)
+	if wPre.Code != http.StatusBadGateway || wPre.Header().Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("pre-commit render error: code=%d ct=%q body=%q", wPre.Code, wPre.Header().Get("Content-Type"), wPre.Body.String())
+	}
+
+	// 6c. Post-commit text/plain stream error does NOT append problem+json onto committed body.
+	renderMode.Store(3)
+	rPost := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
+	rPost.Header.Set("Accept", "text/plain")
+	wPost := httptest.NewRecorder()
+	h.ServeHTTP(wPost, rPost)
+	if wPost.Code != http.StatusOK || strings.Contains(wPost.Body.String(), `"type":`) {
+		t.Fatalf("post-commit stream error leaked problem JSON: code=%d tail=%q", wPost.Code, wPost.Body.String()[max(0, wPost.Body.Len()-120):])
+	}
+}
+
 // Keep io import referenced cleanly across test helpers.
 var _ = io.Discard

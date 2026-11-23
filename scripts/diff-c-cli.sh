@@ -24,7 +24,14 @@ set +e
 C_CODE=$?
 "${GO_BIN}" "$@" >"${GO_OUT}" 2>"${TMP_DIR}/go.err"
 GO_CODE=$?
+diff -u "${C_OUT}" "${GO_OUT}"
+DIFF_CODE=$?
 set -e
 
 echo "Exit codes: C=${C_CODE} Go=${GO_CODE}"
-diff -u "${C_OUT}" "${GO_OUT}"
+if [[ "${C_CODE}" -ne "${GO_CODE}" ]]; then
+  echo "ERROR: exit code mismatch (C=${C_CODE}, Go=${GO_CODE})" >&2
+  exit 1
+fi
+
+exit "${DIFF_CODE}"

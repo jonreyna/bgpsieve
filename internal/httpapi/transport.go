@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-kit/kit/endpoint"
 	"github.com/go-kit/kit/ratelimit"
@@ -67,23 +69,29 @@ func NewHandler(deps *ServerDeps) http.Handler {
 		kithttp.ServerErrorEncoder(encodeProblemJSON),
 	}
 
+	var sharedSem chan struct{}
+	if deps.Config.Limits.MaxConcurrentRequests > 0 {
+		sharedSem = make(chan struct{}, deps.Config.Limits.MaxConcurrentRequests)
+	}
+
 	buildEP := func(name string) endpoint.Endpoint {
 		return endpoint.Chain(
 			MiddlewareEndpointTrace(deps.Tracer, name),
 			MiddlewareEndpointRateLimit(deps.Limiter),
-			MiddlewareEndpointConcurrency(deps.Config.Limits.MaxConcurrentRequests),
-			MiddlewareEndpointMetrics(deps.Metrics, name),
-			MiddlewareEndpointLog(deps.Logger, name),
 		)(makeGenerateEndpoint(deps.Expander, deps.Transformer))
 	}
 
 	encoder := encodeStreamingGenerateResponse(deps.Renderer, deps.Logger)
+	mountGen := func(name string, dec kithttp.DecodeRequestFunc) http.Handler {
+		srv := kithttp.NewServer(buildEP(name), dec, encoder, serverOpts...)
+		return wrapGenerateTransport(name, sharedSem, deps.Metrics, deps.Logger, srv)
+	}
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/generate", kithttp.NewServer(buildEP("generate"), decodeGenerateRequest(deps), encoder, serverOpts...))
-	mux.Handle("GET /v1/prefix-lists/{vendor}/{object}", kithttp.NewServer(buildEP("prefix_lists"), decodeConvenienceRequest(deps, bgpsieve.GenPrefixList), encoder, serverOpts...))
-	mux.Handle("GET /v1/as-paths/{vendor}/{object}", kithttp.NewServer(buildEP("as_paths"), decodeConvenienceRequest(deps, bgpsieve.GenASPath), encoder, serverOpts...))
-	mux.Handle("GET /v1/as-sets/{vendor}/{object}", kithttp.NewServer(buildEP("as_sets"), decodeConvenienceRequest(deps, bgpsieve.GenASSet), encoder, serverOpts...))
+	mux.Handle("POST /v1/generate", mountGen("generate", decodeGenerateRequest(deps)))
+	mux.Handle("GET /v1/prefix-lists/{vendor}/{object}", mountGen("prefix_lists", decodeConvenienceRequest(deps, bgpsieve.GenPrefixList)))
+	mux.Handle("GET /v1/as-paths/{vendor}/{object}", mountGen("as_paths", decodeConvenienceRequest(deps, bgpsieve.GenASPath)))
+	mux.Handle("GET /v1/as-sets/{vendor}/{object}", mountGen("as_sets", decodeConvenienceRequest(deps, bgpsieve.GenASSet)))
 
 	mux.HandleFunc("GET /v1/info", makeInfoHandler(deps))
 	mux.HandleFunc("GET /v1/status", makeStatusHandler(deps))
@@ -121,6 +129,14 @@ func NewAdminMetricsHandler(reg *stdprometheus.Registry, levelVar *slog.LevelVar
 	return mux
 }
 
+func setCacheResponseHeaders(w http.ResponseWriter, etag string, status CacheStatus) {
+	w.Header().Set("ETag", etag)
+	w.Header().Set("X-Cache", status.HeaderValue())
+	if status == CacheStatusStale {
+		w.Header().Set("Warning", `110 - "Response is Stale"`)
+	}
+}
+
 func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger) kithttp.EncodeResponseFunc {
 
 	return func(ctx context.Context, w http.ResponseWriter, response any) error {
@@ -130,13 +146,8 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 		}
 
 		span := trace.SpanFromContext(ctx)
-		w.Header().Set("ETag", resp.etag)
-		w.Header().Set("X-Cache", resp.cacheStatus.HeaderValue())
-		if resp.cacheStatus == CacheStatusStale {
-			w.Header().Set("Warning", `110 - "Response is Stale"`)
-		}
-
 		if resp.notModified {
+			setCacheResponseHeaders(w, resp.etag, resp.cacheStatus)
 			span.AddEvent("http.etag_not_modified")
 			w.WriteHeader(http.StatusNotModified)
 			return nil
@@ -146,7 +157,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 		vendor := resolvedVendor(&resp.request)
 
 		if prefersPlainText(resp.accept) {
-			return streamPlainText(ctx, w, rend, resp.result, vendor, fmtOpts, logger, span)
+			return streamPlainText(ctx, w, rend, resp, vendor, fmtOpts, logger, span)
 		}
 
 		var buf bytes.Buffer
@@ -154,31 +165,116 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 			return err
 		}
 
+		setCacheResponseHeaders(w, resp.etag, resp.cacheStatus)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		return json.NewEncoder(w).Encode(toGenerateEnvelope(resp, buf.String()))
 	}
 }
 
+func wrapGenerateTransport(
+	method string,
+	sem chan struct{},
+	m *obs.ServiceMetrics,
+	logger *slog.Logger,
+	next http.Handler,
+) http.Handler {
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, tel := withRequestTelemetry(r.Context())
+		rec := &statusRecorder{ResponseWriter: w}
+		start := time.Now()
+
+		if m != nil && m.InFlight != nil {
+			m.InFlight.With("method", method).Add(1)
+			defer m.InFlight.With("method", method).Add(-1)
+		}
+
+		if sem != nil {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+
+			default:
+				tel.err = ErrTooManyConcurrent
+				encodeProblemJSON(ctx, ErrTooManyConcurrent, rec)
+				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+				return
+			}
+		}
+
+		next.ServeHTTP(rec, r.WithContext(ctx))
+		finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+	})
+}
+
+func finalizeTransportTelemetry(
+	ctx context.Context,
+	method string,
+	tel *requestTelemetry,
+	statusCode int,
+	elapsed time.Duration,
+	m *obs.ServiceMetrics,
+	logger *slog.Logger,
+) {
+
+	status := strconv.Itoa(statusCode)
+	if m != nil {
+		if m.RequestDuration != nil {
+			m.RequestDuration.With("method", method, "vendor", tel.vendor, "generation", tel.generation).Observe(elapsed.Seconds())
+		}
+
+		if m.RequestsTotal != nil {
+			m.RequestsTotal.With("method", method, "vendor", tel.vendor, "generation", tel.generation, "status", status).Add(1)
+		}
+	}
+
+	if logger == nil {
+		return
+	}
+
+	durMs := elapsed.Milliseconds()
+	if statusCode >= 400 || tel.err != nil {
+		logEndpointError(ctx, logger, method, tel.vendor, tel.generation, status, durMs, tel.err)
+		return
+	}
+
+	logger.InfoContext(ctx, "request completed",
+		slog.String("method", method),
+		slog.String("vendor", tel.vendor),
+		slog.String("generation", tel.generation),
+		slog.String("status", status),
+		slog.Int("prefixes_v4", tel.prefixesV4),
+		slog.Int("prefixes_v6", tel.prefixesV6),
+		slog.Int("asns", tel.asns),
+		slog.Int("irrd_queries", tel.irrdQueries),
+		slog.String("cache_status", tel.cacheStatus),
+		slog.Int64("duration_ms", durMs),
+	)
+}
+
 func streamPlainText(
 	ctx context.Context,
 	w http.ResponseWriter,
 	rend bgpsieve.Renderer,
-	res *bgpsieve.Result,
+	resp *endpointGenerateResponse,
 	vendor bgpsieve.Vendor,
 	opts *format.Options,
 	logger *slog.Logger,
 	span trace.Span,
 ) error {
 
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
+	lazy := &lazyPlainTextWriter{
+		w:           w,
+		etag:        resp.etag,
+		cacheStatus: resp.cacheStatus,
+	}
 
 	bw, ok := bufioWriterPool.Get().(*bufio.Writer)
 	if !ok || bw == nil {
-		bw = bufio.NewWriterSize(w, 32*1024)
+		bw = bufio.NewWriterSize(lazy, 32*1024)
 	} else {
-		bw.Reset(w)
+		bw.Reset(lazy)
 	}
 
 	defer func() {
@@ -186,24 +282,44 @@ func streamPlainText(
 		bufioWriterPool.Put(bw)
 	}()
 
-	if err := rend.Render(ctx, bw, res, vendor, opts); err != nil {
-		if logger != nil {
-			logger.ErrorContext(ctx, "stream render failed", slog.Any("error", err))
+	if err := rend.Render(ctx, bw, resp.result, vendor, opts); err != nil {
+		if !lazy.committed {
+			return err
 		}
 
-		return err
+		if tel := requestTelemetryFromContext(ctx); tel != nil {
+			tel.err = err
+		}
+
+		if logger != nil {
+			logger.ErrorContext(ctx, "stream render failed after headers committed", slog.Any("error", err))
+		}
+
+		return nil
 	}
 
-	buffered := bw.Buffered()
-	if err := bw.Flush(); err != nil {
-		return err
+	buffered, err := lazy.flush(bw)
+	if err != nil {
+		if tel := requestTelemetryFromContext(ctx); tel != nil {
+			tel.err = err
+		}
+
+		if logger != nil {
+			logger.ErrorContext(ctx, "stream flush failed", slog.Any("error", err))
+		}
+
+		return nil
 	}
 
 	span.AddEvent("http.stream.flushed", trace.WithAttributes(attribute.Int("http.bytes_flushed", buffered)))
 	return nil
 }
 
-func encodeProblemJSON(_ context.Context, err error, w http.ResponseWriter) {
+func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
+
+	if tel := requestTelemetryFromContext(ctx); tel != nil && tel.err == nil {
+		tel.err = err
+	}
 
 	var valErr *bgpsieve.ValidationError
 	switch {

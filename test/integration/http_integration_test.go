@@ -68,10 +68,16 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	listenAddr := reserveLocalPort(t)
 	metricsAddr := reserveLocalPort(t)
 
+	isolatedCfg := filepath.Join(t.TempDir(), "bgpsieved.yaml")
+	if writeErr := os.WriteFile(isolatedCfg, []byte("{}\n"), 0o600); writeErr != nil {
+		t.Fatalf("write isolated config: %v", writeErr)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binPath,
+		"--config", isolatedCfg,
 		"--listen", listenAddr,
 		"--metrics-listen", metricsAddr,
 		"--backend", "local="+srv.Addr(),
@@ -81,7 +87,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 		"--public-polite-mode=false",
 	)
 
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(scrubDaemonEnv(os.Environ()),
 		"BGPSIEVE_ADMIN_TOKEN=integration-secret",
 		"OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL+"/v1/traces",
 	)
@@ -92,6 +98,14 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	if startErr := cmd.Start(); startErr != nil {
 		t.Fatalf("start bgpsieved: %v", startErr)
 	}
+
+	waited := false
+	t.Cleanup(func() {
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
 
 	client := &http.Client{Timeout: 5 * time.Second}
 	baseURL := "http://" + listenAddr
@@ -115,6 +129,8 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 
 	if !ready {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		waited = true
 		t.Fatalf("bgpsieved never became ready; logs:\n%s", daemonLogs.String())
 	}
 
@@ -204,7 +220,9 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 		t.Fatalf("send SIGTERM: %v", sigErr)
 	}
 
-	if waitErr := cmd.Wait(); waitErr != nil {
+	waitErr := cmd.Wait()
+	waited = true
+	if waitErr != nil {
 		t.Fatalf("bgpsieved exited with error after SIGTERM: %v\nlogs:\n%s", waitErr, daemonLogs.String())
 	}
 
@@ -215,4 +233,22 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	if !strings.Contains(daemonLogs.String(), `"msg":"server stopped"`) {
 		t.Fatalf("expected graceful stop log, got:\n%s", daemonLogs.String())
 	}
+}
+
+func scrubDaemonEnv(env []string) []string {
+
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		key, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(key, "BGPSIEVE_") ||
+			strings.HasPrefix(key, "OTEL_") ||
+			key == "XDG_CONFIG_HOME" ||
+			key == "PORT" {
+			continue
+		}
+
+		out = append(out, kv)
+	}
+
+	return out
 }

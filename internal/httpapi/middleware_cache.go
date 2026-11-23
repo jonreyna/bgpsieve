@@ -46,8 +46,14 @@ func MiddlewareExpanderCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsi
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
 		return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
-			if req == nil || cache == nil || cfg.TTL <= 0 {
+			if req == nil {
 				return next.Expand(ctx, req)
+			}
+
+			if cache == nil || cfg.TTL <= 0 {
+				tCtx, cancel := context.WithTimeout(ctx, cfg.UpstreamTimeout)
+				defer cancel()
+				return next.Expand(tCtx, req)
 			}
 
 			return expandWithCache(ctx, req, next, cache, &sfGroup, &cfg, nowFn)
@@ -102,7 +108,7 @@ func expandWithCache(
 	})
 
 	if err != nil {
-		return handleUpstreamCacheError(ctx, req, cache, cfg, span, existing, found, now, err)
+		return handleUpstreamCacheError(ctx, req, cache, cfg, span, existing, found, nowFn(), err)
 	}
 
 	if shared {

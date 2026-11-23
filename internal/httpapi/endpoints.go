@@ -13,7 +13,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/internal/obs"
+	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/radix"
 )
 
 // MiddlewareEndpointTrace instruments a Go kit [endpoint.Endpoint] with an OTel
@@ -152,6 +155,12 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 			return nil, bgpsieve.ErrNilRequest
 		}
 
+		tel := requestTelemetryFromContext(ctx)
+		if tel != nil {
+			tel.vendor = string(resolvedVendor(&greq.request))
+			tel.generation = string(resolvedGeneration(&greq.request))
+		}
+
 		ctx, info := withCacheCallInfo(ctx)
 		raw, err := exp.Expand(ctx, greq.request.ExpandRequest())
 		if err != nil {
@@ -165,6 +174,10 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 
 		etag := computeRequestETag(rev, &greq.request, greq.accept)
 		if etagMatches(greq.ifNoneMatch, etag) {
+			if tel != nil {
+				tel.cacheStatus = info.status.HeaderValue()
+			}
+
 			return &endpointGenerateResponse{
 				request:     greq.request,
 				accept:      greq.accept,
@@ -177,6 +190,14 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 		res, err := xform.Transform(ctx, raw, greq.request.TransformOptions())
 		if err != nil {
 			return nil, err
+		}
+
+		if tel != nil {
+			tel.cacheStatus = info.status.HeaderValue()
+			tel.prefixesV4 = res.Stats.IPv4Prefixes
+			tel.prefixesV6 = res.Stats.IPv6Prefixes
+			tel.asns = res.Stats.ASNs
+			tel.irrdQueries = res.Stats.IRRdQueries
 		}
 
 		return &endpointGenerateResponse{
@@ -210,17 +231,23 @@ func classifyEndpointStatus(resp any, err error) string {
 	}
 
 	switch {
-	case isValidationErr(err):
+	case isValidationErr(err) || errors.Is(err, expander.ErrInvalidObject):
 		return "400"
 
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):
 		return "429"
 
-	case errors.Is(err, ErrLimitExceeded) || errors.Is(err, bgpsieve.ErrPrefixLimitExceeded):
+	case errors.Is(err, ErrLimitExceeded) ||
+		errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
+		errors.Is(err, radix.ErrRangeTooLarge) ||
+		errors.Is(err, expander.ErrTooManyASNs):
 		return "422"
 
 	case errors.Is(err, context.DeadlineExceeded):
 		return "504"
+
+	case errors.Is(err, irrd.ErrCircuitOpen):
+		return "503"
 
 	default:
 		return "502"

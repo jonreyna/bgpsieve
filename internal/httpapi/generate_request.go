@@ -165,6 +165,11 @@ func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request
 			return nil, &bgpsieve.ValidationError{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
 		}
 
+		var trailing any
+		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "unexpected trailing data after JSON payload"}
+		}
+
 		return buildEndpointRequest(deps, &dto, r)
 	}
 }
@@ -430,8 +435,9 @@ func resolvedName(req *bgpsieve.Request) string {
 
 func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string) string {
 
+	fmtOpts := req.FormatOptions()
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "rev=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|aw=%d:%t|ad=%t|sq=%t|m=%s|cf=%s|pl=%t",
+	_, _ = fmt.Fprintf(h, "rev=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|m=%s|cf=%s|pl=%t",
 		rawRevision,
 		resolvedVendor(req),
 		resolvedGeneration(req),
@@ -443,7 +449,8 @@ func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string
 		req.MaxPrefixes,
 		req.RefineLow,
 		req.RefineHigh,
-		req.ASNumber,
+		fmtOpts.ASNumber,
+		req.ASN32,
 		req.ASWidth,
 		req.ASWidthSet,
 		req.ASDot,
