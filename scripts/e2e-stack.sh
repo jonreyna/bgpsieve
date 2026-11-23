@@ -5,10 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 
-cleanup() {
-  docker compose -f docker-compose.test.yml down -v --remove-orphans >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
+trap 'docker compose -f docker-compose.test.yml down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 
 docker compose -f docker-compose.test.yml up -d --build
 
