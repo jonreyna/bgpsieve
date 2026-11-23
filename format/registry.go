@@ -20,9 +20,9 @@ func NewRegistry() *Registry {
 	}
 }
 
-// DefaultRegistry returns a new [Registry] pre-populated with all 10 built-in
+// Default returns a new [Registry] pre-populated with all 10 built-in
 // bgpq3 vendor dialects.
-func DefaultRegistry() *Registry {
+func Default() *Registry {
 
 	reg := NewRegistry()
 	builtins := []VendorSpec{

@@ -94,7 +94,7 @@ func TestGoldenMatrix(t *testing.T) {
 
 	t.Parallel()
 
-	reg := format.DefaultRegistry()
+	reg := format.Default()
 
 	// Prefix tree with exact, le-only, and ge+le aggregated entries (including son chain).
 	v4Agg := buildV4Tree(t, true,
@@ -507,7 +507,7 @@ func TestBIRDEmptyAndUnlimitedWidth(t *testing.T) {
 
 	t.Parallel()
 
-	reg := format.DefaultRegistry()
+	reg := format.Default()
 	bird, _ := reg.Lookup(format.VendorBIRD)
 
 	var buf bytes.Buffer
@@ -660,7 +660,7 @@ asrange {{ . }} ({{ asdot .First }}..{{ asplain .Last }})
 		t.Fatalf("specs = %+v, want 1 template:arista", specs)
 	}
 
-	reg := format.DefaultRegistry().Clone()
+	reg := format.Default().Clone()
 	if regErr := reg.Register(&specs[0]); regErr != nil {
 		t.Fatalf("Register template plugin failed: %v", regErr)
 	}
@@ -724,10 +724,10 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	t.Parallel()
 
-	reg := format.DefaultRegistry()
+	reg := format.Default()
 	list := reg.List()
 	if len(list) != 10 {
-		t.Fatalf("DefaultRegistry has %d vendors, want 10", len(list))
+		t.Fatalf("Default() has %d vendors, want 10", len(list))
 	}
 
 	// Verify sorted order and capability helpers.
@@ -849,7 +849,7 @@ func TestCollapseASNRangesAndConcurrentStateless(t *testing.T) {
 	}
 
 	// Concurrent formatting across all 10 vendors under -race.
-	reg := format.DefaultRegistry()
+	reg := format.Default()
 	res := &format.Result{
 		V4:   buildV4Tree(t, true, "10.0.0.0/24", "10.0.1.0/24", "192.0.2.0/24"),
 		V6:   buildV6Tree(t, true, "2001:db8::/32"),
@@ -892,7 +892,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	t.Parallel()
 
-	reg := format.DefaultRegistry()
+	reg := format.Default()
 
 	// Exercise VendorSpec nil-map methods.
 	emptySpec := format.VendorSpec{Vendor: "empty"}

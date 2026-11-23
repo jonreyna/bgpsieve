@@ -9,7 +9,7 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-func ExampleDefaultRegistry() {
+func ExampleDefault() {
 
 	tree := radix.NewTree(false)
 	tree.Insert(netip.MustParsePrefix("10.0.0.0/22"))
@@ -17,7 +17,7 @@ func ExampleDefaultRegistry() {
 	tree.Insert(netip.MustParsePrefix("10.0.1.0/24"))
 	tree.Aggregate()
 
-	spec, _ := format.DefaultRegistry().Lookup(format.VendorJuniper)
+	spec, _ := format.Default().Lookup(format.VendorJuniper)
 
 	var out bytes.Buffer
 	err := spec.Formatter.Format(&out, &format.Result{V4: tree}, &format.Options{
