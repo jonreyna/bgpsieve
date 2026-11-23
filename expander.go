@@ -1,0 +1,66 @@
+package bgpsieve
+
+import (
+	"context"
+	"slices"
+
+	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/irrd"
+)
+
+// Expander resolves IRR objects into an immutable [RawResult].
+// Implementations MUST be safe for concurrent use across goroutines.
+type Expander interface {
+	// Expand executes the IRR expansion described by req.
+	Expand(ctx context.Context, req *ExpandRequest) (*RawResult, error)
+}
+
+// ExpanderChain composes an outer-to-inner chain of [MiddlewareExpander]
+// decorators into a single middleware (matching Go kit's Chain convention).
+func ExpanderChain(outer MiddlewareExpander, others ...MiddlewareExpander) MiddlewareExpander {
+
+	return func(next Expander) Expander {
+		for _, mw := range slices.Backward(others) {
+			next = mw(next)
+		}
+
+		return outer(next)
+	}
+}
+
+// NewExpander returns the default stateless [Expander] backed by q.
+func NewExpander(q irrd.Querier) Expander {
+
+	eng := expander.NewEngine(q)
+	return ExpanderFunc(func(ctx context.Context, req *ExpandRequest) (*RawResult, error) {
+		if req == nil {
+			return nil, ErrNilRequest
+		}
+
+		af := req.AddressFamily
+		if af == "" {
+			af = IPv4
+		}
+
+		return eng.Expand(ctx, &expander.Query{
+			Backend:                  req.Backend,
+			Addr:                     req.Addr,
+			Sources:                  req.Sources,
+			Objects:                  req.Objects,
+			Stoplist:                 req.Stoplist,
+			IncludeV4:                af == IPv4 || af == Mixed,
+			IncludeV6:                af == IPv6 || af == Mixed,
+			ExpandPrefixes:           req.ExpandPrefixes,
+			ValidateASNs:             req.ValidateASNs,
+			ASN32:                    req.ASN32,
+			AllowAS23456:             req.AllowAS23456,
+			AllowSpecialASNs:         req.AllowSpecialASNs,
+			MaxLen:                   req.MaxLen,
+			MaxDepth:                 req.MaxDepth,
+			Sequential:               req.Sequential,
+			ParseOptions:             req.ParseOptions,
+			MaxExpandedRangePrefixes: req.MaxExpandedRangePrefixes,
+			MaxASNs:                  req.MaxASNs,
+		})
+	})
+}

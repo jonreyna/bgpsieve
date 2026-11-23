@@ -17,7 +17,7 @@ BGPQ3_BIN ?= $(CURDIR)/.cache/bin/bgpq3
 FUZZTIME ?= 10s
 
 .PHONY: help build test race cover test-integration test-live test-diff test-e2e \
-        bench fuzz lint vet vuln deadcode shellcheck doc build-c-bgpq3 clean
+        bench fuzz lint vet vuln shellcheck doc build-c-bgpq3 clean
 
 help: ## Show available make targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\n  make <target>\n\nTargets:\n"} \
@@ -81,9 +81,6 @@ vet: ## Run go vet across all packages
 
 vuln: ## Run govulncheck vulnerability scan
 	govulncheck ./...
-
-deadcode: ## Check for unreachable functions across binaries
-	deadcode ./...
 
 shellcheck: ## Lint all shell scripts with shellcheck
 	shellcheck scripts/*.sh

@@ -1,0 +1,482 @@
+package bgpsieve_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/asn"
+	"github.com/jonreyna/bgpsieve/format"
+	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
+	"github.com/jonreyna/bgpsieve/radix"
+)
+
+func TestRequestValidateMatrix(t *testing.T) {
+
+	t.Parallel()
+
+	var nilReq *bgpsieve.Request
+	if err := nilReq.Validate(nil); !errors.Is(err, bgpsieve.ErrNilRequest) {
+		t.Fatalf("nil Validate err = %v, want ErrNilRequest", err)
+	}
+
+	validCases := []struct {
+		name string
+		req  bgpsieve.Request
+	}{
+		{
+			name: "defaults",
+			req:  bgpsieve.Request{Objects: []string{"192.0.2.0/24"}},
+		},
+		{
+			name: "juniper_eacl_mixed_agg_match",
+			req: bgpsieve.Request{
+				Vendor:        bgpsieve.VendorJuniper,
+				Generation:    bgpsieve.GenEACL,
+				AddressFamily: bgpsieve.Mixed,
+				Objects:       []string{"AS-ELTEL"},
+				Aggregate:     true,
+				Match:         "community blackhole",
+			},
+		},
+		{
+			name: "juniper_prefix_hyperaggregate_allowed",
+			req: bgpsieve.Request{
+				Vendor:         bgpsieve.VendorJuniper,
+				Generation:     bgpsieve.GenPrefixList,
+				Objects:        []string{"192.0.2.0/24"},
+				HyperAggregate: true,
+			},
+		},
+		{
+			name: "cisco_aspath_v6_with_validate",
+			req: bgpsieve.Request{
+				Vendor:        bgpsieve.VendorCisco,
+				Generation:    bgpsieve.GenASPath,
+				AddressFamily: bgpsieve.IPv6,
+				ASNumber:      20597,
+				ValidateASNs:  true,
+				Objects:       []string{"AS-ELTEL"},
+			},
+		},
+		{
+			name: "custom_format_valid",
+			req: bgpsieve.Request{
+				Vendor:       bgpsieve.VendorFormat,
+				CustomFormat: `%n/%l\n`,
+				Objects:      []string{"192.0.2.0/24"},
+			},
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run("valid_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := tc.req.Validate(nil); err != nil {
+				t.Fatalf("unexpected Validate error: %v", err)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name      string
+		req       bgpsieve.Request
+		wantField string
+		wantErr   error
+	}{
+		{
+			name:      "unknown_af",
+			req:       bgpsieve.Request{AddressFamily: "ipx", Objects: []string{"192.0.2.0/24"}},
+			wantField: "address_family",
+		},
+		{
+			name:      "unknown_vendor",
+			req:       bgpsieve.Request{Vendor: "nosuch", Objects: []string{"192.0.2.0/24"}},
+			wantField: "vendor",
+			wantErr:   format.ErrUnsupportedVendor,
+		},
+		{
+			name:      "unsupported_generation",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorBIRD, Generation: bgpsieve.GenEACL, Objects: []string{"192.0.2.0/24"}},
+			wantField: "generation",
+			wantErr:   format.ErrUnsupportedGeneration,
+		},
+		{
+			name:      "empty_objects",
+			req:       bgpsieve.Request{},
+			wantField: "objects",
+		},
+		{
+			name:      "negative_max_depth",
+			req:       bgpsieve.Request{Objects: []string{"AS-A"}, MaxDepth: -1},
+			wantField: "max_depth",
+		},
+		{
+			name:      "negative_as_width",
+			req:       bgpsieve.Request{Objects: []string{"AS-A"}, ASWidth: -1},
+			wantField: "as_width",
+		},
+		{
+			name:      "negative_max_prefixes",
+			req:       bgpsieve.Request{Objects: []string{"AS-A"}, MaxPrefixes: -1},
+			wantField: "max_prefixes",
+		},
+		{
+			name:      "negative_max_asns",
+			req:       bgpsieve.Request{Objects: []string{"AS-A"}, MaxASNs: -1},
+			wantField: "max_asns",
+		},
+		{
+			name:      "negative_max_expanded_range",
+			req:       bgpsieve.Request{Objects: []string{"AS-A"}, MaxExpandedRangePrefixes: -1},
+			wantField: "max_expanded_range_prefixes",
+		},
+		{
+			name:      "aggregate_and_hyperaggregate",
+			req:       bgpsieve.Request{Objects: []string{"192.0.2.0/24"}, Aggregate: true, HyperAggregate: true},
+			wantField: "aggregate",
+		},
+		{
+			name:      "aggregate_juniper_prefix",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Objects: []string{"192.0.2.0/24"}, Aggregate: true},
+			wantField: "aggregate",
+		},
+		{
+			name:      "aggregate_on_aspath",
+			req:       bgpsieve.Request{Generation: bgpsieve.GenASPath, ASNumber: 100, Objects: []string{"AS-A"}, Aggregate: true},
+			wantField: "aggregate",
+		},
+		{
+			name:      "hyperaggregate_on_aspath",
+			req:       bgpsieve.Request{Generation: bgpsieve.GenASPath, ASNumber: 100, Objects: []string{"AS-A"}, HyperAggregate: true},
+			wantField: "hyperaggregate",
+		},
+		{
+			name:      "hyperaggregate_with_refine",
+			req:       bgpsieve.Request{Objects: []string{"192.0.2.0/24"}, HyperAggregate: true, RefineHigh: 24},
+			wantField: "hyperaggregate",
+		},
+		{
+			name:      "mixed_unsupported_vendor",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorCisco, AddressFamily: bgpsieve.Mixed, Objects: []string{"192.0.2.0/24"}},
+			wantField: "address_family",
+		},
+		{
+			name:      "mixed_on_aspath",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenASPath, AddressFamily: bgpsieve.Mixed, ASNumber: 100, Objects: []string{"AS-A"}},
+			wantField: "address_family",
+		},
+		{
+			name:      "mixed_with_maxlen",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, AddressFamily: bgpsieve.Mixed, MaxLen: 24, Objects: []string{"192.0.2.0/24"}},
+			wantField: "max_length",
+		},
+		{
+			name:      "mixed_with_refine",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenEACL, AddressFamily: bgpsieve.Mixed, RefineHigh: 24, Objects: []string{"192.0.2.0/24"}},
+			wantField: "refine",
+		},
+		{
+			name:      "maxlen_exceeds_v4",
+			req:       bgpsieve.Request{MaxLen: 33, Objects: []string{"192.0.2.0/24"}},
+			wantField: "max_length",
+		},
+		{
+			name:      "maxlen_exceeds_v6",
+			req:       bgpsieve.Request{AddressFamily: bgpsieve.IPv6, MaxLen: 129, Objects: []string{"2001:db8::/32"}},
+			wantField: "max_length",
+		},
+		{
+			name:      "refine_juniper_prefix",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, RefineHigh: 24, Objects: []string{"192.0.2.0/24"}},
+			wantField: "refine",
+		},
+		{
+			name:      "refine_exceeds_v4",
+			req:       bgpsieve.Request{RefineHigh: 33, Objects: []string{"192.0.2.0/24"}},
+			wantField: "refine",
+		},
+		{
+			name:      "refine_low_gt_high",
+			req:       bgpsieve.Request{RefineLow: 25, RefineHigh: 24, Objects: []string{"192.0.2.0/24"}},
+			wantField: "refine_low",
+		},
+		{
+			name:      "sequence_non_cisco",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Sequence: true, Objects: []string{"192.0.2.0/24"}},
+			wantField: "sequence",
+		},
+		{
+			name:      "asdot_non_cisco",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, ASDot: true, Objects: []string{"192.0.2.0/24"}},
+			wantField: "asdot",
+		},
+		{
+			name:      "match_non_juniper_eacl",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenPrefixList, Match: "x", Objects: []string{"192.0.2.0/24"}},
+			wantField: "match",
+		},
+		{
+			name:      "cisco_eacl_v6",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorCisco, Generation: bgpsieve.GenEACL, AddressFamily: bgpsieve.IPv6, Objects: []string{"2001:db8::/32"}},
+			wantField: "address_family",
+		},
+		{
+			name:      "openbgpd_zero_aspath",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorOpenBGPD, Generation: bgpsieve.GenASPath, ASNumber: 0, Objects: []string{"AS-A"}},
+			wantField: "as_number",
+		},
+		{
+			name:      "oaspath_zero_asn",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorCisco, Generation: bgpsieve.GenOASPath, ASNumber: 0, Objects: []string{"AS-A"}},
+			wantField: "as_number",
+		},
+		{
+			name:      "validate_asns_prefix_mode",
+			req:       bgpsieve.Request{ValidateASNs: true, Objects: []string{"AS-A"}},
+			wantField: "validate_asns",
+		},
+		{
+			name:      "v6_aspath_without_validate",
+			req:       bgpsieve.Request{Generation: bgpsieve.GenASPath, AddressFamily: bgpsieve.IPv6, ASNumber: 100, Objects: []string{"AS-A"}},
+			wantField: "address_family",
+		},
+		{
+			name:      "invalid_custom_format",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorFormat, CustomFormat: "%z", Objects: []string{"192.0.2.0/24"}},
+			wantField: "custom_format",
+			wantErr:   format.ErrInvalidFormat,
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("invalid_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := tc.req.Validate(nil)
+			if err == nil {
+				t.Fatalf("expected validation error on %s, got nil", tc.wantField)
+			}
+
+			var valErr *bgpsieve.ValidationError
+			if !errors.As(err, &valErr) {
+				t.Fatalf("err type = %T, want *ValidationError", err)
+			}
+
+			if valErr.Field != tc.wantField {
+				t.Errorf("Field = %q, want %q (err: %v)", valErr.Field, tc.wantField, err)
+			}
+
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Errorf("err = %v, want Is(%v)", err, tc.wantErr)
+			}
+
+			if valErr.Error() == "" {
+				t.Error("empty ValidationError.Error()")
+			}
+		})
+	}
+
+	// Verify ValidationError.Error() with wrapped Err and empty Reason.
+	ve := &bgpsieve.ValidationError{Field: "vendor", Err: format.ErrUnsupportedVendor}
+	if !strings.Contains(ve.Error(), "unsupported vendor") {
+		t.Fatalf("unexpected Error(): %q", ve.Error())
+	}
+}
+
+func TestTransformerImmutabilityAndLimits(t *testing.T) {
+
+	t.Parallel()
+
+	v4 := radix.NewTree(false)
+	v4.Insert(netip.MustParsePrefix("10.0.0.0/24"))     // RFC 1918 bogon
+	v4.Insert(netip.MustParsePrefix("198.51.100.0/24")) // RFC 5737 doc bogon
+	v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
+	v4.Insert(netip.MustParsePrefix("81.9.1.0/24"))
+	v4.Insert(netip.MustParsePrefix("81.9.0.0/22"))
+
+	raw := &bgpsieve.RawResult{
+		V4:          v4,
+		ASNs:        asn.NewSet(),
+		IRRdQueries: 3,
+	}
+
+	raw.ASNs.Add(20597)
+
+	xform := bgpsieve.DefaultTransformer()
+
+	res, err := xform.Transform(context.Background(), raw, &bgpsieve.TransformOptions{
+		StripBogons:    true,
+		Aggregate:      false,
+		HyperAggregate: true,
+	})
+
+	if err != nil {
+		t.Fatalf("Transform failed: %v", err)
+	}
+
+	// RawResult must remain untouched (still 5 prefixes).
+	if raw.V4.Len() != 5 {
+		t.Fatalf("raw.V4 mutated! len = %d, want 5", raw.V4.Len())
+	}
+
+	if res.Stats.BogonsStripped != 2 {
+		t.Fatalf("BogonsStripped = %d, want 2", res.Stats.BogonsStripped)
+	}
+
+	if res.Stats.BeforeAggregateV4 != 3 || res.Stats.IPv4Prefixes != 1 {
+		t.Fatalf("BeforeAggregateV4=%d IPv4Prefixes=%d, want 3 and 1", res.Stats.BeforeAggregateV4, res.Stats.IPv4Prefixes)
+	}
+
+	if res.Stats.SuggestedMaxPrefix != 6 || res.Stats.ASNs != 1 || res.Stats.IRRdQueries != 3 {
+		t.Fatalf("unexpected stats: %+v", res.Stats)
+	}
+
+	// Refine + RefineLow + MaxPrefixes limit exceeded.
+	if _, err := xform.Transform(context.Background(), raw, &bgpsieve.TransformOptions{
+		RefineLow:   24,
+		MaxPrefixes: 2,
+	}); !errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) {
+		t.Fatalf("MaxPrefixes err = %v, want ErrPrefixLimitExceeded", err)
+	}
+
+	// Nil raw result & canceled context.
+	if _, err := xform.Transform(context.Background(), nil, nil); !errors.Is(err, bgpsieve.ErrNilRawResult) {
+		t.Fatalf("nil raw err = %v, want ErrNilRawResult", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := xform.Transform(ctx, raw, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled err = %v, want context.Canceled", err)
+	}
+}
+
+func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
+
+	t.Parallel()
+
+	srv, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatalf("start mock irrd: %v", err)
+	}
+
+	pool := irrd.NewPool(&irrd.PoolConfig{DialTimeout: 2 * time.Second})
+	t.Cleanup(func() {
+		_ = pool.Close()
+		_ = srv.Close()
+	})
+
+	srv.SetFixture("", "!iAS-ELTEL,1", "AS20597")
+	srv.SetFixture("", "!gas20597", "81.9.0.0/24", "81.9.1.0/24")
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	var order []string
+	exp := bgpsieve.ExpanderChain(
+		bgpsieve.MiddlewareExpanderLog(nil),
+		bgpsieve.MiddlewareExpanderLog(logger),
+		func(next bgpsieve.Expander) bgpsieve.Expander {
+			return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+				order = append(order, "expand")
+				return next.Expand(ctx, req)
+			})
+		},
+	)(bgpsieve.NewExpander(pool))
+
+	xform := bgpsieve.TransformerChain(
+		func(next bgpsieve.Transformer) bgpsieve.Transformer {
+			return bgpsieve.TransformerFunc(func(ctx context.Context, raw *bgpsieve.RawResult, opts *bgpsieve.TransformOptions) (*bgpsieve.Result, error) {
+				order = append(order, "transform")
+				return next.Transform(ctx, raw, opts)
+			})
+		},
+	)(bgpsieve.DefaultTransformer())
+
+	rend := bgpsieve.RendererChain(
+		func(next bgpsieve.Renderer) bgpsieve.Renderer {
+			return bgpsieve.RendererFunc(func(ctx context.Context, w io.Writer, res *bgpsieve.Result, vendor bgpsieve.Vendor, opts *format.Options) error {
+				order = append(order, "render")
+				return next.Render(ctx, w, res, vendor, opts)
+			})
+		},
+	)(bgpsieve.NewRenderer(nil))
+
+	gen := bgpsieve.GeneratorChain(
+		bgpsieve.MiddlewareGeneratorLog(nil),
+		bgpsieve.MiddlewareGeneratorLog(logger),
+	)(bgpsieve.NewGenerator(exp, xform, rend, nil))
+
+	var out bytes.Buffer
+	res, err := gen.Generate(context.Background(), &bgpsieve.Request{
+		Addr:       srv.Addr(),
+		Vendor:     bgpsieve.VendorCisco,
+		Generation: bgpsieve.GenPrefixList,
+		Name:       "ELTEL",
+		Objects:    []string{"AS-ELTEL"},
+		Aggregate:  true,
+	}, &out)
+
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	if !slices.Equal(order, []string{"expand", "transform", "render"}) {
+		t.Fatalf("stage order = %v, want [expand transform render]", order)
+	}
+
+	if res.Stats.IPv4Prefixes != 1 || !strings.Contains(out.String(), "ip prefix-list ELTEL permit 81.9.0.0/23 ge 24 le 24") {
+		t.Fatalf("unexpected output (stats=%+v):\n%s", res.Stats, out.String())
+	}
+
+	logs := logBuf.String()
+	if !strings.Contains(logs, `"msg":"expansion completed"`) || !strings.Contains(logs, `"msg":"generation completed"`) {
+		t.Fatalf("expected completed-action logs, got:\n%s", logs)
+	}
+
+	// Error logging paths + nil guards.
+	if _, err := gen.Generate(context.Background(), nil, &out); !errors.Is(err, bgpsieve.ErrNilRequest) {
+		t.Fatalf("nil req err = %v, want ErrNilRequest", err)
+	}
+
+	if _, err := gen.Generate(context.Background(), &bgpsieve.Request{Objects: []string{"192.0.2.0/24"}}, nil); !errors.Is(err, bgpsieve.ErrNilWriter) {
+		t.Fatalf("nil writer err = %v, want ErrNilWriter", err)
+	}
+
+	if _, err := exp.Expand(context.Background(), nil); !errors.Is(err, bgpsieve.ErrNilRequest) {
+		t.Fatalf("nil ExpandRequest err = %v, want ErrNilRequest", err)
+	}
+
+	if err := rend.Render(context.Background(), nil, res, bgpsieve.VendorCisco, nil); !errors.Is(err, bgpsieve.ErrNilWriter) {
+		t.Fatalf("nil Render writer err = %v, want ErrNilWriter", err)
+	}
+
+	if err := rend.Render(context.Background(), &out, nil, bgpsieve.VendorCisco, nil); !errors.Is(err, bgpsieve.ErrNilResult) {
+		t.Fatalf("nil Render result err = %v, want ErrNilResult", err)
+	}
+
+	if err := rend.Render(context.Background(), &out, res, "unknown", nil); !errors.Is(err, format.ErrUnsupportedVendor) {
+		t.Fatalf("unknown Render vendor err = %v, want ErrUnsupportedVendor", err)
+	}
+
+	// 32-bit peer ASN maps to AS23456 when ASN32 is false on Cisco, but stays 32-bit on OpenBGPD.
+	ciscoOpts := (&bgpsieve.Request{Vendor: bgpsieve.VendorCisco, Generation: bgpsieve.GenASPath, ASNumber: 196618}).FormatOptions()
+	if ciscoOpts.ASNumber != asn.TransitionASN {
+		t.Fatalf("Cisco !ASN32 mapped ASNumber = %d, want 23456", ciscoOpts.ASNumber)
+	}
+
+	openBGPOpts := (&bgpsieve.Request{Vendor: bgpsieve.VendorOpenBGPD, Generation: bgpsieve.GenASPath, ASNumber: 196618}).FormatOptions()
+	if openBGPOpts.ASNumber != 196618 {
+		t.Fatalf("OpenBGPD auto-ASN32 ASNumber = %d, want 196618", openBGPOpts.ASNumber)
+	}
+}
