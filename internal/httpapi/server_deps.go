@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"log/slog"
+	"net/http"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel/trace"
@@ -42,4 +43,6 @@ type ServerDeps struct {
 	LevelVar *slog.LevelVar
 	// Ready controls GET /readyz (returns 503 when false during graceful shutdown).
 	Ready *atomic.Bool
+	// UIHandler optionally mounts embedded Web UI and /docs routes when non-nil.
+	UIHandler http.Handler
 }

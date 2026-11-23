@@ -404,6 +404,14 @@ func applyIRRdAndCacheEnv(cfg *Config, getenv func(string) string) error {
 		cfg.Security.AdminToken = v
 	}
 
+	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_ASNS_UNAUTH", &cfg.Limits.MaxASNsUnauth); err != nil {
+		return err
+	}
+
+	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_BATCH_UNAUTH", &cfg.Limits.MaxBatchUnauth); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -507,6 +515,22 @@ func parseDurationEnv(getenv func(string) string, key string, dst *time.Duration
 	}
 
 	*dst = d
+	return nil
+}
+
+func parseIntEnv(getenv func(string) string, key string, dst *int) error {
+
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return nil
+	}
+
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("%s=%q: %w", key, raw, err)
+	}
+
+	*dst = n
 	return nil
 }
 

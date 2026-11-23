@@ -76,6 +76,10 @@ func checkAdminAuth(r *http.Request, configuredToken string) error {
 	return nil
 }
 
+func isAdminAuthorized(r *http.Request, configuredToken string) bool {
+	return configuredToken != "" && checkAdminAuth(r, configuredToken) == nil
+}
+
 func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 
 	if len(allowedOrigins) == 0 {

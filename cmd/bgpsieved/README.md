@@ -1,0 +1,184 @@
+# bgpsieved — Production HTTP Service
+
+`bgpsieved` exposes `bgpsieve` as a stateless, horizontally scalable HTTP service built on Go kit (`endpoint`, `transport/http`, `metrics/prometheus`), structured `log/slog`, native OpenTelemetry tracing (`otelhttp` + `otel/trace`), an optional zero-build embedded Web UI, and multi-tier raw-expansion caching.
+
+## Go kit Request Lifecycle
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client as API Client / Automation
+    participant OTelHTTP as otelhttp + kit/transport/http
+    participant EP as Go kit endpoint.Chain (OTel, Per-IP RateLimit)
+    participant ExpMW as MiddlewareExpander (Debug Log, Cache/Exp Metrics, OTel, Caching)
+    participant Core as expander.Engine + Transformer + Renderer
+    participant IRRdMW as irrd.MiddlewareQuerier (OTel, Metrics, Polite, Debug Log)
+    participant IRRd as irrd.Pool -> IRRd Server (:43)
+
+    Client->>OTelHTTP: POST /v1/generate (traceparent, Accept, If-None-Match)
+    OTelHTTP->>EP: Acquire shared semaphore + decode + extract trusted client IP
+    EP->>EP: Start endpoint span + check per-IP LRU rate limit
+    EP->>ExpMW: Expand(ctx, ExpandRequest)
+    alt Fresh RawCache hit (L1 RAM or L2 GCS)
+        ExpMW-->>EP: Immutable *RawResult + Revision (X-Cache: HIT)
+    else Cache miss / no-cache bypass
+        ExpMW->>Core: Detached singleflight.DoChan (context.WithoutCancel + UpstreamTimeout)
+        Core->>IRRdMW: QueryBatch(ctx, BatchRequest)
+        IRRdMW->>IRRd: Polite token-bucket + circuit breaker + pooled TCP :43
+        IRRd-->>ExpMW: Raw prefixes/ASNs stored in RawCache
+        ExpMW-->>EP: *RawResult (X-Cache: MISS or STALE on upstream failure)
+    end
+    alt If-None-Match matches ETag
+        EP-->>OTelHTTP: 304 Not Modified (skips Transform & Render)
+    else Render required
+        EP->>Core: Transform(Tree.Clone + Refine/Aggregate/MaxPrefixes)
+        OTelHTTP->>Core: Stream via pooled 32 KiB bufio.Writer (text/plain) or JSON envelope
+    end
+    OTelHTTP-->>Client: Response + ETag + X-Cache + finalize RED metrics & wide Info log
+```
+
+## Configuration Discovery & Precedence
+
+`bgpsieved` merges configuration in strict precedence order (lowest to highest):
+
+1. Compiled-in safe defaults (zero-config container startup).
+2. Discovered YAML/JSON file (strict `KnownFields(true)` — unknown keys fail fast):
+   - `--config <path>` (fail fast if missing)
+   - `BGPSIEVE_CONFIG=<path>` (fail fast if missing)
+   - `./bgpsieved.yaml`, `./bgpsieved.yml`
+   - `$XDG_CONFIG_HOME/bgpsieve/bgpsieved.yaml` (or `~/.config/bgpsieve/bgpsieved.{yaml,yml}`)
+   - `/etc/bgpsieve/bgpsieved.{yaml,yml}`
+3. Environment variables (`BGPSIEVE_*` plus Cloud Run `$PORT` fallback when `BGPSIEVE_LISTEN` is unset).
+4. Explicit CLI flags (`--listen`, `--metrics-listen`, `--log-level`, `--log-format`, `--enable-ui`, `--template-dir`, `--default-backend`, `--backend`, `--public-polite-mode`).
+
+See [configs/bgpsieved.example.yaml](../../configs/bgpsieved.example.yaml) for the full schema.
+
+### Operational CLI Modes
+
+```bash
+# Validate merged configuration and startup template plugins without binding ports
+bgpsieved --config /etc/bgpsieve/bgpsieved.yaml --validate-config
+
+# Print effective merged YAML with admin_token redacted
+bgpsieved --print-config
+
+# Print version and Alexandre Snarskii attribution
+bgpsieved --version
+```
+
+### Environment Variables
+
+| Variable | Purpose |
+| --- | --- |
+| `BGPSIEVE_CONFIG` | Explicit config file path (fail-fast if missing) |
+| `BGPSIEVE_LISTEN` / `PORT` | Primary HTTP bind address (default `:8080`, falls back to `:$PORT`) |
+| `BGPSIEVE_METRICS_LISTEN` | Optional internal bind (e.g., `127.0.0.1:9090`) for `/metrics`, `/admin/log-level`, and opt-in `/debug/pprof/*` |
+| `BGPSIEVE_ENABLE_PPROF` | Mount `/debug/pprof/*` on `metrics_listen` (`true`/`false`) |
+| `BGPSIEVE_UI_ENABLED` | Mount embedded Web UI `/` and `/docs` (`true`/`false`) |
+| `BGPSIEVE_LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
+| `BGPSIEVE_LOG_FORMAT` | `json`, `gcp_json`, `text` |
+| `BGPSIEVE_BACKENDS` | Allowlisted IRRd backends (`ntt=rr.ntt.net:43,radb=whois.radb.net:43`) |
+| `BGPSIEVE_DEFAULT_BACKEND` | Default allowlisted backend name |
+| `BGPSIEVE_PUBLIC_POLITE_MODE` | Enable per-backend outbound token-bucket + circuit breaker |
+| `BGPSIEVE_CACHE_TTL` / `BGPSIEVE_CACHE_STALE_TTL` | Fresh and stale-if-error raw expansion cache lifetimes |
+| `BGPSIEVE_CACHE_GCS_BUCKET` | Optional Always-Free GCS bucket for Cloud Run cold-start L2 cache |
+| `BGPSIEVE_MAX_ASNS_UNAUTH` / `BGPSIEVE_MAX_BATCH_UNAUTH` | Unauthenticated ASN and batch size safety caps |
+| `BGPSIEVE_TEMPLATE_DIR` | Startup-only directory of `*.tmpl` runtime vendor plugins |
+| `BGPSIEVE_ADMIN_TOKEN` | Bearer token gating `GET /v1/cache/stats`, `DELETE /v1/cache`, `PUT /admin/log-level`, and elevated batch/ASN limits |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP trace collector endpoint (e.g., `http://jaeger:4318`; noop when unset) |
+
+## Embedded Web UI & Non-Polling Status Strip
+
+When `--enable-ui=true` (default), `bgpsieved` mounts:
+
+- `GET /`: Interactive filter playground dynamically populated from `GET /v1/info` (automatically listing any `--template-dir` plugins), live `bgpsieve` CLI and `curl` command builder, per-query stats bar, and a **non-polling** `/v1/status` banner (fetches once on load and on manual Refresh or Generate — zero background `setInterval`/SSE/WebSocket timers so Cloud Run `--min-instances=0` scales cleanly to zero).
+- `GET /docs` & `GET /openapi.yaml`: Self-hosted interactive OpenAPI 3.1 viewer with strict CSP (`default-src 'self'; script-src 'self'`).
+- `GET /robots.txt`: Disallows crawler indexing of `/v1/`.
+
+Pass `--enable-ui=false` (or `BGPSIEVE_UI_ENABLED=false`) for headless API-only deployments.
+
+## HTTP API Examples
+
+### Single Filter Generation (`POST /v1/generate`) with W3C `traceparent`
+
+```bash
+curl -sS -X POST http://localhost:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/plain' \
+  -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' \
+  -d '{"vendor":"cisco","name":"PEER-IN","objects":["AS20597"],"aggregate":true}'
+```
+
+### Batch Generation (`POST /v1/generate/batch`)
+
+```bash
+curl -sS -X POST http://localhost:8080/v1/generate/batch \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "requests": [
+      {"vendor": "cisco", "name": "PEER-V4", "objects": ["AS20597"], "aggregate": true},
+      {"vendor": "juniper", "generation": "eacl", "name": "PEER-J", "objects": ["AS20597"], "aggregate": true}
+    ]
+  }'
+```
+
+### Conditional Caching (`If-None-Match` → `304`) & Fresh Bypass (`Cache-Control: no-cache`)
+
+```bash
+# Capture ETag on first GET
+ETAG=$(curl -sSI http://localhost:8080/v1/prefix-lists/cisco/AS20597 | awk -F': ' '/^[Ee][Tt]ag:/ {gsub(/\r/,"",$2); print $2}')
+
+# Short-circuit with 304 Not Modified (skips Transform & Render)
+curl -i -H "If-None-Match: ${ETAG}" http://localhost:8080/v1/prefix-lists/cisco/AS20597
+
+# Force fresh upstream IRRd lookup (subject to stricter per-IP no-cache rate limit)
+curl -sS -H 'Cache-Control: no-cache' http://localhost:8080/v1/prefix-lists/cisco/AS20597
+```
+
+### Runtime Log Level Toggle & Cache Invalidation
+
+```bash
+# Toggle log level dynamically without restart (or send SIGHUP to reload from config)
+curl -sS -X PUT http://localhost:8080/admin/log-level \
+  -H "Authorization: Bearer ${BGPSIEVE_ADMIN_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"level":"debug"}'
+
+# Invalidate cached expansions for one object or backend
+curl -i -X DELETE "http://localhost:8080/v1/cache?backend=ntt&object=AS-ELTEL" \
+  -H "Authorization: Bearer ${BGPSIEVE_ADMIN_TOKEN}"
+```
+
+## Observability
+
+### Structured Logs (`log/slog`)
+- Every completed HTTP generation request emits **one canonical wide `Info` log** at the transport boundary containing `method`, `vendor`, `generation`, `status`, `prefixes_v4`, `prefixes_v6`, `asns`, `irrd_queries`, `cache_status`, `duration_ms`, plus `trace_id` and `span_id` (or `logging.googleapis.com/trace` and `logging.googleapis.com/spanId` under `gcp_json`).
+- Stage-level diagnostics log at `Debug`; rejections/fallbacks log at `Warn`; upstream errors log at `Error`.
+
+### Prometheus Metrics (`GET /metrics` on `--metrics-listen`)
+Registered onto an isolated `prometheus.Registry` via `go-kit/kit/metrics/prometheus` with strictly bounded labels:
+- `bgpsieve_requests_total{method,vendor,generation,status}`
+- `bgpsieve_request_duration_seconds{method,vendor,generation}`
+- `bgpsieve_requests_in_flight{method}`
+- `bgpsieve_cache_lookups_total{result}` (`hit`, `miss`, `coalesced`, `stale`)
+- `bgpsieve_expansion_prefixes{family}`, `bgpsieve_expansion_asns{generation}`
+- `bgpsieve_irrd_queries_total{backend,command,reply_code}`, `bgpsieve_irrd_query_duration_seconds{backend,command}`
+- `bgpsieve_irrd_pool_connections{backend,state}`, `bgpsieve_irrd_pool_evictions_total{backend,reason}`
+- `bgpsieve_irrd_polite_throttled_total{backend,reason}`, `bgpsieve_irrd_circuit_breaker_state{backend}`
+
+## Kubernetes Probes Example
+
+```yaml
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 8080
+  initialDelaySeconds: 2
+  periodSeconds: 10
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: 8080
+  initialDelaySeconds: 2
+  periodSeconds: 5
+```

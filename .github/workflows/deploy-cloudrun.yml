@@ -1,0 +1,113 @@
+name: Deploy Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloudrun
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  AR_REPO: ${{ vars.GCP_AR_REPO || 'bgpsieve' }}
+  CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE || 'bgpsieved' }}
+
+jobs:
+  deploy:
+    name: Build, Probe & Promote Cloud Run Revision
+    runs-on: ubuntu-latest
+    if: ${{ vars.GCP_PROJECT_ID != '' && vars.GCP_WIF_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via keyless WIF
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Artifact Registry Docker auth
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push distroless container image
+        env:
+          IMAGE_URI: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/bgpsieved:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "VERSION=${GITHUB_REF_NAME}" \
+            -t "${IMAGE_URI}" \
+            .
+          docker push "${IMAGE_URI}"
+
+      - name: Deploy tagged candidate revision at 0% traffic
+        id: deploy
+        env:
+          IMAGE_URI: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/bgpsieved:${{ github.sha }}
+          GCS_BUCKET: ${{ vars.BGPSIEVE_CACHE_GCS_BUCKET }}
+        run: |
+          set -euo pipefail
+          REV_TAG="sha-${GITHUB_SHA:0:8}"
+          ENV_VARS="GOMEMLIMIT=400MiB|BGPSIEVE_UI_ENABLED=true|BGPSIEVE_LOG_FORMAT=gcp_json|BGPSIEVE_PUBLIC_POLITE_MODE=true|BGPSIEVE_BACKENDS=ntt=rr.ntt.net:43,radb=whois.radb.net:43|BGPSIEVE_DEFAULT_BACKEND=ntt|BGPSIEVE_CACHE_TTL=20m|BGPSIEVE_CACHE_STALE_TTL=2h|BGPSIEVE_MAX_ASNS_UNAUTH=15000|BGPSIEVE_MAX_BATCH_UNAUTH=10"
+          if [[ -n "${GCS_BUCKET}" ]]; then
+            ENV_VARS="${ENV_VARS}|BGPSIEVE_CACHE_GCS_BUCKET=${GCS_BUCKET}"
+          fi
+
+          gcloud run deploy "${CLOUD_RUN_SERVICE}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --platform=managed \
+            --image="${IMAGE_URI}" \
+            --no-traffic \
+            --tag="${REV_TAG}" \
+            --allow-unauthenticated \
+            --min-instances=0 \
+            --max-instances=1 \
+            --cpu=1 \
+            --memory=512Mi \
+            --cpu-throttling \
+            --concurrency=80 \
+            --timeout=60s \
+            --set-env-vars="^|^${ENV_VARS}"
+
+          CANDIDATE_URL=$(gcloud run services describe "${CLOUD_RUN_SERVICE}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.traffic[tag=${REV_TAG}].url)")
+
+          echo "rev_tag=${REV_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "candidate_url=${CANDIDATE_URL}" >> "${GITHUB_OUTPUT}"
+
+      - name: Smoke-probe candidate revision
+        env:
+          CANDIDATE_URL: ${{ steps.deploy.outputs.candidate_url }}
+        run: |
+          set -euo pipefail
+          curl -fsS "${CANDIDATE_URL}/healthz" | grep -q '"ok"'
+          curl -fsS "${CANDIDATE_URL}/readyz" | grep -q '"ready"'
+          curl -fsS "${CANDIDATE_URL}/v1/info" | grep -q 'Alexandre Snarskii'
+          curl -fsS "${CANDIDATE_URL}/v1/status" | grep -q '"public_polite_mode":true'
+          curl -fsS "${CANDIDATE_URL}/robots.txt" | grep -q 'Disallow: /v1/'
+
+      - name: Promote candidate revision to 100% traffic
+        env:
+          REV_TAG: ${{ steps.deploy.outputs.rev_tag }}
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "${CLOUD_RUN_SERVICE}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --to-tags="${REV_TAG}=100"

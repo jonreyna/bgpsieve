@@ -10,10 +10,11 @@ import (
 // actually written to the underlying ResponseWriter (either when the pooled
 // bufio.Writer overflows its 32 KiB buffer or when Commit/Flush runs).
 type lazyPlainTextWriter struct {
-	w           http.ResponseWriter
-	etag        string
-	cacheStatus CacheStatus
-	committed   bool
+	w               http.ResponseWriter
+	etag            string
+	cacheStatus     CacheStatus
+	publicCacheable bool
+	committed       bool
 }
 
 func (l *lazyPlainTextWriter) Write(p []byte) (int, error) {
@@ -28,7 +29,7 @@ func (l *lazyPlainTextWriter) commitHeaders() {
 	}
 
 	l.committed = true
-	setCacheResponseHeaders(l.w, l.etag, l.cacheStatus)
+	setCacheResponseHeaders(l.w, l.etag, l.cacheStatus, l.publicCacheable)
 	l.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	l.w.WriteHeader(http.StatusOK)
 }

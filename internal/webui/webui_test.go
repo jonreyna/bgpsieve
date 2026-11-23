@@ -1,0 +1,153 @@
+package webui_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/jonreyna/bgpsieve/docs"
+	"github.com/jonreyna/bgpsieve/internal/webui"
+)
+
+func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
+
+	t.Parallel()
+
+	h := webui.NewHandler(docs.OpenAPISpec)
+
+	cases := []struct {
+		name        string
+		path        string
+		wantCode    int
+		wantType    string
+		wantContain []string
+	}{
+		{
+			name:     "playground_index",
+			path:     "/",
+			wantCode: http.StatusOK,
+			wantType: "text/html",
+			wantContain: []string{
+				"Alexandre Snarskii",
+				"/static/app.js",
+				"/static/styles.css",
+				"refresh-status-btn",
+			},
+		},
+		{
+			name:     "interactive_docs",
+			path:     "/docs",
+			wantCode: http.StatusOK,
+			wantType: "text/html",
+			wantContain: []string{
+				"OpenAPI 3.1",
+				"/static/docs.js",
+				"Alexandre Snarskii",
+			},
+		},
+		{
+			name:     "openapi_yaml",
+			path:     "/openapi.yaml",
+			wantCode: http.StatusOK,
+			wantType: "application/yaml",
+			wantContain: []string{
+				"openapi: 3.1.0",
+				"/v1/generate:",
+				"/v1/generate/batch:",
+			},
+		},
+		{
+			name:     "static_app_js",
+			path:     "/static/app.js",
+			wantCode: http.StatusOK,
+			wantType: "javascript",
+			wantContain: []string{
+				"/v1/info",
+				"/v1/status",
+				"/v1/generate",
+			},
+		},
+		{
+			name:     "static_styles_css",
+			path:     "/static/styles.css",
+			wantCode: http.StatusOK,
+			wantType: "text/css",
+			wantContain: []string{
+				"--accent",
+			},
+		},
+		{
+			name:     "unknown_path_404",
+			path:     "/does-not-exist",
+			wantCode: http.StatusNotFound,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, http.NoBody)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("GET %s status = %d, want %d", tc.path, rec.Code, tc.wantCode)
+			}
+
+			if tc.wantCode != http.StatusOK {
+				return
+			}
+
+			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, tc.wantType) {
+				t.Errorf("Content-Type = %q, want substring %q", ct, tc.wantType)
+			}
+
+			csp := rec.Header().Get("Content-Security-Policy")
+			if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "script-src 'self'") {
+				t.Errorf("strict CSP missing: %q", csp)
+			}
+
+			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+
+			if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+				t.Errorf("X-Frame-Options = %q, want DENY", got)
+			}
+
+			body := rec.Body.String()
+			for _, sub := range tc.wantContain {
+				if !strings.Contains(body, sub) {
+					t.Errorf("GET %s body missing %q", tc.path, sub)
+				}
+			}
+		})
+	}
+}
+
+func TestWebUINoBackgroundPolling(t *testing.T) {
+
+	t.Parallel()
+
+	h := webui.NewHandler(docs.OpenAPISpec)
+
+	for _, asset := range []string{"/static/app.js", "/static/docs.js"} {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, asset, http.NoBody)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", asset, rec.Code)
+		}
+
+		body := rec.Body.String()
+		for _, forbidden := range []string{"setInterval", "EventSource", "WebSocket"} {
+			if strings.Contains(body, forbidden) {
+				t.Errorf("asset %s contains forbidden background polling API %q", asset, forbidden)
+			}
+		}
+	}
+}
