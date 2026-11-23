@@ -1,0 +1,9 @@
+policy-options {
+replace:
+  route-filter-list RFL1 {
+    10.0.0.0/22 exact;
+    10.0.0.0/23 prefix-length-range /24-/24;
+    192.0.2.0/24 upto /25;
+    2001:db8::/32 upto /33;
+  }
+}

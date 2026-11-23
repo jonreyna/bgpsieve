@@ -1,0 +1,6 @@
+configure filter match-list
+no ipv6-prefix-list "NOKIA_V6"
+ipv6-prefix-list "NOKIA_V6" create
+    prefix 2001:db8::/32
+    prefix 2001:db8:1::/48
+exit

@@ -1,0 +1,4 @@
+no ip as-path access-list AS_OUT
+ip as-path access-list AS_OUT permit ^(_3.10)*$
+ip as-path access-list AS_OUT permit ^(_[0-9]+)*_(100|200|300|400|500)$
+ip as-path access-list AS_OUT permit ^(_[0-9]+)*_(65535)$

@@ -1,0 +1,2 @@
+no ip as-path access-list AS_EMPTY
+ip as-path access-list AS_EMPTY deny .*

@@ -1,0 +1,6 @@
+no ip access-list extended ACL1
+ip access-list extended ACL1
+ permit ip host 0.0.0.0 host 0.0.0.0
+ permit ip 10.0.0.0 0.0.1.0 255.255.254.0 0.0.1.0
+ permit ip host 192.0.2.1 host 255.255.255.255
+ permit ip host 198.51.100.0 host 255.255.255.0

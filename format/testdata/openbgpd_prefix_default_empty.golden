@@ -1,0 +1,4 @@
+# generated prefix-list NN (AS 0) is empty
+# use -a <asn> to generate "deny from ASN <asn>" instead of this list
+prefix { 
+	}

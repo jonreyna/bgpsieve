@@ -1,0 +1,4 @@
+as-path-set XR_OUT
+  ios-regex '^(_100)*$',
+  ios-regex '^(_[0-9]+)*_(200|300|400|500|65535|196618)$'
+end-set

@@ -1,0 +1,4 @@
+no ip prefix-list ELTEL
+ip prefix-list ELTEL seq 1 permit 10.0.0.0/22
+ip prefix-list ELTEL seq 2 permit 10.0.0.0/23 ge 24 le 24
+ip prefix-list ELTEL seq 3 permit 192.0.2.0/24 le 25

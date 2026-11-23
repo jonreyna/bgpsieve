@@ -1,0 +1,6 @@
+policy-options {
+replace:
+ as-path-group JUN_EMPTY {
+  as-path aNone "!.*";
+ }
+}

@@ -1,0 +1,6 @@
+policy-options {
+replace:
+ as-list-group JUN_LIST_NONE {
+  /* generated as-list is empty, use -a NNN to set replacement asn */
+ }
+}

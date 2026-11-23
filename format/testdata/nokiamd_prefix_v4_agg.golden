@@ -1,0 +1,13 @@
+/configure policy-options
+delete prefix-list "MD_PFX"
+prefix-list "MD_PFX" {
+    prefix 10.0.0.0/22 type exact {
+    }
+    prefix 10.0.0.0/23 type range {
+        start-length 24
+        end-length 24
+    }
+    prefix 192.0.2.0/24 type through {
+        through-length 25
+    }
+}

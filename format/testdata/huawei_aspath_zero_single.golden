@@ -1,0 +1,2 @@
+undo ip as-path-filter HW_ZERO
+ip as-path-filter HW_ZERO permit ^.*_(20597)$

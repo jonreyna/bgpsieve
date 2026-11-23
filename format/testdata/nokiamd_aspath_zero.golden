@@ -1,0 +1,13 @@
+/configure policy-options
+delete as-path-group "MD_AS"
+as-path-group "MD_AS" {
+  entry 1 {
+    expression ".*[100 200 300]"
+  }
+  entry 2 {
+    expression ".*[400 500 65535]"
+  }
+  entry 3 {
+    expression ".*[196618]"
+  }
+}

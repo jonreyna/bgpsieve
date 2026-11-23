@@ -1,0 +1,5 @@
+configure filter match-list
+no ip-prefix-list "NOKIA_EMPTY"
+ip-prefix-list "NOKIA_EMPTY" create
+# generated ip-prefix-list NOKIA_EMPTY is empty
+exit

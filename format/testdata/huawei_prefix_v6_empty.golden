@@ -1,0 +1,2 @@
+undo ip ipv6-prefix HW_V6
+ip ipv6-prefix HW_V6 deny ::/0

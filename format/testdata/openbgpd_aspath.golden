@@ -1,0 +1,2 @@
+allow from AS 100 AS 100
+allow from AS 100 AS 200

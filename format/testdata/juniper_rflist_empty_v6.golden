@@ -1,0 +1,6 @@
+policy-options {
+replace:
+  route-filter-list RFL6 {
+    ::/0 orlonger reject;
+  }
+}

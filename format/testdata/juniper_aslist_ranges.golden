@@ -1,0 +1,8 @@
+policy-options {
+replace:
+ as-list-group JUN_LIST {
+  as-list a0000 members [ 100-102 105 200 ];
+  as-list a0001 members [ 201 300 400 500 ];
+  as-list a0002 members [ 600 700 ];
+ }
+}

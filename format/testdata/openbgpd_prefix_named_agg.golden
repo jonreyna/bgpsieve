@@ -1,0 +1,5 @@
+OBGP="prefix { 
+	10.0.0.0/22
+	10.0.0.0/23 prefixlen = 24
+	192.0.2.0/24 prefixlen 24 - 25
+	}"
