@@ -147,13 +147,13 @@ curl -sS -X POST http://localhost:8080/v1/generate \
 | Vendor | CLI Flag | API Token | `prefix-list` | `eacl` (`-E`) | `route-filter-list` (`-z`) | `as-path` (`-f`) | `oas-path` (`-G`) | `as-set` (`-t`) | Mixed AF (`-x`) |
 | --- | :---: | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Cisco IOS | *(default)* | `cisco` | Yes | Yes (IPv4) | — | Yes | Yes | — | — |
-| Cisco IOS XR | `-X` | `cisco-xr` | Yes | — | — | — | — | Yes | — |
-| Juniper JunOS | `-J` | `juniper` | Yes | Yes | Yes | Yes | Yes | Yes | Yes (`-E`/`-z`) |
-| JSON | `-j` | `json` | Yes | — | — | Yes | Yes | Yes | Yes |
-| BIRD | `-b` | `bird` | Yes | — | — | Yes | Yes | Yes | — |
-| OpenBGPD | `-B` | `openbgpd` | Yes | — | — | Yes | Yes | Yes | Yes |
-| Nokia SR OS (Classic) | `-N` | `nokia` | Yes | — | — | Yes | Yes | — | — |
-| Nokia SR OS (MD-CLI) | `-n` | `nokia-md` | Yes | — | — | Yes | Yes | — | — |
+| Cisco IOS XR | `-X` | `cisco-xr` | Yes | — | — | Yes | Yes | — | — |
+| Juniper JunOS | `-J` | `juniper` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| JSON | `-j` | `json` | Yes | — | — | Yes | — | Yes | Yes |
+| BIRD | `-b` | `bird` | Yes | — | — | Yes | — | Yes | — |
+| OpenBGPD | `-B` | `openbgpd` | Yes | Yes | — | Yes | Yes | Yes | — |
+| Nokia SR OS (Classic) | `-N` | `nokia` | Yes | Yes | — | Yes | Yes | — | — |
+| Nokia SR OS (MD-CLI) | `-n` | `nokia-md` | Yes | Yes | — | Yes | Yes | — | — |
 | Huawei VRP | `-U` | `huawei` | Yes | — | — | Yes | Yes | — | — |
 | Custom Format | `-F <fmt>` | `format` | Yes | — | — | — | — | — | Yes |
 | Startup Templates | `--template-dir` | `template:<name>` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
