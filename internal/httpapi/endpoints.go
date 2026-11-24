@@ -233,7 +233,7 @@ func classifyEndpointStatus(resp any, err error) string {
 	}
 
 	switch {
-	case isValidationErr(err) || errors.Is(err, expander.ErrInvalidObject):
+	case isValidationErr(err) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		return "400"
 
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):

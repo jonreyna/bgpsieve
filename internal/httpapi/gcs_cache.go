@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -25,11 +27,13 @@ const (
 	gcsTokenRefreshMargin      = 60 * time.Second
 	maxMetadataResponseBytes   = 64 << 10
 	maxCompressedSnapshotBytes = 16 << 20
+	maxGCSListResponseBytes    = 2 << 20
+	maxGCSDrainBytes           = 4096
 )
 
-// GCSCache implements [RawCache] using pure Go stdlib HTTP calls against the
-// Google Cloud Storage JSON API and Cloud Run metadata server so Cloud Run
-// scale-to-zero instances preserve warm raw expansions without pulling in the
+// GCSCache implements [RawCache] and [CacheInvalidator] using pure Go stdlib
+// HTTP calls against the Google Cloud Storage JSON API and Cloud Run metadata
+// server so scale-to-zero instances preserve warm raw expansions without the
 // Google Cloud SDK dependency tree.
 type GCSCache struct {
 	bucket           string
@@ -42,6 +46,7 @@ type GCSCache struct {
 	nowFn            func() time.Time
 
 	tokenMu     sync.Mutex
+	tokenGroup  singleflight.Group
 	cachedToken string
 	tokenExpiry time.Time
 }
@@ -131,7 +136,12 @@ func (c *GCSCache) Get(ctx context.Context, key string) (*CachedExpansion, bool)
 		return nil, false
 	}
 
-	defer closeIgnore(resp.Body)
+	defer func() {
+		drainBody(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			return
+		}
+	}()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false
@@ -172,16 +182,22 @@ func (c *GCSCache) Get(ctx context.Context, key string) (*CachedExpansion, bool)
 }
 
 // Set encodes val as a gzipped [RawSnapshot] and uploads it to GCS. Upload
-// errors are logged and ignored so cache persistence failures never break queries.
+// errors or oversized snapshots are logged and ignored so cache persistence
+// failures never break queries.
 func (c *GCSCache) Set(ctx context.Context, key string, val *CachedExpansion) {
 
 	if c == nil || val == nil {
 		return
 	}
 
-	blob, err := SnapshotFromCached(val).MarshalGzip()
+	blob, err := SnapshotFromCached(val).MarshalGzipBounded(c.maxSnapshotBytes)
 	if err != nil {
 		c.warn(ctx, "marshal", err)
+		return
+	}
+
+	if len(blob) > maxCompressedSnapshotBytes {
+		c.warn(ctx, "set_size_limit", fmt.Errorf("compressed snapshot exceeds %d bytes", maxCompressedSnapshotBytes))
 		return
 	}
 
@@ -213,15 +229,150 @@ func (c *GCSCache) Set(ctx context.Context, key string, val *CachedExpansion) {
 		return
 	}
 
-	defer closeIgnore(resp.Body)
-
-	if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)); copyErr != nil {
-		c.warn(ctx, "drain_set_body", copyErr)
-	}
+	defer func() {
+		drainBody(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			return
+		}
+	}()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		c.warn(ctx, "set_status", fmt.Errorf("status %d", resp.StatusCode))
 	}
+}
+
+// Invalidate lists cached snapshot objects under the configured prefix and
+// deletes them from GCS so purged L1 entries cannot be resurrected from L2.
+func (c *GCSCache) Invalidate(ctx context.Context, _ CacheFilter) int {
+
+	if c == nil {
+		return 0
+	}
+
+	token, err := c.accessToken(ctx)
+	if err != nil {
+		c.warn(ctx, "invalidate_token", err)
+		return 0
+	}
+
+	names, err := c.listObjects(ctx, token)
+	if err != nil {
+		c.warn(ctx, "invalidate_list", err)
+		return 0
+	}
+
+	removed := 0
+	for _, name := range names {
+		if c.deleteObject(ctx, token, name) {
+			removed++
+		}
+	}
+
+	return removed
+}
+
+func (c *GCSCache) listObjects(ctx context.Context, token string) ([]string, error) {
+
+	var (
+		all       []string
+		pageToken string
+	)
+
+	for {
+		names, next, err := c.listObjectsPage(ctx, token, pageToken)
+		all = append(all, names...)
+		if err != nil || next == "" {
+			return all, err
+		}
+
+		pageToken = next
+	}
+}
+
+func (c *GCSCache) listObjectsPage(ctx context.Context, token, pageToken string) ([]string, string, error) {
+
+	endpoint := fmt.Sprintf("%s/storage/v1/b/%s/o?prefix=%s&fields=items/name,nextPageToken",
+		c.storageBaseURL,
+		url.PathEscape(c.bucket),
+		url.QueryEscape(c.prefix),
+	)
+
+	if pageToken != "" {
+		endpoint += "&pageToken=" + url.QueryEscape(pageToken)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
+	if err != nil {
+		return nil, "", err
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+
+	defer func() {
+		drainBody(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			return
+		}
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("list status %d", resp.StatusCode)
+	}
+
+	var page struct {
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+		NextPageToken string `json:"nextPageToken"`
+	}
+
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGCSListResponseBytes)).Decode(&page); err != nil {
+		return nil, "", err
+	}
+
+	names := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		if item.Name != "" {
+			names = append(names, item.Name)
+		}
+	}
+
+	return names, page.NextPageToken, nil
+}
+
+func (c *GCSCache) deleteObject(ctx context.Context, token, objName string) bool {
+
+	endpoint := fmt.Sprintf("%s/storage/v1/b/%s/o/%s",
+		c.storageBaseURL,
+		url.PathEscape(c.bucket),
+		url.PathEscape(objName),
+	)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, http.NoBody)
+	if err != nil {
+		c.warn(ctx, "build_delete", err)
+		return false
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.warn(ctx, "delete", err)
+		return false
+	}
+
+	defer func() {
+		drainBody(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			return
+		}
+	}()
+
+	return resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusOK
 }
 
 func (c *GCSCache) objectName(key string) string {
@@ -240,6 +391,41 @@ func (c *GCSCache) accessToken(ctx context.Context) (string, error) {
 
 	c.tokenMu.Unlock()
 
+	ch := c.tokenGroup.DoChan("token", func() (any, error) {
+		c.tokenMu.Lock()
+		if c.cachedToken != "" && c.nowFn().Add(gcsTokenRefreshMargin).Before(c.tokenExpiry) {
+			tok := c.cachedToken
+			c.tokenMu.Unlock()
+			return tok, nil
+		}
+
+		c.tokenMu.Unlock()
+
+		tCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultGCSHTTPTimeout)
+		defer cancel()
+		return c.fetchMetadataToken(tCtx)
+	})
+
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+
+	case res := <-ch:
+		if res.Err != nil {
+			return "", res.Err
+		}
+
+		tok, ok := res.Val.(string)
+		if !ok {
+			return "", errors.New("unexpected metadata token type")
+		}
+
+		return tok, nil
+	}
+}
+
+func (c *GCSCache) fetchMetadataToken(ctx context.Context) (string, error) {
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.metadataTokenURL, http.NoBody)
 	if err != nil {
 		return "", fmt.Errorf("build metadata token request: %w", err)
@@ -252,7 +438,12 @@ func (c *GCSCache) accessToken(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("request metadata token: %w", err)
 	}
 
-	defer closeIgnore(resp.Body)
+	defer func() {
+		drainBody(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			return
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("metadata server status %d", resp.StatusCode)
@@ -289,6 +480,17 @@ func (c *GCSCache) warn(ctx context.Context, op string, err error) {
 			slog.String("bucket", c.bucket),
 			slog.Any("error", err),
 		)
+	}
+}
+
+func drainBody(rc io.Reader) {
+
+	if rc == nil {
+		return
+	}
+
+	if _, err := io.Copy(io.Discard, io.LimitReader(rc, maxGCSDrainBytes)); err != nil {
+		return
 	}
 }
 

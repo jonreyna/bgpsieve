@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -161,7 +162,7 @@ func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request
 		}
 
 		var dto GenerateRequest
-		dec := json.NewDecoder(strings.NewReader(string(rawBody)))
+		dec := json.NewDecoder(bytes.NewReader(rawBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&dto); err != nil {
 			return nil, &bgpsieve.ValidationError{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
@@ -305,8 +306,19 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		return nil, err
 	}
 
-	if err := validateSafeTokens("sources", dto.Sources); err != nil {
+	if err := validateSourcesLimit(dto.Sources); err != nil {
 		return nil, err
+	}
+
+	if err := validateSafeHTTPName(dto.Name); err != nil {
+		return nil, err
+	}
+
+	if len(dto.CustomFormat) > maxHTTPCustomFormatLen {
+		return nil, &bgpsieve.ValidationError{
+			Field:  "custom_format",
+			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPCustomFormatLen),
+		}
 	}
 
 	match := dto.Match
@@ -314,6 +326,10 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		unescaped, mErr := format.UnescapeMatch(match)
 		if mErr != nil {
 			return nil, &bgpsieve.ValidationError{Field: "match", Err: mErr}
+		}
+
+		if err := validateSafeHTTPMatch(unescaped); err != nil {
+			return nil, err
 		}
 
 		match = unescaped

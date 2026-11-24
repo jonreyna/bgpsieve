@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,7 +55,7 @@ func Default() *Config {
 		Server: ServerConfig{
 			Listen: ":8080",
 			TrustedProxies: TrustedProxiesConfig{
-				Header: "CF-Connecting-IP",
+				Header: "X-Forwarded-For",
 			},
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,
@@ -214,7 +216,11 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	return validatePlugins(&c.Plugins)
+	if err := validatePlugins(&c.Plugins); err != nil {
+		return err
+	}
+
+	return validateSecurity(&c.Security)
 }
 
 func discoverPath(o *LoadOptions, getenv func(string) string) (path string, explicit bool, err error) {
@@ -346,6 +352,14 @@ func applyServerAndLogEnv(cfg *Config, getenv func(string) string) error {
 		cfg.Server.CORSAllowedOrigins = splitCSV(v)
 	}
 
+	if v := strings.TrimSpace(getenv("BGPSIEVE_TRUSTED_PROXY_HEADER")); v != "" {
+		cfg.Server.TrustedProxies.Header = v
+	}
+
+	if v := strings.TrimSpace(getenv("BGPSIEVE_TRUSTED_PROXY_CIDRS")); v != "" {
+		cfg.Server.TrustedProxies.CIDRs = splitCSV(v)
+	}
+
 	if err := parseBoolEnv(getenv, "BGPSIEVE_UI_ENABLED", &cfg.UI.Enabled); err != nil {
 		return err
 	}
@@ -384,11 +398,19 @@ func applyIRRdAndCacheEnv(cfg *Config, getenv func(string) string) error {
 		return err
 	}
 
+	if err := parseDurationEnv(getenv, "BGPSIEVE_IRRD_UPSTREAM_TIMEOUT", &cfg.IRRd.UpstreamTimeout); err != nil {
+		return err
+	}
+
 	if err := parseDurationEnv(getenv, "BGPSIEVE_CACHE_TTL", &cfg.Cache.TTL); err != nil {
 		return err
 	}
 
 	if err := parseDurationEnv(getenv, "BGPSIEVE_CACHE_STALE_TTL", &cfg.Cache.StaleTTL); err != nil {
+		return err
+	}
+
+	if err := parseIntEnv(getenv, "BGPSIEVE_CACHE_MAX_ENTRIES", &cfg.Cache.MaxEntries); err != nil {
 		return err
 	}
 
@@ -402,6 +424,18 @@ func applyIRRdAndCacheEnv(cfg *Config, getenv func(string) string) error {
 
 	if v := strings.TrimSpace(getenv("BGPSIEVE_ADMIN_TOKEN")); v != "" {
 		cfg.Security.AdminToken = v
+	}
+
+	if err := parseIntEnv(getenv, "BGPSIEVE_RATE_LIMIT_RPM_PER_IP", &cfg.Limits.RateLimitRPMPerIP); err != nil {
+		return err
+	}
+
+	if err := parseIntEnv(getenv, "BGPSIEVE_NOCACHE_LIMIT_RPM_PER_IP", &cfg.Limits.NoCacheLimitRPMPerIP); err != nil {
+		return err
+	}
+
+	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_CONCURRENT_REQUESTS", &cfg.Limits.MaxConcurrentRequests); err != nil {
+		return err
 	}
 
 	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_ASNS_UNAUTH", &cfg.Limits.MaxASNsUnauth); err != nil {
@@ -553,7 +587,15 @@ func validateServer(s *ServerConfig) error {
 		return errors.New("server.listen must not be empty")
 	}
 
-	if s.EnablePprof && strings.TrimSpace(s.MetricsListen) == "" {
+	if _, _, err := net.SplitHostPort(strings.TrimSpace(s.Listen)); err != nil {
+		return fmt.Errorf("server.listen %q: %w", s.Listen, err)
+	}
+
+	if mListen := strings.TrimSpace(s.MetricsListen); mListen != "" {
+		if _, _, err := net.SplitHostPort(mListen); err != nil {
+			return fmt.Errorf("server.metrics_listen %q: %w", s.MetricsListen, err)
+		}
+	} else if s.EnablePprof {
 		return errors.New("server.enable_pprof requires server.metrics_listen to be set")
 	}
 
@@ -561,10 +603,39 @@ func validateServer(s *ServerConfig) error {
 		return errors.New("server timeouts must all be positive")
 	}
 
+	if s.ReadHeaderTimeout > s.ReadTimeout {
+		return errors.New("server.read_header_timeout must be <= server.read_timeout")
+	}
+
+	for _, origin := range s.CORSAllowedOrigins {
+		if err := validateCORSOrigin(origin); err != nil {
+			return err
+		}
+	}
+
 	for _, cidr := range s.TrustedProxies.CIDRs {
 		if _, err := netip.ParsePrefix(cidr); err != nil {
 			return fmt.Errorf("server.trusted_proxies.cidrs: invalid CIDR %q: %w", cidr, err)
 		}
+	}
+
+	return nil
+}
+
+func validateCORSOrigin(origin string) error {
+
+	o := strings.TrimSpace(origin)
+	if o == "" || o == "*" || strings.EqualFold(o, "null") {
+		return fmt.Errorf("server.cors_allowed_origins: invalid origin %q", origin)
+	}
+
+	if strings.HasSuffix(o, "/") {
+		return fmt.Errorf("server.cors_allowed_origins: origin %q must not have a trailing slash", origin)
+	}
+
+	u, err := url.Parse(o)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+		return fmt.Errorf("server.cors_allowed_origins: invalid origin URL %q", origin)
 	}
 
 	return nil
@@ -614,6 +685,10 @@ func validateIRRd(ic *IRRdConfig) error {
 		ic.Backends[name] = norm
 	}
 
+	if strings.ContainsAny(ic.Identify, "\r\n") {
+		return errors.New("irrd.identify must not contain CR or LF characters")
+	}
+
 	if ic.UpstreamTimeout <= 0 {
 		return errors.New("irrd.upstream_timeout must be positive")
 	}
@@ -622,11 +697,18 @@ func validateIRRd(ic *IRRdConfig) error {
 		return errors.New("irrd.pool settings must all be positive")
 	}
 
-	if ic.Polite.Enabled {
-		if ic.Polite.RequestsPerSecond <= 0 || ic.Polite.Burst <= 0 || ic.Polite.MaxConcurrentPerBackend <= 0 ||
-			ic.Polite.PipelineWindow <= 0 || ic.Polite.CircuitFailureThreshold <= 0 || ic.Polite.CircuitOpenDuration <= 0 {
-			return errors.New("irrd.polite settings must all be positive when enabled")
-		}
+	return validateIRRdPolite(&ic.Polite)
+}
+
+func validateIRRdPolite(p *PoliteConfig) error {
+
+	if !p.Enabled {
+		return nil
+	}
+
+	if p.RequestsPerSecond <= 0 || p.Burst <= 0 || p.MaxConcurrentPerBackend <= 0 ||
+		p.PipelineWindow <= 0 || p.CircuitFailureThreshold <= 0 || p.CircuitOpenDuration <= 0 {
+		return errors.New("irrd.polite settings must all be positive when enabled")
 	}
 
 	return nil
@@ -678,6 +760,19 @@ func validatePlugins(pc *PluginsConfig) error {
 
 	if !info.IsDir() {
 		return fmt.Errorf("plugins.template_dir %q is not a directory", dir)
+	}
+
+	return nil
+}
+
+func validateSecurity(sc *SecurityConfig) error {
+
+	if sc.AdminToken != "" && strings.TrimSpace(sc.AdminToken) == "" {
+		return errors.New("security.admin_token must not be whitespace-only")
+	}
+
+	if strings.ContainsAny(sc.AdminToken, "\r\n") {
+		return errors.New("security.admin_token must not contain CR or LF characters")
 	}
 
 	return nil

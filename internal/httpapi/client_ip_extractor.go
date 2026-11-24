@@ -54,10 +54,12 @@ func (e *ClientIPExtractor) Extract(r *http.Request) string {
 				return addr.Unmap().String()
 			}
 		}
+
+		return peer.String()
 	}
 
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if ip := e.rightmostUntrusted(xff); ip.IsValid() {
+	if vals := r.Header.Values("X-Forwarded-For"); len(vals) > 0 {
+		if ip := e.rightmostUntrusted(strings.Join(vals, ",")); ip.IsValid() {
 			return ip.String()
 		}
 	}
@@ -110,12 +112,13 @@ func (e *ClientIPExtractor) rightmostUntrusted(xff string) netip.Addr {
 	parts := strings.Split(xff, ",")
 	for _, part := range slices.Backward(parts) {
 		raw := strings.TrimSpace(part)
-		addr, err := netip.ParseAddr(raw)
-		if err != nil {
-			continue
+		addr := parseRemoteIP(raw)
+		if !addr.IsValid() {
+			// Stop walking left on any malformed hop so attackers cannot
+			// smuggle spoofed entries behind an unparseable token.
+			return netip.Addr{}
 		}
 
-		addr = addr.Unmap()
 		if !e.isTrusted(addr) {
 			return addr
 		}

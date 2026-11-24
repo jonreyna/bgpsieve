@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -13,10 +14,18 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/radix"
 )
 
 type cacheRecorder interface {
 	recordOutcome(status CacheStatus)
+}
+
+type singleflightOutcome struct {
+	entry   *CachedExpansion
+	fromHit bool
 }
 
 // MiddlewareExpanderCache wraps a [bgpsieve.Expander] with vendor-agnostic
@@ -51,6 +60,10 @@ func MiddlewareExpanderCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsi
 			}
 
 			if cache == nil || cfg.TTL <= 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+
 				tCtx, cancel := context.WithTimeout(ctx, cfg.UpstreamTimeout)
 				defer cancel()
 				return next.Expand(tCtx, req)
@@ -76,12 +89,16 @@ func expandWithCache(
 	bypass := isCacheBypass(ctx)
 	span := trace.SpanFromContext(ctx)
 
-	existing, found := cache.Get(ctx, key)
+	existing, found := getFastCache(ctx, cache, key)
 	if found && !bypass && now.Before(existing.ExpiresAt) {
 		span.AddEvent("cache.hit")
 		recordCacheMetric(cache, cfg, CacheStatusHit, "hit")
 		setCacheCallInfo(ctx, CacheStatusHit, existing.Revision)
 		return existing.Raw, nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	if bypass {
@@ -90,11 +107,14 @@ func expandWithCache(
 		span.AddEvent("cache.miss")
 	}
 
-	res, shared, err := runDetachedSingleflight(ctx, sfGroup, key, cfg.UpstreamTimeout, func(detachedCtx context.Context) (*CachedExpansion, error) {
-		if !bypass {
-			if fresh, ok := cache.Get(detachedCtx, key); ok && nowFn().Before(fresh.ExpiresAt) {
-				return fresh, nil
-			}
+	var (
+		staleEntry = existing
+		staleFound = found
+	)
+
+	res, shared, err := runDetachedSingleflight(ctx, sfGroup, key, cfg.UpstreamTimeout, func(detachedCtx context.Context) (*singleflightOutcome, error) {
+		if hit := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn, &staleEntry, &staleFound); hit != nil {
+			return hit, nil
 		}
 
 		raw, expErr := next.Expand(detachedCtx, req)
@@ -104,23 +124,97 @@ func expandWithCache(
 
 		entry := buildCachedExpansion(req, raw, nowFn(), cfg.TTL, cfg.StaleTTL)
 		cache.Set(detachedCtx, key, entry)
-		return entry, nil
+		return &singleflightOutcome{entry: entry}, nil
 	})
 
 	if err != nil {
-		return handleUpstreamCacheError(ctx, req, cache, cfg, span, existing, found, nowFn(), err)
+		return handleUpstreamCacheError(ctx, req, cache, cfg, span, staleEntry, staleFound, nowFn(), err)
 	}
 
-	if shared {
+	recordSingleflightOutcome(ctx, cache, cfg, span, res, shared)
+	return res.entry.Raw, nil
+}
+
+func lookupFreshInsideSingleflight(
+	ctx context.Context,
+	cache RawCache,
+	key string,
+	bypass bool,
+	nowFn func() time.Time,
+	staleEntry **CachedExpansion,
+	staleFound *bool,
+) *singleflightOutcome {
+
+	if bypass {
+		return nil
+	}
+
+	fresh, ok := cache.Get(ctx, key)
+	if !ok {
+		return nil
+	}
+
+	if nowFn().Before(fresh.ExpiresAt) {
+		return &singleflightOutcome{entry: fresh, fromHit: true}
+	}
+
+	if !*staleFound {
+		*staleEntry = fresh
+		*staleFound = true
+	}
+
+	return nil
+}
+
+func recordSingleflightOutcome(
+	ctx context.Context,
+	cache RawCache,
+	cfg *CacheMiddlewareOptions,
+	span trace.Span,
+	res *singleflightOutcome,
+	shared bool,
+) {
+
+	switch {
+	case res.fromHit:
+		span.AddEvent("cache.hit")
+		recordCacheMetric(cache, cfg, CacheStatusHit, "hit")
+		setCacheCallInfo(ctx, CacheStatusHit, res.entry.Revision)
+
+	case shared:
 		span.AddEvent("singleflight.coalesced")
 		recordCacheMetric(cache, cfg, CacheStatusCoalesced, "coalesced")
-		setCacheCallInfo(ctx, CacheStatusCoalesced, res.Revision)
-	} else {
+		setCacheCallInfo(ctx, CacheStatusCoalesced, res.entry.Revision)
+
+	default:
 		recordCacheMetric(cache, cfg, CacheStatusMiss, "miss")
-		setCacheCallInfo(ctx, CacheStatusMiss, res.Revision)
+		setCacheCallInfo(ctx, CacheStatusMiss, res.entry.Revision)
+	}
+}
+
+func getFastCache(ctx context.Context, cache RawCache, key string) (*CachedExpansion, bool) {
+
+	if lc, ok := cache.(*LayeredCache); ok {
+		return lc.getL1(ctx, key)
 	}
 
-	return res.Raw, nil
+	return cache.Get(ctx, key)
+}
+
+func isStaleEligibleError(err error) bool {
+
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+
+	if isValidationErr(err) {
+		return false
+	}
+
+	return !errors.Is(err, expander.ErrInvalidObject) &&
+		!errors.Is(err, expander.ErrTooManyASNs) &&
+		!errors.Is(err, radix.ErrRangeTooLarge) &&
+		!errors.Is(err, irrd.ErrInvalidSource)
 }
 
 func handleUpstreamCacheError(
@@ -135,7 +229,7 @@ func handleUpstreamCacheError(
 	err error,
 ) (*bgpsieve.RawResult, error) {
 
-	if found && (existing.StaleUntil.IsZero() || !now.After(existing.StaleUntil)) {
+	if found && isStaleEligibleError(err) && (existing.StaleUntil.IsZero() || !now.After(existing.StaleUntil)) {
 		span.AddEvent("cache.stale_served")
 		recordCacheMetric(cache, cfg, CacheStatusStale, "stale")
 		setCacheCallInfo(ctx, CacheStatusStale, existing.Revision)
@@ -157,8 +251,8 @@ func runDetachedSingleflight(
 	group *singleflight.Group,
 	key string,
 	timeout time.Duration,
-	fn func(detachedCtx context.Context) (*CachedExpansion, error),
-) (*CachedExpansion, bool, error) {
+	fn func(detachedCtx context.Context) (*singleflightOutcome, error),
+) (*singleflightOutcome, bool, error) {
 
 	ch := group.DoChan(key, func() (any, error) {
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
@@ -175,12 +269,12 @@ func runDetachedSingleflight(
 			return nil, res.Shared, res.Err
 		}
 
-		entry, ok := res.Val.(*CachedExpansion)
+		out, ok := res.Val.(*singleflightOutcome)
 		if !ok {
 			return nil, res.Shared, fmt.Errorf("unexpected singleflight value type %T", res.Val)
 		}
 
-		return entry, res.Shared, nil
+		return out, res.Shared, nil
 	}
 }
 

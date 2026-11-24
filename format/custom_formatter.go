@@ -35,10 +35,16 @@ type CustomFormatter struct {
 	endsInNewline bool
 }
 
+const maxCustomFormatLen = 4096
+
 // CompileCustom parses pattern into a reusable, concurrency-safe
-// [CustomFormatter]. It returns [ErrInvalidFormat] if pattern contains an
-// unknown % specifier or a trailing incomplete % or \ escape.
+// [CustomFormatter]. It returns [ErrInvalidFormat] if pattern exceeds 4096
+// bytes or contains an unknown % specifier or a trailing incomplete % or \ escape.
 func CompileCustom(pattern string) (*CustomFormatter, error) {
+
+	if len(pattern) > maxCustomFormatLen {
+		return nil, fmt.Errorf("%w: format length %d exceeds limit %d", ErrInvalidFormat, len(pattern), maxCustomFormatLen)
+	}
 
 	var (
 		tokens []customToken

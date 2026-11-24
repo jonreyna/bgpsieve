@@ -108,11 +108,16 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 		backend = req.Addr
 	}
 
+	af := req.AddressFamily
+	if af == "" {
+		af = bgpsieve.IPv4
+	}
+
 	var b strings.Builder
-	fmt.Fprintf(&b, "b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|seq=%t|o=%s|x=%s",
+	fmt.Fprintf(&b, "b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|o=%s|x=%s",
 		backend,
 		strings.Join(sources, ","),
-		req.AddressFamily,
+		af,
 		req.ExpandPrefixes,
 		req.ValidateASNs,
 		req.ASN32,
@@ -120,7 +125,8 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 		req.AllowSpecialASNs,
 		req.MaxLen,
 		req.MaxDepth,
-		req.Sequential,
+		req.MaxASNs,
+		req.MaxExpandedRangePrefixes,
 		strings.Join(objects, ","),
 		strings.Join(stoplist, ","),
 	)

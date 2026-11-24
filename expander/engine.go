@@ -82,7 +82,8 @@ type expandState struct {
 	includeV4 bool
 	includeV6 bool
 
-	res *RawResult
+	res                   *RawResult
+	expandedRangePrefixes int
 
 	stop     map[string]struct{}
 	stopASNs map[asn.ASN]struct{}
@@ -230,6 +231,16 @@ func (s *expandState) addStaticPrefix(raw string) error {
 	return nil
 }
 
+func (s *expandState) remainingRangeBudget() int {
+
+	limit := s.q.MaxExpandedRangePrefixes
+	if limit <= 0 {
+		limit = radix.DefaultMaxExpandedPrefixes
+	}
+
+	return limit - s.expandedRangePrefixes
+}
+
 func (s *expandState) addStaticRange(raw string) error {
 
 	prefixPart, _, _ := strings.Cut(raw, "^")
@@ -243,7 +254,12 @@ func (s *expandState) addStaticRange(raw string) error {
 		return fmt.Errorf("%w: %q: %w", ErrInvalidObject, raw, radix.ErrFamilyMismatch)
 	}
 
-	_, err = radix.InsertRange(tree, raw, s.q.ParseOptions, s.q.MaxLen, s.q.MaxExpandedRangePrefixes)
+	remaining := s.remainingRangeBudget()
+	if remaining <= 0 {
+		return radix.ErrRangeTooLarge
+	}
+
+	added, err := radix.InsertRange(tree, raw, s.q.ParseOptions, s.q.MaxLen, remaining)
 	if err != nil {
 		if errors.Is(err, radix.ErrRangeTooLarge) {
 			return err
@@ -252,6 +268,7 @@ func (s *expandState) addStaticRange(raw string) error {
 		return fmt.Errorf("%w: %w", ErrInvalidObject, err)
 	}
 
+	s.expandedRangePrefixes += added
 	return nil
 }
 
@@ -285,9 +302,18 @@ func (s *expandState) addIRRRange(tok string) error {
 		return nil
 	}
 
-	_, rangeErr := radix.InsertRange(tree, tok, s.q.ParseOptions, s.q.MaxLen, s.q.MaxExpandedRangePrefixes)
+	remaining := s.remainingRangeBudget()
+	if remaining <= 0 {
+		return radix.ErrRangeTooLarge
+	}
+
+	added, rangeErr := radix.InsertRange(tree, tok, s.q.ParseOptions, s.q.MaxLen, remaining)
 	if errors.Is(rangeErr, radix.ErrRangeTooLarge) {
 		return rangeErr
+	}
+
+	if rangeErr == nil {
+		s.expandedRangePrefixes += added
 	}
 
 	return nil
