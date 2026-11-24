@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
   workflow_dispatch:
 
 concurrency:
@@ -58,12 +56,17 @@ jobs:
         env:
           IMAGE_URI: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/bgpsieved:${{ github.sha }}
           GCS_BUCKET: ${{ vars.BGPSIEVE_CACHE_GCS_BUCKET }}
+          TRUSTED_PROXY_HEADER: ${{ vars.BGPSIEVE_TRUSTED_PROXY_HEADER || 'X-Forwarded-For' }}
+          TRUSTED_PROXY_CIDRS: ${{ vars.BGPSIEVE_TRUSTED_PROXY_CIDRS }}
         run: |
           set -euo pipefail
-          REV_TAG="sha-${GITHUB_SHA:0:8}"
-          ENV_VARS="GOMEMLIMIT=400MiB|BGPSIEVE_UI_ENABLED=true|BGPSIEVE_LOG_FORMAT=gcp_json|BGPSIEVE_PUBLIC_POLITE_MODE=true|BGPSIEVE_BACKENDS=ntt=rr.ntt.net:43,radb=whois.radb.net:43|BGPSIEVE_DEFAULT_BACKEND=ntt|BGPSIEVE_CACHE_TTL=20m|BGPSIEVE_CACHE_STALE_TTL=2h|BGPSIEVE_MAX_ASNS_UNAUTH=15000|BGPSIEVE_MAX_BATCH_UNAUTH=10"
+          REV_TAG="candidate"
+          ENV_VARS="GOMEMLIMIT=400MiB|BGPSIEVE_UI_ENABLED=true|BGPSIEVE_LOG_FORMAT=gcp_json|BGPSIEVE_PUBLIC_POLITE_MODE=true|BGPSIEVE_BACKENDS=ntt=rr.ntt.net:43,radb=whois.radb.net:43|BGPSIEVE_DEFAULT_BACKEND=ntt|BGPSIEVE_CACHE_TTL=20m|BGPSIEVE_CACHE_STALE_TTL=2h|BGPSIEVE_MAX_ASNS_UNAUTH=15000|BGPSIEVE_MAX_BATCH_UNAUTH=10|BGPSIEVE_TRUSTED_PROXY_HEADER=${TRUSTED_PROXY_HEADER}"
           if [[ -n "${GCS_BUCKET}" ]]; then
             ENV_VARS="${ENV_VARS}|BGPSIEVE_CACHE_GCS_BUCKET=${GCS_BUCKET}"
+          fi
+          if [[ -n "${TRUSTED_PROXY_CIDRS}" ]]; then
+            ENV_VARS="${ENV_VARS}|BGPSIEVE_TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS}"
           fi
 
           gcloud run deploy "${CLOUD_RUN_SERVICE}" \
@@ -79,14 +82,21 @@ jobs:
             --cpu=1 \
             --memory=512Mi \
             --cpu-throttling \
-            --concurrency=80 \
+            --concurrency=64 \
             --timeout=60s \
-            --set-env-vars="^|^${ENV_VARS}"
+            --update-env-vars="^|^${ENV_VARS}"
 
           CANDIDATE_URL=$(gcloud run services describe "${CLOUD_RUN_SERVICE}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${GCP_REGION}" \
-            --format="value(status.traffic[tag=${REV_TAG}].url)")
+            --flatten="status.traffic[]" \
+            --filter="status.traffic.tag=${REV_TAG}" \
+            --format="value(status.traffic.url)")
+
+          if [[ -z "${CANDIDATE_URL}" ]]; then
+            echo "ERROR: failed to resolve Cloud Run candidate URL for tag ${REV_TAG}" >&2
+            exit 1
+          fi
 
           echo "rev_tag=${REV_TAG}" >> "${GITHUB_OUTPUT}"
           echo "candidate_url=${CANDIDATE_URL}" >> "${GITHUB_OUTPUT}"
@@ -96,11 +106,12 @@ jobs:
           CANDIDATE_URL: ${{ steps.deploy.outputs.candidate_url }}
         run: |
           set -euo pipefail
-          curl -fsS "${CANDIDATE_URL}/healthz" | grep -q '"ok"'
-          curl -fsS "${CANDIDATE_URL}/readyz" | grep -q '"ready"'
-          curl -fsS "${CANDIDATE_URL}/v1/info" | grep -q 'Alexandre Snarskii'
-          curl -fsS "${CANDIDATE_URL}/v1/status" | grep -q '"public_polite_mode":true'
-          curl -fsS "${CANDIDATE_URL}/robots.txt" | grep -q 'Disallow: /v1/'
+          CURL_OPTS=(--fail --silent --show-error --max-time 15 --retry 3 --retry-delay 2 --retry-all-errors)
+          curl "${CURL_OPTS[@]}" "${CANDIDATE_URL}/healthz" | grep -q '"ok"'
+          curl "${CURL_OPTS[@]}" "${CANDIDATE_URL}/readyz" | grep -q '"ready"'
+          curl "${CURL_OPTS[@]}" "${CANDIDATE_URL}/v1/info" | grep -q 'Alexandre Snarskii'
+          curl "${CURL_OPTS[@]}" "${CANDIDATE_URL}/v1/status" | grep -q '"public_polite_mode":true'
+          curl "${CURL_OPTS[@]}" "${CANDIDATE_URL}/robots.txt" | grep -q 'Disallow: /v1/'
 
       - name: Promote candidate revision to 100% traffic
         env:
@@ -111,3 +122,13 @@ jobs:
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${GCP_REGION}" \
             --to-tags="${REV_TAG}=100"
+
+      - name: Clean up failed candidate tag
+        if: failure() && steps.deploy.outputs.rev_tag != ''
+        env:
+          REV_TAG: ${{ steps.deploy.outputs.rev_tag }}
+        run: |
+          gcloud run services update-traffic "${CLOUD_RUN_SERVICE}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --remove-tags="${REV_TAG}" || true

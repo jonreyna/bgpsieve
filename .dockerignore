@@ -1,0 +1,8 @@
+.git
+.cache
+bin
+dist
+coverage.out
+coverage.html
+*.prof
+.DS_Store

@@ -46,13 +46,18 @@ func MiddlewareExpanderLog(logger *slog.Logger) bgpsieve.MiddlewareExpander {
 			}
 
 			v4Count, v6Count, asnCount := rawCounts(raw)
+			queries := 0
+			if raw != nil {
+				queries = raw.IRRdQueries
+			}
+
 			logger.DebugContext(ctx, "irrd expansion completed",
 				slog.String("backend", backend),
 				slog.Int("object_count", objectCount),
 				slog.Int("prefixes_v4", v4Count),
 				slog.Int("prefixes_v6", v6Count),
 				slog.Int("asns", asnCount),
-				slog.Int("irrd_queries", raw.IRRdQueries),
+				slog.Int("irrd_queries", queries),
 				slog.Int64("duration_ms", durMs),
 			)
 

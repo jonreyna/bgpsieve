@@ -80,8 +80,11 @@ func (f *TemplateFormatter) Format(w io.Writer, res *Result, opts *Options) erro
 	return nil
 }
 
-// LoadTemplateFile reads and compiles a single .tmpl plugin file and returns a
-// [VendorSpec] registered under Vendor("template:" + stem).
+const maxTemplateFileBytes = 1 << 20 // 1 MiB cap on template source file size
+
+// LoadTemplateFile reads and compiles a single regular .tmpl plugin file and
+// returns a [VendorSpec] registered under Vendor("template:" + stem).
+// Symlinks, FIFOs, and non-regular files are rejected to prevent traversal or startup hangs.
 func LoadTemplateFile(path string) (VendorSpec, error) {
 
 	clean := filepath.Clean(path)
@@ -95,9 +98,33 @@ func LoadTemplateFile(path string) (VendorSpec, error) {
 		return VendorSpec{}, fmt.Errorf("%w: invalid template filename %q", ErrInvalidTemplate, base)
 	}
 
-	raw, err := os.ReadFile(clean)
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return VendorSpec{}, fmt.Errorf("%w: stat %s: %w", ErrInvalidTemplate, base, err)
+	}
+
+	if !info.Mode().IsRegular() {
+		return VendorSpec{}, fmt.Errorf("%w: %q must be a regular file", ErrInvalidTemplate, base)
+	}
+
+	f, err := os.Open(clean)
+	if err != nil {
+		return VendorSpec{}, fmt.Errorf("%w: open %s: %w", ErrInvalidTemplate, base, err)
+	}
+
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			return
+		}
+	}()
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxTemplateFileBytes+1))
 	if err != nil {
 		return VendorSpec{}, fmt.Errorf("%w: read %s: %w", ErrInvalidTemplate, base, err)
+	}
+
+	if len(raw) > maxTemplateFileBytes {
+		return VendorSpec{}, fmt.Errorf("%w: %q exceeds %d byte source limit", ErrInvalidTemplate, base, maxTemplateFileBytes)
 	}
 
 	tf, err := NewTemplateFormatter(stem, string(raw), DefaultMaxTemplateOutputBytes)

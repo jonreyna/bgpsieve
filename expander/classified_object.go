@@ -158,7 +158,42 @@ func hasDisallowedChars(s string) bool {
 }
 
 func isSubSetToken(tok string) bool {
-	return hasPrefixFold(tok, "AS-") || strings.IndexByte(tok, '-') >= 0 || strings.IndexByte(tok, ':') >= 0
+
+	if tok == "" || strings.ContainsRune(tok, '/') {
+		return false
+	}
+
+	if hasPrefixFold(tok, "AS-") {
+		return len(tok) > 3
+	}
+
+	// Hierarchical RPSL AS-SETs take the form AS<num>:AS-<name> (or chained segments).
+	if idx := strings.IndexByte(tok, ':'); idx > 0 {
+		prefix := tok[:idx]
+		rest := tok[idx+1:]
+		if !hasPrefixFold(prefix, "AS") || !isAllDigits(prefix[2:]) {
+			return false
+		}
+
+		return hasPrefixFold(rest, "AS-") && len(rest) > 3
+	}
+
+	return false
+}
+
+func isAllDigits(s string) bool {
+
+	if s == "" {
+		return false
+	}
+
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+
+	return true
 }
 
 func hasPrefixFold(s, prefix string) bool {

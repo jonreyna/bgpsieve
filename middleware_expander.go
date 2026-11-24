@@ -33,29 +33,34 @@ func MiddlewareExpanderLog(logger *slog.Logger) MiddlewareExpander {
 				return nil, err
 			}
 
-			v4Count := 0
-			if raw.V4 != nil {
-				v4Count = raw.V4.Len()
-			}
+			var v4Count, v6Count, asnCount, queries, waves, skipped, pruned int
+			if raw != nil {
+				if raw.V4 != nil {
+					v4Count = raw.V4.Len()
+				}
 
-			v6Count := 0
-			if raw.V6 != nil {
-				v6Count = raw.V6.Len()
-			}
+				if raw.V6 != nil {
+					v6Count = raw.V6.Len()
+				}
 
-			asnCount := 0
-			if raw.ASNs != nil {
-				asnCount = raw.ASNs.Len()
+				if raw.ASNs != nil {
+					asnCount = raw.ASNs.Len()
+				}
+
+				queries = raw.IRRdQueries
+				waves = raw.BFSWaves
+				skipped = raw.StoplistSkipped
+				pruned = raw.PrunedASNs
 			}
 
 			logger.DebugContext(ctx, "expansion completed",
 				slog.Int("prefixes_v4", v4Count),
 				slog.Int("prefixes_v6", v6Count),
 				slog.Int("asns", asnCount),
-				slog.Int("irrd_queries", raw.IRRdQueries),
-				slog.Int("bfs_waves", raw.BFSWaves),
-				slog.Int("stoplist_skipped", raw.StoplistSkipped),
-				slog.Int("pruned_asns", raw.PrunedASNs),
+				slog.Int("irrd_queries", queries),
+				slog.Int("bfs_waves", waves),
+				slog.Int("stoplist_skipped", skipped),
+				slog.Int("pruned_asns", pruned),
 				slog.Int64("duration_ms", elapsedMs),
 			)
 

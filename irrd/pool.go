@@ -3,7 +3,9 @@ package irrd
 import (
 	"container/list"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -84,25 +86,50 @@ func (p *Pool) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response, e
 	}
 
 	key := poolKey{addr: normAddr, sources: canonSources}
-	pc, err := p.acquire(ctx, key, backend, req.Sources)
-	if err != nil {
-		return nil, err
+	for attempt := range 2 {
+		pc, reused, err := p.acquire(ctx, key, backend, req.Sources)
+		if err != nil {
+			return nil, err
+		}
+
+		responses, queryErr := pc.client.QueryBatch(ctx, &BatchRequest{
+			Backend:    backend,
+			Addr:       normAddr,
+			Commands:   req.Commands,
+			Sequential: req.Sequential,
+		})
+
+		if queryErr != nil {
+			p.discard(pc, "error")
+			if attempt == 0 && reused && isRetryableStaleConnErr(queryErr) && ctx.Err() == nil {
+				continue
+			}
+
+			return nil, queryErr
+		}
+
+		if pc.client.Broken() {
+			p.discard(pc, "error")
+			return responses, nil
+		}
+
+		p.release(pc)
+		return responses, nil
 	}
 
-	responses, queryErr := pc.client.QueryBatch(ctx, &BatchRequest{
-		Backend:    backend,
-		Addr:       normAddr,
-		Commands:   req.Commands,
-		Sequential: req.Sequential,
-	})
+	return nil, context.Canceled
+}
 
-	if queryErr != nil || pc.client.Broken() {
-		p.discard(pc, "error")
-		return nil, queryErr
-	}
+func isRetryableStaleConnErr(err error) bool {
 
-	p.release(pc)
-	return responses, nil
+	return err != nil &&
+		!errors.Is(err, io.ErrUnexpectedEOF) &&
+		!errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) &&
+		!errors.Is(err, ErrInvalidSource) &&
+		!errors.Is(err, ErrInvalidCommand) &&
+		!errors.Is(err, ErrPayloadTooLarge) &&
+		!errors.Is(err, ErrMalformedReply)
 }
 
 // Close closes every idle connection in p cleanly (sending !q\n) and prevents
@@ -140,29 +167,30 @@ func (p *Pool) Close() error {
 	return firstErr
 }
 
-func (p *Pool) acquire(ctx context.Context, key poolKey, backend string, rawSources []string) (*pooledConn, error) {
+func (p *Pool) acquire(ctx context.Context, key poolKey, backend string, rawSources []string) (pc *pooledConn, reused bool, err error) {
 
 	for {
-		pc, evicted, needDial, waitCh, err := p.tryAcquireLocked(key, backend)
+		cand, evicted, needDial, waitCh, acqErr := p.tryAcquireLocked(key, backend)
 		p.closeEvicted(evicted)
 
-		if err != nil {
-			return nil, err
+		if acqErr != nil {
+			return nil, false, acqErr
 		}
 
-		if pc != nil {
-			return pc, nil
+		if cand != nil {
+			return cand, true, nil
 		}
 
 		if needDial {
-			return p.dialReserved(ctx, key, backend, rawSources)
+			fresh, dialErr := p.dialReserved(ctx, key, backend, rawSources)
+			return fresh, false, dialErr
 		}
 
 		select {
 		case <-waitCh:
 
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 	}
 }
@@ -190,6 +218,7 @@ func (p *Pool) tryAcquireLocked(key poolKey, backend string) (pc *pooledConn, ev
 	for listSlice := p.buckets[key]; len(listSlice) > 0; listSlice = p.buckets[key] {
 		lastIdx := len(listSlice) - 1
 		cand := listSlice[lastIdx]
+		listSlice[lastIdx] = nil
 		p.buckets[key] = listSlice[:lastIdx]
 		if len(p.buckets[key]) == 0 {
 			delete(p.buckets, key)
@@ -386,6 +415,7 @@ func (p *Pool) removeIdleLocked(pc *pooledConn) {
 	for i, item := range slice {
 		if item == pc {
 			slice[i] = slice[len(slice)-1]
+			slice[len(slice)-1] = nil
 			slice = slice[:len(slice)-1]
 			break
 		}
