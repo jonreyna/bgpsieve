@@ -160,8 +160,9 @@ func (s *RawSnapshot) ToCachedExpansion() *CachedExpansion {
 		SourcePins:      s.SourcePins,
 	}
 
-	rev := s.Revision
-	if rev == "" {
+	rev := computeRawRevision(raw)
+	if s.Revision != "" && s.Revision != rev {
+		// Recomputed content digest takes precedence over untrusted persisted revision.
 		rev = computeRawRevision(raw)
 	}
 
@@ -178,16 +179,35 @@ func (s *RawSnapshot) ToCachedExpansion() *CachedExpansion {
 
 // MarshalGzip encodes the snapshot as a gzip-compressed JSON blob.
 func (s *RawSnapshot) MarshalGzip() ([]byte, error) {
+	return s.MarshalGzipBounded(defaultMaxSnapshotBytes)
+}
+
+// MarshalGzipBounded encodes the snapshot as gzip-compressed JSON while
+// rejecting snapshots whose uncompressed JSON exceeds maxBytes.
+func (s *RawSnapshot) MarshalGzipBounded(maxBytes int64) ([]byte, error) {
 
 	if s == nil {
 		return nil, errors.New("nil raw snapshot")
 	}
 
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxSnapshotBytes
+	}
+
+	rawJSON, err := json.Marshal(s)
+	if err != nil {
+		return nil, fmt.Errorf("encode snapshot json: %w", err)
+	}
+
+	if int64(len(rawJSON)) > maxBytes {
+		return nil, fmt.Errorf("snapshot json exceeds %d byte limit", maxBytes)
+	}
+
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(gz).Encode(s); err != nil {
+	if _, err := gz.Write(rawJSON); err != nil {
 		closeIgnore(gz)
-		return nil, fmt.Errorf("encode snapshot json: %w", err)
+		return nil, fmt.Errorf("compress snapshot json: %w", err)
 	}
 
 	if err := gz.Close(); err != nil {

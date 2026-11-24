@@ -3,7 +3,9 @@ package httpapi
 import (
 	"container/list"
 	"context"
+	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/go-kit/kit/endpoint"
 	"github.com/go-kit/kit/ratelimit"
@@ -18,7 +20,8 @@ type ipBucket struct {
 
 // PerIPLimiter enforces bounded per-client-IP token-bucket rate limits for both
 // normal requests and Cache-Control: no-cache bypass requests, evicting the
-// least-recently-used IP entry when MaxTrackedIPs is reached.
+// least-recently-used IP entry when MaxTrackedIPs is reached. IPv6 clients are
+// bucketed by /64 prefix to prevent trivial /128 address-rotation bypasses.
 type PerIPLimiter struct {
 	mu         sync.Mutex
 	stdRPM     int
@@ -45,25 +48,48 @@ func NewPerIPLimiter(stdRPM, noCacheRPM, maxTracked int) *PerIPLimiter {
 	}
 }
 
-// Allow reports whether a request from ip (optionally requesting noCache) is
-// within its token-bucket allowance.
+// Allow reports whether a single request from ip (optionally requesting noCache)
+// is within its token-bucket allowance.
 func (l *PerIPLimiter) Allow(ip string, noCache bool) bool {
+	return l.AllowN(ip, noCache, 1)
+}
+
+// AllowN atomically checks and deducts n tokens from the standard bucket (and
+// the noCache bucket when noCache is true), cancelling any partial reservation
+// if either bucket rejects so scarce noCache tokens are never leaked.
+func (l *PerIPLimiter) AllowN(ip string, noCache bool, n int) bool {
 
 	if l == nil || (l.stdRPM <= 0 && (!noCache || l.noCacheRPM <= 0)) {
 		return true
 	}
 
-	if ip == "" {
-		ip = "unknown"
+	if n <= 0 {
+		n = 1
 	}
 
-	b := l.getOrCreate(ip)
-	if noCache && b.noCache != nil && !b.noCache.Allow() {
-		return false
+	key := normalizeRateLimitKey(ip)
+	b := l.getOrCreate(key)
+	now := time.Now()
+
+	var stdRes *rate.Reservation
+	if b.std != nil {
+		stdRes = b.std.ReserveN(now, n)
+		if !stdRes.OK() || stdRes.DelayFrom(now) > 0 {
+			stdRes.CancelAt(now)
+			return false
+		}
 	}
 
-	if b.std != nil && !b.std.Allow() {
-		return false
+	if noCache && b.noCache != nil {
+		ncRes := b.noCache.ReserveN(now, n)
+		if !ncRes.OK() || ncRes.DelayFrom(now) > 0 {
+			ncRes.CancelAt(now)
+			if stdRes != nil {
+				stdRes.CancelAt(now)
+			}
+
+			return false
+		}
 	}
 
 	return true
@@ -120,8 +146,29 @@ func (l *PerIPLimiter) getOrCreate(ip string) *ipBucket {
 	return b
 }
 
+func normalizeRateLimitKey(ip string) string {
+
+	if ip == "" {
+		return "unknown"
+	}
+
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+
+	addr = addr.Unmap()
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 64).Masked().String()
+	}
+
+	return addr.String()
+}
+
 // MiddlewareEndpointRateLimit enforces per-IP token-bucket rate limits on a Go
 // kit [endpoint.Endpoint], returning [ratelimit.ErrLimited] on rejection.
+// Unauthenticated batch requests are charged one token per batch item to
+// prevent rate-limit amplification.
 func MiddlewareEndpointRateLimit(limiter *PerIPLimiter) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
@@ -132,7 +179,12 @@ func MiddlewareEndpointRateLimit(limiter *PerIPLimiter) endpoint.Middleware {
 		return func(ctx context.Context, req any) (any, error) {
 			ip := ClientIPFromContext(ctx)
 			noCache := isCacheBypass(ctx)
-			if !limiter.Allow(ip, noCache) {
+			cost := 1
+			if breq, ok := req.(*endpointBatchRequest); ok && breq != nil && !breq.isAdmin && len(breq.items) > 1 {
+				cost = len(breq.items)
+			}
+
+			if !limiter.AllowN(ip, noCache, cost) {
 				return nil, ratelimit.ErrLimited
 			}
 

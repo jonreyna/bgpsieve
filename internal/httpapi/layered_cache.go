@@ -21,23 +21,38 @@ func (c *LayeredCache) Get(ctx context.Context, key string) (*CachedExpansion, b
 		return nil, false
 	}
 
+	if val, ok := c.getL1(ctx, key); ok {
+		return val, true
+	}
+
+	return c.getL2AndBackfill(ctx, key)
+}
+
+func (c *LayeredCache) getL1(ctx context.Context, key string) (*CachedExpansion, bool) {
+
+	if c == nil || c.l1 == nil {
+		return nil, false
+	}
+
+	return c.l1.Get(ctx, key)
+}
+
+func (c *LayeredCache) getL2AndBackfill(ctx context.Context, key string) (*CachedExpansion, bool) {
+
+	if c == nil || c.l2 == nil {
+		return nil, false
+	}
+
+	val, ok := c.l2.Get(ctx, key)
+	if !ok {
+		return nil, false
+	}
+
 	if c.l1 != nil {
-		if val, ok := c.l1.Get(ctx, key); ok {
-			return val, true
-		}
+		c.l1.Set(ctx, key, val)
 	}
 
-	if c.l2 != nil {
-		if val, ok := c.l2.Get(ctx, key); ok {
-			if c.l1 != nil {
-				c.l1.Set(ctx, key, val)
-			}
-
-			return val, true
-		}
-	}
-
-	return nil, false
+	return val, true
 }
 
 // Set writes val to both L1 and L2 tiers.

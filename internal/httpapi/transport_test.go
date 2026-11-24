@@ -421,11 +421,21 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 		t.Fatalf("CF-Connecting-IP extract = %q, want 203.0.113.9", got)
 	}
 
-	// Trusted proxy falls back to rightmost untrusted X-Forwarded-For hop.
+	// Trusted proxy with CF-Connecting-IP configured does not fall back to XFF.
 	r3 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 	r3.RemoteAddr = "10.1.2.3:443"
 	r3.Header.Set("X-Forwarded-For", "1.1.1.1, 203.0.113.42, 172.16.0.5")
-	if got := ext.Extract(r3); got != "203.0.113.42" {
+	if got := ext.Extract(r3); got != "10.1.2.3" {
+		t.Fatalf("dedicated header should not fall back to XFF: got %q, want 10.1.2.3", got)
+	}
+
+	// Trusted proxy with X-Forwarded-For extracts rightmost untrusted hop across multiple header lines.
+	xffExt := httpapi.NewClientIPExtractor("X-Forwarded-For", []string{"10.0.0.0/8", "172.16.0.0/12"})
+	r4 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	r4.RemoteAddr = "10.1.2.3:443"
+	r4.Header.Add("X-Forwarded-For", "1.1.1.1")
+	r4.Header.Add("X-Forwarded-For", "203.0.113.42, 172.16.0.5")
+	if got := xffExt.Extract(r4); got != "203.0.113.42" {
 		t.Fatalf("XFF rightmost untrusted = %q, want 203.0.113.42", got)
 	}
 

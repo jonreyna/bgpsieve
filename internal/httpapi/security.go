@@ -12,6 +12,14 @@ import (
 	"github.com/jonreyna/bgpsieve"
 )
 
+const (
+	maxHTTPNameLen         = 128
+	maxHTTPMatchLen        = 256
+	maxHTTPCustomFormatLen = 512
+	maxHTTPSourcesPerReq   = 16
+	maxHTTPSourceTokenLen  = 64
+)
+
 var (
 	// ErrUnauthorized indicates missing or invalid admin bearer credentials.
 	ErrUnauthorized = errors.New("unauthorized")
@@ -23,6 +31,7 @@ var (
 	ErrLimitExceeded = errors.New("request safety limit exceeded")
 
 	safeIRRdTokenRe = regexp.MustCompile(`^[A-Za-z0-9.:/_^+-]+$`)
+	safeHTTPNameRe  = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
 )
 
 func resolveAllowlistedBackend(backends map[string]string, defaultBackend, requested string) (name, addr string, err error) {
@@ -57,6 +66,73 @@ func validateSafeTokens(field string, values []string) error {
 	return nil
 }
 
+func validateSourcesLimit(sources []string) error {
+
+	if len(sources) > maxHTTPSourcesPerReq {
+		return fmt.Errorf("%w: source count %d exceeds limit %d", ErrLimitExceeded, len(sources), maxHTTPSourcesPerReq)
+	}
+
+	for _, s := range sources {
+		if len(s) > maxHTTPSourceTokenLen {
+			return &bgpsieve.ValidationError{
+				Field:  "sources",
+				Reason: fmt.Sprintf("source token exceeds maximum length of %d bytes", maxHTTPSourceTokenLen),
+			}
+		}
+	}
+
+	return validateSafeTokens("sources", sources)
+}
+
+func validateSafeHTTPName(name string) error {
+
+	if name == "" {
+		return nil
+	}
+
+	if len(name) > maxHTTPNameLen {
+		return &bgpsieve.ValidationError{
+			Field:  "name",
+			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPNameLen),
+		}
+	}
+
+	if !safeHTTPNameRe.MatchString(name) {
+		return &bgpsieve.ValidationError{
+			Field:  "name",
+			Reason: fmt.Sprintf("contains disallowed characters: %q", name),
+		}
+	}
+
+	return nil
+}
+
+func validateSafeHTTPMatch(match string) error {
+
+	if match == "" {
+		return nil
+	}
+
+	if len(match) > maxHTTPMatchLen {
+		return &bgpsieve.ValidationError{
+			Field:  "match",
+			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPMatchLen),
+		}
+	}
+
+	for i := range len(match) {
+		b := match[i]
+		if b < 0x20 || b == 0x7f || b == '{' || b == '}' || b == ';' {
+			return &bgpsieve.ValidationError{
+				Field:  "match",
+				Reason: "contains disallowed control or configuration-delimiter characters",
+			}
+		}
+	}
+
+	return nil
+}
+
 func checkAdminAuth(r *http.Request, configuredToken string) error {
 
 	if configuredToken == "" {
@@ -64,8 +140,12 @@ func checkAdminAuth(r *http.Request, configuredToken string) error {
 	}
 
 	auth := r.Header.Get("Authorization")
-	token, ok := strings.CutPrefix(auth, "Bearer ")
-	if !ok || token == "" {
+	if len(auth) < 7 || !strings.EqualFold(auth[:7], "Bearer ") {
+		return ErrUnauthorized
+	}
+
+	token := auth[7:]
+	if token == "" {
 		return ErrUnauthorized
 	}
 
@@ -87,10 +167,10 @@ func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
 		origin := r.Header.Get("Origin")
 		if origin != "" && slices.Contains(allowedOrigins, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Cache-Control, Content-Type, If-None-Match, traceparent, tracestate")
 			w.Header().Set("Access-Control-Expose-Headers", "ETag, Warning, X-Cache")

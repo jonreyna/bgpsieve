@@ -10,16 +10,22 @@ import (
 	"time"
 )
 
+const defaultMemoryCacheMaxBytes int64 = 128 << 20 // 128 MiB default memory ceiling
+
 type memoryCacheItem struct {
-	key string
-	val *CachedExpansion
+	key   string
+	val   *CachedExpansion
+	bytes int64
 }
 
 // MemoryCache is a concurrency-safe bounded LRU cache storing immutable
-// [CachedExpansion] values with TTL and stale-if-error retention.
+// [CachedExpansion] values with TTL, stale-if-error retention, and both entry
+// count and approximate memory-byte ceilings.
 type MemoryCache struct {
 	mu          sync.Mutex
 	maxEntries  int
+	maxBytes    int64
+	curBytes    int64
 	ttl         time.Duration
 	staleTTL    time.Duration
 	order       *list.List
@@ -32,8 +38,8 @@ type MemoryCache struct {
 	invalidated atomic.Int64
 }
 
-// NewMemoryCache constructs a bounded [*MemoryCache]. When maxEntries <= 0,
-// caching is disabled (Set becomes a no-op and Get always misses).
+// NewMemoryCache constructs a bounded [*MemoryCache] with a default 128 MiB
+// approximate memory ceiling. When maxEntries <= 0, caching is disabled.
 func NewMemoryCache(maxEntries int, ttl, staleTTL time.Duration) *MemoryCache {
 
 	if staleTTL < ttl {
@@ -42,11 +48,26 @@ func NewMemoryCache(maxEntries int, ttl, staleTTL time.Duration) *MemoryCache {
 
 	return &MemoryCache{
 		maxEntries: maxEntries,
+		maxBytes:   defaultMemoryCacheMaxBytes,
 		ttl:        ttl,
 		staleTTL:   staleTTL,
 		order:      list.New(),
 		items:      make(map[string]*list.Element),
 	}
+}
+
+// SetMaxBytes overrides the approximate memory-byte budget enforced by c.
+// Passing maxBytes <= 0 disables byte-based eviction.
+func (c *MemoryCache) SetMaxBytes(maxBytes int64) {
+
+	if c == nil {
+		return
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.maxBytes = maxBytes
+	c.evictForBudgetLocked(0)
 }
 
 // Get retrieves key from the cache, promoting it to MRU when present and not
@@ -79,37 +100,42 @@ func (c *MemoryCache) Get(_ context.Context, key string) (*CachedExpansion, bool
 	return item.val, true
 }
 
-// Set stores val under key, evicting the least-recently-used entry when full.
+// Set stores val under key, evicting least-recently-used entries when entry
+// count or byte budget is reached. Single entries exceeding half the byte
+// budget are skipped to prevent one huge expansion from flushing the cache.
 func (c *MemoryCache) Set(_ context.Context, key string, val *CachedExpansion) {
 
 	if c == nil || c.maxEntries <= 0 || val == nil {
 		return
 	}
 
+	estBytes := estimateCachedBytes(val)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if elem, ok := c.items[key]; ok {
-		if item, itemOK := elem.Value.(*memoryCacheItem); itemOK {
-			item.val = val
-		}
-
-		c.order.MoveToFront(elem)
+	if c.maxBytes > 0 && estBytes > c.maxBytes/2 {
 		return
 	}
 
-	for c.order.Len() >= c.maxEntries {
-		oldest := c.order.Back()
-		if oldest == nil {
-			break
+	if elem, ok := c.items[key]; ok {
+		if item, itemOK := elem.Value.(*memoryCacheItem); itemOK {
+			c.curBytes -= item.bytes
+			item.val = val
+			item.bytes = estBytes
+			c.curBytes += estBytes
 		}
 
-		c.removeElementLocked(oldest)
-		c.evictions.Add(1)
+		c.order.MoveToFront(elem)
+		c.evictForBudgetLocked(0)
+		return
 	}
 
-	elem := c.order.PushFront(&memoryCacheItem{key: key, val: val})
+	c.evictForBudgetLocked(estBytes)
+
+	elem := c.order.PushFront(&memoryCacheItem{key: key, val: val, bytes: estBytes})
 	c.items[key] = elem
+	c.curBytes += estBytes
 }
 
 // Invalidate removes all entries matching filter and returns the removed count.
@@ -188,12 +214,59 @@ func (c *MemoryCache) recordOutcome(status CacheStatus) {
 	}
 }
 
+func (c *MemoryCache) evictForBudgetLocked(incomingBytes int64) {
+
+	for c.order.Len() > 0 && ((incomingBytes > 0 && c.order.Len() >= c.maxEntries) ||
+		(c.maxBytes > 0 && c.curBytes+incomingBytes > c.maxBytes)) {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+
+		c.removeElementLocked(oldest)
+		c.evictions.Add(1)
+	}
+}
+
 func (c *MemoryCache) removeElementLocked(elem *list.Element) {
+
 	if item, ok := elem.Value.(*memoryCacheItem); ok {
 		delete(c.items, item.key)
+		c.curBytes -= item.bytes
+		if c.curBytes < 0 {
+			c.curBytes = 0
+		}
 	}
 
 	c.order.Remove(elem)
+}
+
+func estimateCachedBytes(val *CachedExpansion) int64 {
+
+	const (
+		baseOverhead  = 256
+		bytesPerRoute = 64
+		bytesPerASN   = 8
+	)
+
+	total := int64(baseOverhead)
+	if val == nil || val.Raw == nil {
+		return total
+	}
+
+	if val.Raw.V4 != nil {
+		total += int64(val.Raw.V4.Len()) * bytesPerRoute
+	}
+
+	if val.Raw.V6 != nil {
+		total += int64(val.Raw.V6.Len()) * bytesPerRoute
+	}
+
+	if val.Raw.ASNs != nil {
+		total += int64(val.Raw.ASNs.Len()) * bytesPerASN
+	}
+
+	return total
 }
 
 func matchesCacheFilter(entry *CachedExpansion, backend, obj string) bool {

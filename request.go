@@ -159,6 +159,34 @@ func (r *Request) validateBounds() error {
 		return &ValidationError{Field: "max_expanded_range_prefixes", Reason: "must be >= 0"}
 	}
 
+	if err := validateRequestName(r.Name); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+const maxRequestNameLen = 256
+
+func validateRequestName(name string) error {
+
+	if len(name) > maxRequestNameLen {
+		return &ValidationError{
+			Field:  "name",
+			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxRequestNameLen),
+		}
+	}
+
+	for i := range len(name) {
+		b := name[i]
+		if b < 0x20 || b == 0x7f {
+			return &ValidationError{
+				Field:  "name",
+				Reason: "contains disallowed control characters",
+			}
+		}
+	}
+
 	return nil
 }
 

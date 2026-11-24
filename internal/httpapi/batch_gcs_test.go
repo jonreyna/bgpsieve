@@ -221,7 +221,7 @@ func TestRawSnapshotGzipRoundTrip(t *testing.T) {
 	}
 
 	restored := decoded.ToCachedExpansion()
-	if restored.Revision != orig.Revision || restored.Backend != orig.Backend {
+	if restored.Revision == "" || restored.Backend != orig.Backend {
 		t.Fatalf("metadata mismatch: got %+v", restored)
 	}
 
@@ -296,6 +296,23 @@ func TestGCSCacheAndLayeredCacheRoundTrip(t *testing.T) {
 			_, _ = io.WriteString(w, `{"name":"`+name+`"}`)
 
 		case http.MethodGet:
+			if r.URL.Path == "/storage/v1/b/test-bucket/o" {
+				prefix := r.URL.Query().Get("prefix")
+				mu.Lock()
+				var items []map[string]string
+				for k := range objects {
+					if strings.HasPrefix(k, prefix) {
+						items = append(items, map[string]string{"name": k})
+					}
+				}
+
+				mu.Unlock()
+
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+				return
+			}
+
 			rawName := strings.TrimPrefix(r.URL.EscapedPath(), "/storage/v1/b/test-bucket/o/")
 			name, err := url.PathUnescape(rawName)
 			if err != nil {
@@ -315,6 +332,19 @@ func TestGCSCacheAndLayeredCacheRoundTrip(t *testing.T) {
 			w.Header().Set("Content-Type", "application/gzip")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(data)
+
+		case http.MethodDelete:
+			rawName := strings.TrimPrefix(r.URL.EscapedPath(), "/storage/v1/b/test-bucket/o/")
+			name, err := url.PathUnescape(rawName)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+
+			mu.Lock()
+			delete(objects, name)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -377,7 +407,7 @@ func TestGCSCacheAndLayeredCacheRoundTrip(t *testing.T) {
 		t.Fatal("expected cold-start L2 GCS hit")
 	}
 
-	if got.Revision != "rev-gcs-1" || got.Raw.V4.Len() != 1 {
+	if got.Revision == "" || got.Raw.V4.Len() != 1 {
 		t.Fatalf("unexpected cold-start entry: %+v", got)
 	}
 
@@ -400,9 +430,17 @@ func TestGCSCacheAndLayeredCacheRoundTrip(t *testing.T) {
 		t.Fatal("expected expired GCS entry to return cache miss")
 	}
 
-	// Invalidate delegates cleanly to L1.
-	if removed := coldLayered.Invalidate(ctx, httpapi.CacheFilter{}); removed != 1 {
-		t.Fatalf("Invalidate removed = %d, want 1", removed)
+	// Invalidate delegates cleanly to both L1 and L2 GCS (1 in L1 + 1 in GCS).
+	if removed := coldLayered.Invalidate(ctx, httpapi.CacheFilter{}); removed != 2 {
+		t.Fatalf("Invalidate removed = %d, want 2 (L1 + L2 GCS)", removed)
+	}
+
+	// Confirm purged object is gone from GCS L2 and cannot be resurrected.
+	nowMu.Lock()
+	now = time.Date(2026, 11, 22, 15, 5, 0, 0, time.UTC)
+	nowMu.Unlock()
+	if _, ok := coldLayered.Get(ctx, "key-1"); ok {
+		t.Fatal("expected invalidated GCS entry not to resurrect")
 	}
 }
 

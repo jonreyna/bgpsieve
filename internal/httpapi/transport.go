@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,7 +64,6 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	serverOpts := []kithttp.ServerOption{
 		kithttp.ServerBefore(ipExtractor.ContextBefore),
-		kithttp.ServerErrorHandler(obs.SlogErrorHandler{Logger: deps.Logger}),
 		kithttp.ServerErrorEncoder(encodeProblemJSON),
 	}
 
@@ -103,9 +101,9 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	mux.HandleFunc("GET /v1/info", makeInfoHandler(deps))
 	mux.HandleFunc("GET /v1/status", makeStatusHandler(deps))
-	mux.HandleFunc("GET /v1/cache/stats", makeCacheStatsHandler(deps))
-	mux.HandleFunc("DELETE /v1/cache", makeCacheInvalidateHandler(deps))
-	mux.HandleFunc("PUT /admin/log-level", makeAdminLogLevelHandler(deps.Config.Security.AdminToken, deps.LevelVar, deps.Logger))
+	mux.Handle("GET /v1/cache/stats", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeCacheStatsHandler(deps)))
+	mux.Handle("DELETE /v1/cache", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeCacheInvalidateHandler(deps)))
+	mux.Handle("PUT /admin/log-level", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeAdminLogLevelHandler(deps.Config.Security.AdminToken, deps.LevelVar, deps.Logger)))
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("GET /readyz", makeReadyzHandler(deps))
 	mux.HandleFunc("GET /robots.txt", handleRobotsTxt)
@@ -144,6 +142,8 @@ func NewAdminMetricsHandler(reg *stdprometheus.Registry, levelVar *slog.LevelVar
 
 func setCacheResponseHeaders(w http.ResponseWriter, etag string, status CacheStatus, publicCacheable bool) {
 
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Add("Vary", "Accept")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Cache", status.HeaderValue())
 	if status == CacheStatusStale {
@@ -179,8 +179,8 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 			return streamPlainText(ctx, w, rend, resp, vendor, fmtOpts, logger, span)
 		}
 
-		var buf bytes.Buffer
-		if err := rend.Render(ctx, &buf, resp.result, vendor, fmtOpts); err != nil {
+		buf := newLimitedBuffer(maxJSONRenderBytes)
+		if err := rend.Render(ctx, buf, resp.result, vendor, fmtOpts); err != nil {
 			return err
 		}
 
@@ -343,7 +343,7 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 
 	var valErr *bgpsieve.ValidationError
 	switch {
-	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject):
+	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		writeProblem(w, http.StatusBadRequest, "validation_error", err.Error())
 
 	case errors.Is(err, ErrAdminDisabled):
@@ -376,6 +376,7 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 
 func writeProblem(w http.ResponseWriter, status int, problemType, detail string) {
 
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(map[string]any{
@@ -592,7 +593,26 @@ func makeReadyzHandler(deps *ServerDeps) http.HandlerFunc {
 	}
 }
 
+func wrapAdminRateLimit(extractor *ClientIPExtractor, limiter *PerIPLimiter, next http.Handler) http.Handler {
+
+	if limiter == nil {
+		return next
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := extractor.Extract(r)
+		if !limiter.Allow(ip, false) {
+			encodeProblemJSON(r.Context(), ratelimit.ErrLimited, w)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {

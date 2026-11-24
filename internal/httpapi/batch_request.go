@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 
 	"github.com/go-kit/kit/endpoint"
@@ -72,7 +71,8 @@ type endpointBatchItem struct {
 }
 
 type endpointBatchRequest struct {
-	items []endpointBatchItem
+	items   []endpointBatchItem
+	isAdmin bool
 }
 
 type endpointBatchResponse struct {
@@ -93,7 +93,7 @@ func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 		}
 
 		var dto BatchRequest
-		dec := json.NewDecoder(strings.NewReader(string(rawBody)))
+		dec := json.NewDecoder(bytes.NewReader(rawBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&dto); err != nil {
 			return nil, &bgpsieve.ValidationError{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
@@ -108,7 +108,8 @@ func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 			return nil, &bgpsieve.ValidationError{Field: "requests", Reason: "at least one request is required"}
 		}
 
-		maxItems := resolveBatchLimit(deps, r)
+		isAdmin := isAdminAuthorized(r, deps.Config.Security.AdminToken)
+		maxItems := resolveBatchLimit(deps, isAdmin)
 		if len(dto.Requests) > maxItems {
 			return nil, fmt.Errorf("%w: batch size %d exceeds limit %d", ErrLimitExceeded, len(dto.Requests), maxItems)
 		}
@@ -123,22 +124,57 @@ func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 			}
 		}
 
-		return &endpointBatchRequest{items: items}, nil
+		return &endpointBatchRequest{items: items, isAdmin: isAdmin}, nil
 	}
 }
 
-func resolveBatchLimit(deps *ServerDeps, r *http.Request) int {
+func resolveBatchLimit(deps *ServerDeps, isAdmin bool) int {
 
 	limit := deps.Config.Limits.MaxBatchUnauth
 	if limit <= 0 {
 		limit = 10
 	}
 
-	if isAdminAuthorized(r, deps.Config.Security.AdminToken) {
+	if isAdmin {
 		return max(limit, maxBatchAuthDefault)
 	}
 
 	return limit
+}
+
+type batchTotals struct {
+	mu       sync.Mutex
+	v4       int
+	v6       int
+	asns     int
+	queries  int
+	anyHit   bool
+	anyStale bool
+	anyMiss  bool
+}
+
+func (b *batchTotals) add(out *BatchItemResult) {
+
+	if out.Result == nil {
+		return
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.v4 += out.Result.Stats.IPv4Prefixes
+	b.v6 += out.Result.Stats.IPv6Prefixes
+	b.asns += out.Result.Stats.ASNs
+	b.queries += out.Result.Stats.IRRdQueries
+	switch out.CacheStatus {
+	case "HIT":
+		b.anyHit = true
+
+	case "STALE":
+		b.anyStale = true
+
+	default:
+		b.anyMiss = true
+	}
 }
 
 func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend bgpsieve.Renderer) endpoint.Endpoint {
@@ -160,62 +196,54 @@ func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend b
 		sem := make(chan struct{}, workers)
 
 		var (
-			wg        sync.WaitGroup
-			statsMu   sync.Mutex
-			totalV4   int
-			totalV6   int
-			totalASNs int
-			totalQ    int
-			anyHit    bool
-			anyStale  bool
-			anyMiss   bool
+			wg     sync.WaitGroup
+			totals batchTotals
 		)
 
 		for i := range breq.items {
 			item := breq.items[i]
 			wg.Go(func() {
-				sem <- struct{}{}
-				defer func() { <-sem }()
-
-				out := executeBatchItem(ctx, item, exp, xform, rend)
+				out := runBatchWorker(ctx, sem, item, exp, xform, rend)
 				results[item.index] = out
-
-				if out.Result == nil {
-					return
-				}
-
-				statsMu.Lock()
-				totalV4 += out.Result.Stats.IPv4Prefixes
-				totalV6 += out.Result.Stats.IPv6Prefixes
-				totalASNs += out.Result.Stats.ASNs
-				totalQ += out.Result.Stats.IRRdQueries
-				switch out.CacheStatus {
-				case "HIT":
-					anyHit = true
-
-				case "STALE":
-					anyStale = true
-
-				default:
-					anyMiss = true
-				}
-
-				statsMu.Unlock()
+				totals.add(&out)
 			})
 		}
 
 		wg.Wait()
 
 		if tel != nil {
-			tel.prefixesV4 = totalV4
-			tel.prefixesV6 = totalV6
-			tel.asns = totalASNs
-			tel.irrdQueries = totalQ
-			tel.cacheStatus = summarizeBatchCacheStatus(anyHit, anyStale, anyMiss)
+			tel.prefixesV4 = totals.v4
+			tel.prefixesV6 = totals.v6
+			tel.asns = totals.asns
+			tel.irrdQueries = totals.queries
+			tel.cacheStatus = summarizeBatchCacheStatus(totals.anyHit, totals.anyStale, totals.anyMiss)
 		}
 
 		return &endpointBatchResponse{results: results}, nil
 	}
+}
+
+func runBatchWorker(
+	ctx context.Context,
+	sem chan struct{},
+	item endpointBatchItem,
+	exp bgpsieve.Expander,
+	xform bgpsieve.Transformer,
+	rend bgpsieve.Renderer,
+) BatchItemResult {
+
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+
+	case <-ctx.Done():
+		return BatchItemResult{
+			Index: item.index,
+			Error: toBatchProblem(ctx.Err()),
+		}
+	}
+
+	return executeBatchItem(ctx, item, exp, xform, rend)
 }
 
 func executeBatchItem(
@@ -230,6 +258,13 @@ func executeBatchItem(
 		return BatchItemResult{
 			Index: item.index,
 			Error: toBatchProblem(item.err),
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return BatchItemResult{
+			Index: item.index,
+			Error: toBatchProblem(err),
 		}
 	}
 
@@ -255,9 +290,9 @@ func executeBatchItem(
 		}
 	}
 
-	var buf bytes.Buffer
+	buf := newLimitedBuffer(maxJSONRenderBytes)
 	vendor := resolvedVendor(&item.request.request)
-	if err := rend.Render(itemCtx, &buf, res, vendor, item.request.request.FormatOptions()); err != nil {
+	if err := rend.Render(itemCtx, buf, res, vendor, item.request.request.FormatOptions()); err != nil {
 		return BatchItemResult{
 			Index: item.index,
 			Error: toBatchProblem(err),
@@ -301,7 +336,7 @@ func toBatchProblem(err error) *BatchProblem {
 
 	var valErr *bgpsieve.ValidationError
 	switch {
-	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject):
+	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		status = http.StatusBadRequest
 		problemType = "validation_error"
 		detail = err.Error()

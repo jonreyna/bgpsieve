@@ -4,8 +4,8 @@ server:
   enable_pprof: false            # mounts /debug/pprof/* ONLY on metrics_listen when true
   cors_allowed_origins: []       # optional allowlist (e.g. ["https://netbox.example.net"]); empty = same-origin
   trusted_proxies:               # proxy headers trusted for per-IP rate limiting
-    header: "CF-Connecting-IP"   # or "X-Forwarded-For" (rightmost untrusted hop)
-    cidrs: []                    # e.g. Cloudflare / Cloud Run proxy CIDRs
+    header: "X-Forwarded-For"    # rightmost untrusted hop; set "CF-Connecting-IP" ONLY with Cloudflare CIDRs
+    cidrs: []                    # e.g. Cloud Run / GCLB / Cloudflare reverse-proxy CIDRs
   read_header_timeout: 5s
   read_timeout: 15s
   write_timeout: 60s
