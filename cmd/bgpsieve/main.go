@@ -76,12 +76,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 	exp := bgpsieve.NewExpander(pool)
 	if cfg.debugLevel > 0 {
-		level := slog.LevelInfo
-		if cfg.debugLevel >= 2 {
-			level = slog.LevelDebug
-		}
-
-		logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+		logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		exp = bgpsieve.MiddlewareExpanderLog(logger)(exp)
 	}
 

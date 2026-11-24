@@ -4,7 +4,7 @@ project_name: bgpsieve
 
 before:
   hooks:
-    - go mod tidy
+    - go mod verify
 
 builds:
   - id: bgpsieve
@@ -82,4 +82,6 @@ release:
     Idiomatic Go BGP routing policy filter generator, library, CLI, and HTTP service
     derived from and drop-in compatible with `bgpq3` by Alexandre Snarskii (`snar@snar.spb.ru`, 2007-2026).
   footer: |
+    {{- if .PreviousTag }}
     **Full Changelog**: https://github.com/jonreyna/bgpsieve/compare/{{ .PreviousTag }}...{{ .Tag }}
+    {{- end }}

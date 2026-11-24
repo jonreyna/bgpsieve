@@ -49,6 +49,10 @@ func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]
 // [ErrFamilyMismatch].
 func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded int) (int, error) {
 
+	if t == nil {
+		return 0, nil
+	}
+
 	base, minLen, maxRangeLen, count, err := parseAndCountRange(s, opts, maxLen, maxExpanded)
 	if err != nil {
 		return 0, err
@@ -191,22 +195,27 @@ func parseRangeLength(s string) (uint8, error) {
 
 func countRangeExpansion(baseBits, minLen, maxRangeLen uint8, limit int) (int, error) {
 
-	total := 0
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: exceeds limit %d", ErrRangeTooLarge, limit)
+	}
+
+	var total uint64
+	uLimit := uint64(limit)
 	for k := int(minLen); k <= int(maxRangeLen); k++ {
 		shift := k - int(baseBits)
-		if shift >= 62 {
+		if shift < 0 || shift >= 63 {
 			return 0, fmt.Errorf("%w: exceeds limit %d", ErrRangeTooLarge, limit)
 		}
 
-		layer := 1 << shift
-		if layer > limit-total {
+		layer := uint64(1) << uint(shift)
+		if layer > uLimit-total {
 			return 0, fmt.Errorf("%w: exceeds limit %d", ErrRangeTooLarge, limit)
 		}
 
 		total += layer
 	}
 
-	return total, nil
+	return int(total), nil
 }
 
 func emitSpecifics(p netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Prefix)) {

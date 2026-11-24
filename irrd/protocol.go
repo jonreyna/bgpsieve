@@ -206,10 +206,17 @@ func readAResponse(br *bufio.Reader, lenStr string, maxPayloadBytes int) (Respon
 	payloadLen := int(declaredLen)
 	var payload []byte
 	if payloadLen > 0 {
-		payload = make([]byte, payloadLen)
-		if _, err = io.ReadFull(io.LimitReader(br, declaredLen), payload); err != nil {
+		var buf bytes.Buffer
+		buf.Grow(min(payloadLen, 64*1024))
+		if _, err = io.CopyN(&buf, br, declaredLen); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+
 			return Response{}, fmt.Errorf("read A payload (%d bytes): %w", payloadLen, err)
 		}
+
+		payload = buf.Bytes()
 	}
 
 	trailer, err := readLineBounded(br)

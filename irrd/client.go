@@ -21,12 +21,13 @@ type Client struct {
 	addr string
 	cfg  clientConfig
 
-	mu       sync.Mutex
-	conn     net.Conn
-	bw       *bufio.Writer
-	pipeline *Pipeline
-	closed   bool
-	created  time.Time
+	mu           sync.Mutex
+	conn         net.Conn
+	bw           *bufio.Writer
+	pipeline     *Pipeline
+	canonSources string
+	closed       bool
+	created      time.Time
 }
 
 // NewClient constructs a lazy-dialing IRRd [*Client] targeting addr.
@@ -52,7 +53,7 @@ func NewClient(addr string, opts ...ClientOption) *Client {
 func Dial(ctx context.Context, addr string, opts ...ClientOption) (*Client, error) {
 
 	c := NewClient(addr, opts...)
-	if err := c.ensureConnected(ctx, c.cfg.sources); err != nil {
+	if _, err := c.ensureConnected(ctx, c.cfg.sources); err != nil {
 		return nil, err
 	}
 
@@ -72,7 +73,8 @@ func (c *Client) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response,
 		sources = req.Sources
 	}
 
-	if err := c.ensureConnected(ctx, sources); err != nil {
+	p, err := c.ensureConnected(ctx, sources)
+	if err != nil {
 		return nil, err
 	}
 
@@ -81,7 +83,7 @@ func (c *Client) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response,
 		window = 1
 	}
 
-	return c.pipeline.ExecuteWithWindow(ctx, req.Commands, window)
+	return p.ExecuteWithWindow(ctx, req.Commands, window)
 }
 
 // Broken reports whether the underlying connection experienced a transport or
@@ -129,8 +131,9 @@ func (c *Client) Close() error {
 		return nil
 	}
 
-	if p != nil && !p.Broken() && bw != nil {
+	if p != nil && !p.Broken() && bw != nil && p.mu.TryLock() {
 		sendQuit(conn, bw)
+		p.mu.Unlock()
 	}
 
 	return conn.Close()
@@ -151,32 +154,36 @@ func sendQuit(conn net.Conn, bw *bufio.Writer) {
 	}
 }
 
-func (c *Client) ensureConnected(ctx context.Context, sources []string) error {
+func (c *Client) ensureConnected(ctx context.Context, sources []string) (*Pipeline, error) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.closed {
-		return fmt.Errorf("%w: client closed", ErrPoolClosed)
-	}
-
-	if c.conn != nil {
-		return nil
-	}
-
-	normAddr, err := NormalizeAddr(c.addr)
-	if err != nil {
-		return err
+		return nil, fmt.Errorf("%w: client closed", ErrPoolClosed)
 	}
 
 	canonSources, err := CanonicalSources(sources)
 	if err != nil {
-		return err
+		return nil, err
+	}
+
+	if c.conn != nil && c.pipeline != nil && (c.pipeline.Broken() || c.canonSources == canonSources) {
+		return c.pipeline, nil
+	}
+
+	if c.conn != nil {
+		c.resetConnLocked()
+	}
+
+	normAddr, err := NormalizeAddr(c.addr)
+	if err != nil {
+		return nil, err
 	}
 
 	if !c.cfg.disableIdentify && c.cfg.identify != "" {
 		if err = validateCommand(c.cfg.identify); err != nil {
-			return fmt.Errorf("invalid identify string: %w", err)
+			return nil, fmt.Errorf("invalid identify string: %w", err)
 		}
 	}
 
@@ -184,7 +191,7 @@ func (c *Client) ensureConnected(ctx context.Context, sources []string) error {
 	if c.cfg.localAddr != "" {
 		localTCP, err = parseLocalTCPAddr(c.cfg.localAddr)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -202,7 +209,7 @@ func (c *Client) ensureConnected(ctx context.Context, sources []string) error {
 
 	conn, err := dialer.DialContext(dialCtx, "tcp", normAddr)
 	if err != nil {
-		return fmt.Errorf("dial irrd %s: %w", normAddr, err)
+		return nil, fmt.Errorf("dial irrd %s: %w", normAddr, err)
 	}
 
 	tuneSendBuffer(conn)
@@ -212,7 +219,7 @@ func (c *Client) ensureConnected(ctx context.Context, sources []string) error {
 
 	if err = performHandshake(dialCtx, conn, br, bw, canonSources, c.cfg.identify, c.cfg.disableIdentify); err != nil {
 		closeQuietly(conn)
-		return err
+		return nil, err
 	}
 
 	window := c.cfg.pipelineWindow
@@ -220,18 +227,38 @@ func (c *Client) ensureConnected(ctx context.Context, sources []string) error {
 		window = 1
 	}
 
+	p := NewPipeline(conn, br, bw, window, c.cfg.maxPayloadBytes, c.cfg.ioTimeout)
 	c.conn = conn
 	c.bw = bw
-	c.pipeline = NewPipeline(conn, br, bw, window, c.cfg.maxPayloadBytes, c.cfg.ioTimeout)
+	c.pipeline = p
+	c.canonSources = canonSources
 	c.created = time.Now()
-	return nil
+	return p, nil
 }
 
-func performHandshake(ctx context.Context, conn net.Conn, br *bufio.Reader, bw *bufio.Writer, canonSources, identify string, disableIdentify bool) error {
+func (c *Client) resetConnLocked() {
+
+	oldConn := c.conn
+	oldBW := c.bw
+	oldP := c.pipeline
+	c.conn = nil
+	c.bw = nil
+	c.pipeline = nil
+	c.canonSources = ""
+
+	if oldP != nil && !oldP.Broken() && oldBW != nil && oldP.mu.TryLock() {
+		sendQuit(oldConn, oldBW)
+		oldP.mu.Unlock()
+	}
+
+	closeQuietly(oldConn)
+}
+
+func performHandshake(ctx context.Context, conn net.Conn, br *bufio.Reader, bw *bufio.Writer, canonSources, identify string, disableIdentify bool) (err error) {
 
 	if dl, ok := ctx.Deadline(); ok {
-		if err := conn.SetDeadline(dl); err != nil {
-			return err
+		if dlErr := conn.SetDeadline(dl); dlErr != nil {
+			return dlErr
 		}
 	}
 
@@ -242,9 +269,12 @@ func performHandshake(ctx context.Context, conn net.Conn, br *bufio.Reader, bw *
 	})
 
 	defer func() {
-		_ = stopCancel()
-		if dlErr := conn.SetDeadline(time.Time{}); dlErr != nil {
-			return
+		if !stopCancel() && err == nil {
+			err = ctx.Err()
+		}
+
+		if dlErr := conn.SetDeadline(time.Time{}); dlErr != nil && err == nil {
+			err = dlErr
 		}
 	}()
 

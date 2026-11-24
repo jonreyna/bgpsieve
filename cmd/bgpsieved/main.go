@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	stdprometheus "github.com/prometheus/client_golang/prometheus"
+	promcollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -136,6 +138,10 @@ func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, run
 		return nil, modeServe, err
 	}
 
+	if fs.NArg() > 0 {
+		return nil, modeServe, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
+
 	opts := &config.LoadOptions{
 		ConfigPath: *configPath,
 		Backends:   backends.values,
@@ -208,9 +214,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	)
 
 	tp, shutdownOTel, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{
-		ServiceName:    "bgpsieved",
 		ServiceVersion: version,
-		Insecure:       true,
 	})
 
 	if err != nil {
@@ -234,6 +238,11 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	}
 
 	promReg := stdprometheus.NewRegistry()
+	promReg.MustRegister(
+		promcollectors.NewGoCollector(),
+		promcollectors.NewProcessCollector(promcollectors.ProcessCollectorOpts{}),
+	)
+
 	svcMetrics := obs.NewPrometheusServiceMetrics(promReg)
 	irrdMetrics := obs.NewPrometheusIRRdMetrics(promReg)
 
@@ -351,6 +360,10 @@ func startMetricsServer(
 
 	metricsHandler := httpapi.NewAdminMetricsHandler(promReg, levelVar, cfg.Server.EnablePprof, logger)
 	metricsSrv := newHTTPServer(cfg, metricsHandler)
+	if cfg.Server.EnablePprof {
+		metricsSrv.WriteTimeout = 0
+	}
+
 	mLn, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.MetricsListen)
 	if err != nil {
 		return nil, fmt.Errorf("metrics listen %q: %w", cfg.Server.MetricsListen, err)
@@ -490,15 +503,22 @@ func shutdownServers(baseCtx context.Context, timeout time.Duration, mainSrv, me
 	sdCtx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 
-	if err := mainSrv.Shutdown(sdCtx); err != nil {
-		logger.WarnContext(sdCtx, "http server shutdown failed", slog.Any("error", err))
-	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := mainSrv.Shutdown(sdCtx); err != nil {
+			logger.WarnContext(sdCtx, "http server shutdown failed", slog.Any("error", err))
+		}
+	})
 
 	if metricsSrv != nil {
-		if err := metricsSrv.Shutdown(sdCtx); err != nil {
-			logger.WarnContext(sdCtx, "metrics server shutdown failed", slog.Any("error", err))
-		}
+		wg.Go(func() {
+			if err := metricsSrv.Shutdown(sdCtx); err != nil {
+				logger.WarnContext(sdCtx, "metrics server shutdown failed", slog.Any("error", err))
+			}
+		})
 	}
+
+	wg.Wait()
 }
 
 func reloadLogLevel(ctx context.Context, loadOpts *config.LoadOptions, levelVar *slog.LevelVar, logger *slog.Logger) {

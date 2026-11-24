@@ -148,16 +148,18 @@ func (p *Pipeline) applyDeadline(ctx context.Context) error {
 func (p *Pipeline) runFullDuplex(ctx context.Context, commands []string, window int) ([]Response, error) {
 
 	inFlight := make(chan int, window)
+	slots := make(chan struct{}, window)
 	readStop := make(chan struct{})
 	writerDone := make(chan error, 1)
 
-	go p.writeLoop(commands, window, inFlight, readStop, writerDone)
+	go p.writeLoop(commands, window, inFlight, slots, readStop, writerDone)
 
 	responses := make([]Response, len(commands))
 	var readErr error
 
 	for idx := range inFlight {
 		resp, err := readResponse(p.br, p.maxPayloadBytes)
+		<-slots
 		if err != nil {
 			readErr = err
 			p.broken = true
@@ -201,13 +203,22 @@ func mapContextErr(ctx context.Context, err error) error {
 	return err
 }
 
-func (p *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int, readStop <-chan struct{}, done chan<- error) {
+func (p *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int, slots chan<- struct{}, readStop <-chan struct{}, done chan<- error) {
 
 	defer close(inFlight)
 
+	abortRead := func(err error) {
+		if dlErr := p.conn.SetDeadline(time.Now()); dlErr != nil {
+			done <- err
+			return
+		}
+
+		done <- err
+	}
+
 	for i, cmd := range commands {
 		select {
-		case inFlight <- i:
+		case slots <- struct{}{}:
 
 		case <-readStop:
 			done <- nil
@@ -215,22 +226,30 @@ func (p *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int,
 		}
 
 		if _, err := p.bw.WriteString(cmd); err != nil {
-			done <- err
+			abortRead(err)
 			return
 		}
 
 		if err := p.bw.WriteByte('\n'); err != nil {
-			done <- err
+			abortRead(err)
 			return
 		}
 
-		// Flush when the window is full, on the final command, or once enough
-		// bytes have accumulated, preventing TCP deadlock even when window == 1.
-		if len(inFlight) >= window || i == len(commands)-1 || p.bw.Buffered() >= pipelineFlushBytes {
+		// Flush when window is 1 (true sequential mode), when the window is full,
+		// on the final command, or once enough bytes have accumulated.
+		if window == 1 || len(slots) >= window || i == len(commands)-1 || p.bw.Buffered() >= pipelineFlushBytes {
 			if err := p.bw.Flush(); err != nil {
-				done <- err
+				abortRead(err)
 				return
 			}
+		}
+
+		select {
+		case inFlight <- i:
+
+		case <-readStop:
+			done <- nil
+			return
 		}
 	}
 
