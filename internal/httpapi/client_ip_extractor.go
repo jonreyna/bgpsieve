@@ -49,10 +49,8 @@ func (e *ClientIPExtractor) Extract(r *http.Request) string {
 	}
 
 	if e.header != "" && !strings.EqualFold(e.header, "X-Forwarded-For") {
-		if raw := strings.TrimSpace(r.Header.Get(e.header)); raw != "" {
-			if addr, err := netip.ParseAddr(raw); err == nil {
-				return addr.Unmap().String()
-			}
+		if addr, ok := extractDedicatedHeader(r, e.header); ok {
+			return addr.String()
 		}
 
 		return peer.String()
@@ -65,6 +63,26 @@ func (e *ClientIPExtractor) Extract(r *http.Request) string {
 	}
 
 	return peer.String()
+}
+
+func extractDedicatedHeader(r *http.Request, header string) (netip.Addr, bool) {
+
+	vals := r.Header.Values(header)
+	if len(vals) != 1 {
+		return netip.Addr{}, false
+	}
+
+	raw := strings.TrimSpace(vals[0])
+	if raw == "" {
+		return netip.Addr{}, false
+	}
+
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+
+	return addr.Unmap(), true
 }
 
 // ContextBefore returns a Go kit RequestFunc storing the extracted client IP

@@ -144,33 +144,44 @@ func parseIPv4DecimalOctets(s string) (netip.Addr, bool) {
 				return netip.Addr{}, false
 			}
 		} else {
-			part = rest
-			if strings.ContainsRune(part, '.') {
+			if strings.ContainsRune(rest, '.') {
 				return netip.Addr{}, false
 			}
+
+			part = rest
 		}
 
-		if part == "" {
+		octet, ok := parseDecimalOctet(part)
+		if !ok {
 			return netip.Addr{}, false
 		}
 
-		val := 0
-		for j := range len(part) {
-			ch := part[j]
-			if ch < '0' || ch > '9' {
-				return netip.Addr{}, false
-			}
-
-			val = val*10 + int(ch-'0')
-			if val > 255 {
-				return netip.Addr{}, false
-			}
-		}
-
-		octets[i] = byte(val)
+		octets[i] = octet
 	}
 
 	return netip.AddrFrom4(octets), true
+}
+
+func parseDecimalOctet(part string) (byte, bool) {
+
+	if part == "" {
+		return 0, false
+	}
+
+	val := 0
+	for j := range len(part) {
+		ch := part[j]
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+
+		val = val*10 + int(ch-'0')
+		if val > 255 {
+			return 0, false
+		}
+	}
+
+	return byte(val), true
 }
 
 func parseMaskLen(s string, maxBits int, compatClamp bool) (int, error) {

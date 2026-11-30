@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-kit/kit/endpoint"
 	kithttp "github.com/go-kit/kit/transport/http"
@@ -16,7 +17,6 @@ import (
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/irrd"
-	"github.com/jonreyna/bgpsieve/radix"
 )
 
 const (
@@ -196,14 +196,16 @@ func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend b
 		sem := make(chan struct{}, workers)
 
 		var (
-			wg     sync.WaitGroup
-			totals batchTotals
+			wg          sync.WaitGroup
+			totals      batchTotals
+			batchBudget atomic.Int64
 		)
 
+		batchBudget.Store(maxBatchTotalRenderBytes)
 		for i := range breq.items {
 			item := breq.items[i]
 			wg.Go(func() {
-				out := runBatchWorker(ctx, sem, item, exp, xform, rend)
+				out := runBatchWorker(ctx, sem, item, &batchBudget, exp, xform, rend)
 				results[item.index] = out
 				totals.add(&out)
 			})
@@ -227,6 +229,7 @@ func runBatchWorker(
 	ctx context.Context,
 	sem chan struct{},
 	item endpointBatchItem,
+	batchBudget *atomic.Int64,
 	exp bgpsieve.Expander,
 	xform bgpsieve.Transformer,
 	rend bgpsieve.Renderer,
@@ -243,12 +246,13 @@ func runBatchWorker(
 		}
 	}
 
-	return executeBatchItem(ctx, item, exp, xform, rend)
+	return executeBatchItem(ctx, item, batchBudget, exp, xform, rend)
 }
 
 func executeBatchItem(
 	ctx context.Context,
 	item endpointBatchItem,
+	batchBudget *atomic.Int64,
 	exp bgpsieve.Expander,
 	xform bgpsieve.Transformer,
 	rend bgpsieve.Renderer,
@@ -290,7 +294,7 @@ func executeBatchItem(
 		}
 	}
 
-	buf := newLimitedBuffer(maxJSONRenderBytes)
+	buf := newSharedLimitedBuffer(maxJSONRenderBytes, batchBudget)
 	vendor := resolvedVendor(&item.request.request)
 	if err := rend.Render(itemCtx, buf, res, vendor, item.request.request.FormatOptions()); err != nil {
 		return BatchItemResult{
@@ -341,10 +345,7 @@ func toBatchProblem(err error) *BatchProblem {
 		problemType = "validation_error"
 		detail = err.Error()
 
-	case errors.Is(err, ErrLimitExceeded) ||
-		errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
-		errors.Is(err, radix.ErrRangeTooLarge) ||
-		errors.Is(err, expander.ErrTooManyASNs):
+	case isLimitExceededErr(err):
 		status = http.StatusUnprocessableEntity
 		problemType = "limit_exceeded"
 		detail = err.Error()

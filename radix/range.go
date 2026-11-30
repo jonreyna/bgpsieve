@@ -41,6 +41,18 @@ func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]
 	return out, nil
 }
 
+// CountRange validates a bgpq3 range notation string s and returns the total
+// number of expanded prefixes it produces without inserting them into a tree.
+func CountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) (int, error) {
+
+	_, _, _, count, err := parseAndCountRange(s, opts, maxLen, maxExpanded)
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
 // InsertRange parses and expands an RPSL prefix-range expression directly into
 // t without allocating an intermediate prefix slice, returning the number of
 // newly inserted active prefixes.

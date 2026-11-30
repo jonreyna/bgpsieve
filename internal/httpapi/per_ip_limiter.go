@@ -165,6 +165,18 @@ func normalizeRateLimitKey(ip string) string {
 	return addr.String()
 }
 
+type baseTokenChargedKeyType struct{}
+
+func withBaseTokenCharged(ctx context.Context) context.Context {
+	return context.WithValue(ctx, baseTokenChargedKeyType{}, true)
+}
+
+func isBaseTokenCharged(ctx context.Context) bool {
+
+	v, ok := ctx.Value(baseTokenChargedKeyType{}).(bool)
+	return ok && v
+}
+
 // MiddlewareEndpointRateLimit enforces per-IP token-bucket rate limits on a Go
 // kit [endpoint.Endpoint], returning [ratelimit.ErrLimited] on rejection.
 // Unauthenticated batch requests are charged one token per batch item to
@@ -184,7 +196,11 @@ func MiddlewareEndpointRateLimit(limiter *PerIPLimiter) endpoint.Middleware {
 				cost = len(breq.items)
 			}
 
-			if !limiter.AllowN(ip, noCache, cost) {
+			if isBaseTokenCharged(ctx) {
+				cost--
+			}
+
+			if cost > 0 && !limiter.AllowN(ip, noCache, cost) {
 				return nil, ratelimit.ErrLimited
 			}
 

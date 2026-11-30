@@ -1,17 +1,33 @@
 package httpapi
 
-import "context"
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+const (
+	defaultL2AsyncWriteConcurrency = 4
+	defaultL2AsyncWriteTimeout     = 10 * time.Second
+)
 
 // LayeredCache combines a fast in-memory L1 [RawCache] with a persistent L2
-// cold-start [RawCache] (such as [GCSCache]), backfilling L1 on L2 hits.
+// cold-start [RawCache] (such as [GCSCache]), backfilling L1 on L2 hits and
+// performing L2 writes asynchronously under a bounded worker budget.
 type LayeredCache struct {
-	l1 RawCache
-	l2 RawCache
+	l1    RawCache
+	l2    RawCache
+	l2Sem chan struct{}
+	l2WG  sync.WaitGroup
 }
 
 // NewLayeredCache constructs a two-tier [*LayeredCache]. Either tier may be nil.
 func NewLayeredCache(l1, l2 RawCache) *LayeredCache {
-	return &LayeredCache{l1: l1, l2: l2}
+	return &LayeredCache{
+		l1:    l1,
+		l2:    l2,
+		l2Sem: make(chan struct{}, defaultL2AsyncWriteConcurrency),
+	}
 }
 
 // Get checks L1 first and falls back to L2 on miss, backfilling L1 when found.
@@ -55,7 +71,8 @@ func (c *LayeredCache) getL2AndBackfill(ctx context.Context, key string) (*Cache
 	return val, true
 }
 
-// Set writes val to both L1 and L2 tiers.
+// Set writes val to L1 synchronously and schedules a non-blocking, bounded
+// background write to L2 so callers never stall on remote object uploads.
 func (c *LayeredCache) Set(ctx context.Context, key string, val *CachedExpansion) {
 
 	if c == nil {
@@ -66,9 +83,43 @@ func (c *LayeredCache) Set(ctx context.Context, key string, val *CachedExpansion
 		c.l1.Set(ctx, key, val)
 	}
 
-	if c.l2 != nil {
-		c.l2.Set(ctx, key, val)
+	if c.l2 == nil {
+		return
 	}
+
+	if c.l2Sem == nil {
+		c.l2.Set(ctx, key, val)
+		return
+	}
+
+	select {
+	case c.l2Sem <- struct{}{}:
+		c.l2WG.Add(1)
+		baseCtx := context.WithoutCancel(ctx)
+		go func() {
+			defer func() {
+				<-c.l2Sem
+				c.l2WG.Done()
+			}()
+
+			writeCtx, cancel := context.WithTimeout(baseCtx, defaultL2AsyncWriteTimeout)
+			defer cancel()
+			c.l2.Set(writeCtx, key, val)
+		}()
+
+	default:
+		// Drop background L2 write when upload slots are saturated.
+	}
+}
+
+// WaitL2 blocks until all in-flight asynchronous L2 writes finish.
+func (c *LayeredCache) WaitL2() {
+
+	if c == nil {
+		return
+	}
+
+	c.l2WG.Wait()
 }
 
 // Invalidate delegates administrative cache invalidation to tiers that implement

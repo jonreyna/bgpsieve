@@ -511,7 +511,7 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 
 		v4 := radix.NewIPv4Tree()
 		v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
-		return &bgpsieve.RawResult{V4: v4}, nil
+		return &bgpsieve.RawResult{V4: v4, IRRdQueries: 1}, nil
 	})
 
 	mw := httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{

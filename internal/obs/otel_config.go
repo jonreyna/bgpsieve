@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -45,43 +46,20 @@ func InitTracerProvider(ctx context.Context, cfg *OTelConfig) (trace.TracerProvi
 		c = *cfg
 	}
 
-	endpoint := resolveOTLPEndpoint(c.OTLPEndpoint)
+	endpoint, isSignalSpecific := resolveOTLPEndpoint(c.OTLPEndpoint)
 	if endpoint == "" {
 		tp := noop.NewTracerProvider()
 		otel.SetTracerProvider(tp)
 		return tp, func(context.Context) error { return nil }, nil
 	}
 
-	svcName := strings.TrimSpace(c.ServiceName)
-	if svcName == "" {
-		svcName = strings.TrimSpace(os.Getenv("OTEL_SERVICE_NAME"))
-	}
-
-	if svcName == "" {
-		svcName = "bgpsieved"
-	}
-
-	opts := buildOTLPHTTPOptions(endpoint, c.Insecure)
+	opts := buildOTLPHTTPOptions(endpoint, isSignalSpecific, c.Insecure)
 	exporter, err := otlptracehttp.New(ctx, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("init otlp trace exporter: %w", err)
 	}
 
-	res, err := resource.New(ctx,
-		resource.WithFromEnv(),
-		resource.WithAttributes(
-			semconv.ServiceName(svcName),
-			semconv.ServiceVersion(c.ServiceVersion),
-		),
-	)
-
-	if err != nil {
-		res = resource.NewWithAttributes(
-			semconv.SchemaURL,
-			semconv.ServiceName(svcName),
-			semconv.ServiceVersion(c.ServiceVersion),
-		)
-	}
+	res := buildOTelResource(ctx, c.ServiceName, c.ServiceVersion)
 
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exporter),
@@ -92,26 +70,71 @@ func InitTracerProvider(ctx context.Context, cfg *OTelConfig) (trace.TracerProvi
 	return tp, tp.Shutdown, nil
 }
 
-func resolveOTLPEndpoint(explicit string) string {
+func buildOTelResource(ctx context.Context, explicitServiceName, serviceVersion string) *resource.Resource {
+
+	envRes, envErr := resource.New(ctx, resource.WithFromEnv())
+	svcName := strings.TrimSpace(explicitServiceName)
+	if svcName == "" {
+		svcName = strings.TrimSpace(os.Getenv("OTEL_SERVICE_NAME"))
+	}
+
+	hasEnvServiceName := false
+	if envErr == nil && envRes != nil {
+		if val, ok := envRes.Set().Value(semconv.ServiceNameKey); ok && strings.TrimSpace(val.AsString()) != "" {
+			hasEnvServiceName = true
+		}
+	}
+
+	if svcName == "" && !hasEnvServiceName {
+		svcName = "bgpsieved"
+	}
+
+	var attrs []attribute.KeyValue
+	if svcName != "" {
+		attrs = append(attrs, semconv.ServiceName(svcName))
+	}
+
+	if serviceVersion != "" {
+		attrs = append(attrs, semconv.ServiceVersion(serviceVersion))
+	}
+
+	resOpts := []resource.Option{resource.WithFromEnv()}
+	if len(attrs) > 0 {
+		resOpts = append(resOpts, resource.WithAttributes(attrs...))
+	}
+
+	res, err := resource.New(ctx, resOpts...)
+	if err != nil {
+		return resource.NewWithAttributes(semconv.SchemaURL, attrs...)
+	}
+
+	return res
+}
+
+func resolveOTLPEndpoint(explicit string) (string, bool) {
 
 	if ep := strings.TrimSpace(explicit); ep != "" {
-		return ep
+		return ep, false
 	}
 
 	if ep := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")); ep != "" {
-		return ep
+		return ep, true
 	}
 
-	return strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+	return strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")), false
 }
 
-func buildOTLPHTTPOptions(endpoint string, insecure bool) []otlptracehttp.Option {
+func buildOTLPHTTPOptions(endpoint string, isSignalSpecific, insecure bool) []otlptracehttp.Option {
 
 	if strings.HasPrefix(endpoint, "http://") || strings.HasPrefix(endpoint, "https://") {
 		u, err := url.Parse(endpoint)
 		if err == nil {
-			if u.Path == "" || u.Path == "/" {
+			switch {
+			case u.Path == "" || u.Path == "/":
 				u.Path = "/v1/traces"
+
+			case !isSignalSpecific && !strings.HasSuffix(u.Path, "/v1/traces"):
+				u.Path = strings.TrimRight(u.Path, "/") + "/v1/traces"
 			}
 
 			endpoint = u.String()

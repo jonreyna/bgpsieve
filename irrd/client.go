@@ -131,8 +131,12 @@ func (c *Client) Close() error {
 		return nil
 	}
 
-	if p != nil && !p.Broken() && bw != nil && p.mu.TryLock() {
-		sendQuit(conn, bw)
+	if p != nil && bw != nil && p.mu.TryLock() {
+		if !p.broken {
+			sendQuit(conn, bw)
+			p.broken = true
+		}
+
 		p.mu.Unlock()
 	}
 
@@ -246,8 +250,12 @@ func (c *Client) resetConnLocked() {
 	c.pipeline = nil
 	c.canonSources = ""
 
-	if oldP != nil && !oldP.Broken() && oldBW != nil && oldP.mu.TryLock() {
-		sendQuit(oldConn, oldBW)
+	if oldP != nil && oldBW != nil && oldP.mu.TryLock() {
+		if !oldP.broken {
+			sendQuit(oldConn, oldBW)
+			oldP.broken = true
+		}
+
 		oldP.mu.Unlock()
 	}
 

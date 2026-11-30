@@ -1,7 +1,15 @@
 package irrd
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,5 +118,303 @@ func TestPoolRetriesOnceOnStaleClosedIdleConn(t *testing.T) {
 
 	if err != nil || len(res2) != 1 || len(res2[0].Tokens) != 1 || res2[0].Tokens[0] != "81.9.0.0/24" {
 		t.Fatalf("stale-conn retry failed: res=%v err=%v", res2, err)
+	}
+}
+
+type failClearDeadlineConn struct {
+	net.Conn
+}
+
+func (c *failClearDeadlineConn) SetDeadline(t time.Time) error {
+
+	if t.IsZero() {
+		return errors.New("injected clear deadline failure")
+	}
+
+	return c.Conn.SetDeadline(t)
+}
+
+func TestPoolReturnsResponsesWhenBrokenAfterSuccess(t *testing.T) {
+
+	t.Parallel()
+
+	srv, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatalf("start mock irrd: %v", err)
+	}
+
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.SetFixture("", "!gas20597", "81.9.0.0/24")
+
+	pool := NewPool(&PoolConfig{
+		MaxIdlePerKey: 1,
+		MaxTotalConns: 2,
+		DialTimeout:   2 * time.Second,
+		IOTimeout:     2 * time.Second,
+	})
+
+	t.Cleanup(func() { _ = pool.Close() })
+
+	ctx := context.Background()
+	if _, warmErr := pool.QueryBatch(ctx, &BatchRequest{
+		Backend:  "mock",
+		Addr:     srv.Addr(),
+		Commands: []string{"!gas20597"},
+	}); warmErr != nil {
+		t.Fatalf("warm pool: %v", warmErr)
+	}
+
+	pool.mu.Lock()
+	for _, listSlice := range pool.buckets {
+		for _, pc := range listSlice {
+			wrapped := &failClearDeadlineConn{Conn: pc.client.conn}
+			pc.client.conn = wrapped
+			pc.client.pipeline.conn = wrapped
+		}
+	}
+
+	pool.mu.Unlock()
+
+	res, err := pool.QueryBatch(ctx, &BatchRequest{
+		Backend:  "mock",
+		Addr:     srv.Addr(),
+		Commands: []string{"!gas20597"},
+	})
+
+	if err != nil {
+		t.Fatalf("QueryBatch returned unexpected err = %v", err)
+	}
+
+	if len(res) != 1 || len(res[0].Tokens) != 1 || res[0].Tokens[0] != "81.9.0.0/24" {
+		t.Fatalf("responses = %+v, want non-nil valid response even when marked broken post-success", res)
+	}
+}
+
+func TestClientCloseDoesNotBlockOnInFlightQuery(t *testing.T) {
+
+	t.Parallel()
+
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	queryEntered := make(chan struct{})
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+
+		defer func() { _ = conn.Close() }()
+		br := bufio.NewReader(conn)
+		for {
+			line, readErr := br.ReadString('\n')
+			if readErr != nil {
+				return
+			}
+
+			switch {
+			case line == "!!\n":
+				// Persistent-mode banner sends no reply line.
+
+			case strings.HasPrefix(line, "!n"):
+				_, _ = io.WriteString(conn, "C\n")
+
+			case strings.HasPrefix(line, "!g"):
+				close(queryEntered)
+				// Stall until client Close closes the socket.
+				_, _ = io.Copy(io.Discard, conn)
+				return
+			}
+		}
+	}()
+
+	c := NewClient(ln.Addr().String(), WithDialTimeout(2*time.Second), WithIOTimeout(5*time.Second))
+	var wg sync.WaitGroup
+	queryErrCh := make(chan error, 1)
+	wg.Go(func() {
+		_, qErr := c.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas20597"}})
+		queryErrCh <- qErr
+	})
+
+	<-queryEntered
+
+	start := time.Now()
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- c.Close()
+	}()
+
+	select {
+	case closeErr := <-closeDone:
+		if closeErr != nil {
+			t.Fatalf("Close returned err = %v", closeErr)
+		}
+
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("Close blocked for %v while QueryBatch held pipeline mutex", elapsed)
+		}
+
+	case <-time.After(time.Second):
+		t.Fatal("Close deadlocked/blocked behind in-flight QueryBatch")
+	}
+
+	if qErr := <-queryErrCh; qErr == nil {
+		t.Fatal("expected in-flight QueryBatch to fail after Close")
+	}
+
+	wg.Wait()
+	<-srvDone
+}
+
+func TestPipelineSequentialModeStrictlyLimitsInFlightToOne(t *testing.T) {
+
+	t.Parallel()
+
+	clientConn, serverConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+	})
+
+	p := NewPipeline(clientConn, bufio.NewReader(clientConn), bufio.NewWriter(clientConn), 1, DefaultMaxPayloadBytes, 2*time.Second)
+
+	cmd1Seen := make(chan struct{})
+	releaseResp1 := make(chan struct{})
+	secondBeforeResp1 := make(chan string, 1)
+
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		br := bufio.NewReader(serverConn)
+		line1, err := br.ReadString('\n')
+		if err != nil {
+			return
+		}
+
+		_ = line1
+		close(cmd1Seen)
+
+		// While response 1 has not yet been written, the sequential client MUST NOT write command 2.
+		line2Ch := make(chan string, 1)
+		go func() {
+			l2, rErr := br.ReadString('\n')
+			if rErr == nil {
+				line2Ch <- l2
+			}
+		}()
+
+		select {
+		case l2 := <-line2Ch:
+			secondBeforeResp1 <- l2
+			return
+
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		close(releaseResp1)
+		tok := "81.9.0.0/24"
+		_, _ = fmt.Fprintf(serverConn, "A%d\n%s\nC\n", len(tok)+1, tok)
+
+		l2 := <-line2Ch
+		_ = l2
+		tok2 := "81.9.1.0/24"
+		_, _ = fmt.Fprintf(serverConn, "A%d\n%s\nC\n", len(tok2)+1, tok2)
+	}()
+
+	res, err := p.ExecuteWithWindow(context.Background(), []string{"!gas1", "!gas2"}, 1)
+	<-srvDone
+
+	select {
+	case l2 := <-secondBeforeResp1:
+		t.Fatalf("sequential pipeline (window=1) sent second command %q before receiving first response", l2)
+
+	default:
+	}
+
+	if err != nil {
+		t.Fatalf("ExecuteWithWindow: %v", err)
+	}
+
+	if len(res) != 2 {
+		t.Fatalf("len(res) = %d, want 2", len(res))
+	}
+}
+
+func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testing.T) {
+
+	t.Parallel()
+
+	clientErrors := []error{
+		ErrInvalidSource,
+		ErrInvalidCommand,
+		ErrNoData,
+		ErrKeyNotFound,
+		ErrPayloadTooLarge,
+	}
+
+	for _, cErr := range clientErrors {
+		var tripped atomic.Int32
+		q := MiddlewareQuerierPolite(PoliteConfig{
+			FailureThreshold: 2,
+			OpenDuration:     time.Minute,
+			MaxConcurrent:    4,
+			OnCircuitState: func(_ context.Context, _ string, state CircuitState) {
+				if state == CircuitOpen {
+					tripped.Add(1)
+				}
+			},
+		})(QuerierFunc(func(_ context.Context, _ *BatchRequest) ([]Response, error) {
+			return nil, cErr
+		}))
+
+		for range 4 {
+			_, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}})
+			if !errors.Is(err, cErr) {
+				t.Fatalf("err = %v, want %v", err, cErr)
+			}
+		}
+
+		if tripped.Load() != 0 {
+			t.Fatalf("circuit opened on client error %v", cErr)
+		}
+	}
+
+	// Verify a half-open probe hitting ErrPayloadTooLarge releases cleanly so the next probe can recover.
+	var callNum atomic.Int32
+	q := MiddlewareQuerierPolite(PoliteConfig{
+		FailureThreshold: 1,
+		OpenDuration:     20 * time.Millisecond,
+		MaxConcurrent:    4,
+	})(QuerierFunc(func(_ context.Context, _ *BatchRequest) ([]Response, error) {
+		switch callNum.Add(1) {
+		case 1:
+			return nil, errors.New("transient tcp reset")
+
+		case 2:
+			return nil, ErrPayloadTooLarge
+
+		default:
+			return []Response{{Code: 'C'}}, nil
+		}
+	}))
+
+	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); err == nil {
+		t.Fatal("expected initial failure")
+	}
+
+	time.Sleep(30 * time.Millisecond)
+
+	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("probe err = %v, want ErrPayloadTooLarge", err)
+	}
+
+	if res, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); err != nil || len(res) != 1 {
+		t.Fatalf("immediate follow-up probe after half-open client error release failed: res=%v err=%v", res, err)
 	}
 }

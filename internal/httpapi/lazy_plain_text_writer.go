@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"fmt"
 	"net/http"
 )
 
@@ -15,11 +16,20 @@ type lazyPlainTextWriter struct {
 	cacheStatus     CacheStatus
 	publicCacheable bool
 	committed       bool
+	maxBytes        int
+	written         int
 }
 
 func (l *lazyPlainTextWriter) Write(p []byte) (int, error) {
+
+	if l.maxBytes > 0 && l.written+len(p) > l.maxBytes {
+		return 0, fmt.Errorf("%w: streamed output exceeds %d byte limit", ErrLimitExceeded, l.maxBytes)
+	}
+
 	l.commitHeaders()
-	return l.w.Write(p)
+	n, err := l.w.Write(p)
+	l.written += n
+	return n, err
 }
 
 func (l *lazyPlainTextWriter) commitHeaders() {

@@ -259,6 +259,15 @@ func (s *expandState) addStaticRange(raw string) error {
 		return radix.ErrRangeTooLarge
 	}
 
+	expandedCount, err := radix.CountRange(raw, s.q.ParseOptions, s.q.MaxLen, remaining)
+	if err != nil {
+		if errors.Is(err, radix.ErrRangeTooLarge) {
+			return err
+		}
+
+		return fmt.Errorf("%w: %w", ErrInvalidObject, err)
+	}
+
 	added, err := radix.InsertRange(tree, raw, s.q.ParseOptions, s.q.MaxLen, remaining)
 	if err != nil {
 		if errors.Is(err, radix.ErrRangeTooLarge) {
@@ -268,7 +277,7 @@ func (s *expandState) addStaticRange(raw string) error {
 		return fmt.Errorf("%w: %w", ErrInvalidObject, err)
 	}
 
-	s.expandedRangePrefixes += added
+	s.expandedRangePrefixes += max(added, expandedCount)
 	return nil
 }
 
@@ -307,13 +316,22 @@ func (s *expandState) addIRRRange(tok string) error {
 		return radix.ErrRangeTooLarge
 	}
 
+	expandedCount, countErr := radix.CountRange(tok, s.q.ParseOptions, s.q.MaxLen, remaining)
+	if errors.Is(countErr, radix.ErrRangeTooLarge) {
+		return countErr
+	}
+
+	if countErr != nil {
+		return nil //nolint:nilerr // Dirty IRR tokens are skipped silently.
+	}
+
 	added, rangeErr := radix.InsertRange(tree, tok, s.q.ParseOptions, s.q.MaxLen, remaining)
 	if errors.Is(rangeErr, radix.ErrRangeTooLarge) {
 		return rangeErr
 	}
 
 	if rangeErr == nil {
-		s.expandedRangePrefixes += added
+		s.expandedRangePrefixes += max(added, expandedCount)
 	}
 
 	return nil

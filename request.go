@@ -163,12 +163,23 @@ func (r *Request) validateBounds() error {
 		return err
 	}
 
+	if err := validateRequestMatch(r.Match); err != nil {
+		return err
+	}
+
 	return nil
 }
 
-const maxRequestNameLen = 256
+const (
+	maxRequestNameLen  = 256
+	maxRequestMatchLen = 1024
+)
 
 func validateRequestName(name string) error {
+
+	if name == "" {
+		return nil
+	}
 
 	if len(name) > maxRequestNameLen {
 		return &ValidationError{
@@ -179,9 +190,38 @@ func validateRequestName(name string) error {
 
 	for i := range len(name) {
 		b := name[i]
-		if b < 0x20 || b == 0x7f {
+		isAlpha := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+		isDigit := b >= '0' && b <= '9'
+		isAllowedPunct := b == '.' || b == '_' || b == ':' || b == '/' || b == '-'
+		if !isAlpha && !isDigit && !isAllowedPunct {
 			return &ValidationError{
 				Field:  "name",
+				Reason: "contains disallowed whitespace, control, or delimiter characters",
+			}
+		}
+	}
+
+	return nil
+}
+
+func validateRequestMatch(match string) error {
+
+	if match == "" {
+		return nil
+	}
+
+	if len(match) > maxRequestMatchLen {
+		return &ValidationError{
+			Field:  "match",
+			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxRequestMatchLen),
+		}
+	}
+
+	for i := range len(match) {
+		b := match[i]
+		if (b < 0x20 && b != '\t' && b != '\n' && b != '\r') || b == 0x7f {
+			return &ValidationError{
+				Field:  "match",
 				Reason: "contains disallowed control characters",
 			}
 		}
