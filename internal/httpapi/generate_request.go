@@ -335,8 +335,9 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		match = unescaped
 	}
 
+	isAdmin := isAdminAuthorized(r, deps.Config.Security.AdminToken)
 	maxASNs := deps.Config.Limits.MaxASNsUnauth
-	if isAdminAuthorized(r, deps.Config.Security.AdminToken) {
+	if isAdmin {
 		maxASNs = 0
 	}
 
@@ -367,7 +368,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		AllowAS23456:             dto.AllowAS23456,
 		AllowSpecialASNs:         dto.AllowSpecialASNs,
 		ValidateASNs:             dto.ValidateASNs,
-		Sequential:               dto.Sequential,
+		Sequential:               isAdmin && dto.Sequential,
 		MaxExpandedRangePrefixes: deps.Config.Limits.MaxExpandedRangePrefixes,
 		MaxASNs:                  maxASNs,
 	}

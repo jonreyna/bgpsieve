@@ -70,6 +70,18 @@ func (c *MemoryCache) SetMaxBytes(maxBytes int64) {
 	c.evictForBudgetLocked(0)
 }
 
+// MaxBytes returns the approximate memory-byte budget enforced by c.
+func (c *MemoryCache) MaxBytes() int64 {
+
+	if c == nil {
+		return 0
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxBytes
+}
+
 // Get retrieves key from the cache, promoting it to MRU when present and not
 // past StaleUntil.
 func (c *MemoryCache) Get(_ context.Context, key string) (*CachedExpansion, bool) {

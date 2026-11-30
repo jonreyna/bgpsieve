@@ -120,9 +120,15 @@ func validateSafeHTTPMatch(match string) error {
 		}
 	}
 
-	for i := range len(match) {
-		b := match[i]
-		if b < 0x20 || b == 0x7f || b == '{' || b == '}' || b == ';' {
+	if strings.Contains(match, "/*") || strings.Contains(match, "*/") || strings.ContainsRune(match, '#') {
+		return &bgpsieve.ValidationError{
+			Field:  "match",
+			Reason: "contains disallowed comment characters",
+		}
+	}
+
+	for _, r := range match {
+		if r < 0x20 || r >= 0x7f || r == '{' || r == '}' || r == ';' {
 			return &bgpsieve.ValidationError{
 				Field:  "match",
 				Reason: "contains disallowed control or configuration-delimiter characters",

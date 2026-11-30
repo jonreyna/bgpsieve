@@ -256,6 +256,50 @@ func TestRequestValidateMatrix(t *testing.T) {
 			wantField: "custom_format",
 			wantErr:   format.ErrInvalidFormat,
 		},
+		{
+			name:      "name_too_long",
+			req:       bgpsieve.Request{Name: strings.Repeat("A", 257), Objects: []string{"192.0.2.0/24"}},
+			wantField: "name",
+		},
+		{
+			name:      "name_space_injection",
+			req:       bgpsieve.Request{Name: "GOOD allow all", Objects: []string{"192.0.2.0/24"}},
+			wantField: "name",
+		},
+		{
+			name:      "name_brace_injection",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Name: "bad{stanza}", Objects: []string{"192.0.2.0/24"}},
+			wantField: "name",
+		},
+		{
+			name:      "name_semicolon_injection",
+			req:       bgpsieve.Request{Name: "bad;evil", Objects: []string{"192.0.2.0/24"}},
+			wantField: "name",
+		},
+		{
+			name:      "name_quote_injection",
+			req:       bgpsieve.Request{Name: `bad"quote`, Objects: []string{"192.0.2.0/24"}},
+			wantField: "name",
+		},
+		{
+			name:      "name_bang_injection",
+			req:       bgpsieve.Request{Name: "bad!comment", Objects: []string{"192.0.2.0/24"}},
+			wantField: "name",
+		},
+		{
+			name:      "match_too_long",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenEACL, Match: strings.Repeat("x", 1025), Objects: []string{"192.0.2.0/24"}},
+			wantField: "match",
+		},
+		{
+			name:      "match_nul_byte",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenEACL, Match: "community\x00foo", Objects: []string{"192.0.2.0/24"}},
+			wantField: "match",
+		},
+	}
+
+	if err := (&bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Name: "pol/t1", Objects: []string{"192.0.2.0/24"}}).Validate(nil); err != nil {
+		t.Fatalf("expected valid Juniper Policy/Term name pol/t1, got %v", err)
 	}
 
 	for _, tc := range invalidCases {

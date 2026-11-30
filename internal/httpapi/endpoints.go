@@ -14,6 +14,7 @@ import (
 
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/obs"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/radix"
@@ -239,10 +240,7 @@ func classifyEndpointStatus(resp any, err error) string {
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):
 		return "429"
 
-	case errors.Is(err, ErrLimitExceeded) ||
-		errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
-		errors.Is(err, radix.ErrRangeTooLarge) ||
-		errors.Is(err, expander.ErrTooManyASNs):
+	case isLimitExceededErr(err):
 		return "422"
 
 	case errors.Is(err, context.DeadlineExceeded):
@@ -254,6 +252,16 @@ func classifyEndpointStatus(resp any, err error) string {
 	default:
 		return "502"
 	}
+}
+
+func isLimitExceededErr(err error) bool {
+
+	return errors.Is(err, ErrLimitExceeded) ||
+		errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
+		errors.Is(err, radix.ErrRangeTooLarge) ||
+		errors.Is(err, expander.ErrTooManyASNs) ||
+		errors.Is(err, irrd.ErrPayloadTooLarge) ||
+		errors.Is(err, format.ErrOutputLimitExceeded)
 }
 
 func logEndpointError(ctx context.Context, logger *slog.Logger, method, vendor, gen, status string, durMs int64, err error) {

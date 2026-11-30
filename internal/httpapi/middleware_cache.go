@@ -24,8 +24,10 @@ type cacheRecorder interface {
 }
 
 type singleflightOutcome struct {
-	entry   *CachedExpansion
-	fromHit bool
+	entry       *CachedExpansion
+	stale       *CachedExpansion
+	upstreamErr error
+	fromHit     bool
 }
 
 // MiddlewareExpanderCache wraps a [bgpsieve.Expander] with vendor-agnostic
@@ -107,28 +109,39 @@ func expandWithCache(
 		span.AddEvent("cache.miss")
 	}
 
-	var (
-		staleEntry = existing
-		staleFound = found
-	)
-
 	res, shared, err := runDetachedSingleflight(ctx, sfGroup, key, cfg.UpstreamTimeout, func(detachedCtx context.Context) (*singleflightOutcome, error) {
-		if hit := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn, &staleEntry, &staleFound); hit != nil {
+		hit, l2Stale := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn)
+		if hit != nil {
 			return hit, nil
 		}
 
 		raw, expErr := next.Expand(detachedCtx, req)
 		if expErr != nil {
-			return nil, expErr
+			//nolint:nilerr // Carry upstream error and L2 stale entry inside singleflightOutcome for leader and waiters.
+			return &singleflightOutcome{stale: l2Stale, upstreamErr: expErr}, nil
 		}
 
 		entry := buildCachedExpansion(req, raw, nowFn(), cfg.TTL, cfg.StaleTTL)
-		cache.Set(detachedCtx, key, entry)
+		if raw != nil && raw.IRRdQueries > 0 {
+			cache.Set(detachedCtx, key, entry)
+		}
+
 		return &singleflightOutcome{entry: entry}, nil
 	})
 
 	if err != nil {
-		return handleUpstreamCacheError(ctx, req, cache, cfg, span, staleEntry, staleFound, nowFn(), err)
+		return handleUpstreamCacheError(ctx, req, cache, cfg, span, existing, found, nowFn(), err)
+	}
+
+	if res.upstreamErr != nil {
+		staleEntry := res.stale
+		staleFound := staleEntry != nil
+		if !staleFound {
+			staleEntry = existing
+			staleFound = found
+		}
+
+		return handleUpstreamCacheError(ctx, req, cache, cfg, span, staleEntry, staleFound, nowFn(), res.upstreamErr)
 	}
 
 	recordSingleflightOutcome(ctx, cache, cfg, span, res, shared)
@@ -141,29 +154,22 @@ func lookupFreshInsideSingleflight(
 	key string,
 	bypass bool,
 	nowFn func() time.Time,
-	staleEntry **CachedExpansion,
-	staleFound *bool,
-) *singleflightOutcome {
+) (*singleflightOutcome, *CachedExpansion) {
 
 	if bypass {
-		return nil
+		return nil, nil
 	}
 
 	fresh, ok := cache.Get(ctx, key)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 
 	if nowFn().Before(fresh.ExpiresAt) {
-		return &singleflightOutcome{entry: fresh, fromHit: true}
+		return &singleflightOutcome{entry: fresh, fromHit: true}, nil
 	}
 
-	if !*staleFound {
-		*staleEntry = fresh
-		*staleFound = true
-	}
-
-	return nil
+	return nil, fresh
 }
 
 func recordSingleflightOutcome(
@@ -211,10 +217,16 @@ func isStaleEligibleError(err error) bool {
 		return false
 	}
 
-	return !errors.Is(err, expander.ErrInvalidObject) &&
+	return !errors.Is(err, ErrLimitExceeded) &&
+		!errors.Is(err, expander.ErrInvalidObject) &&
+		!errors.Is(err, expander.ErrInvalidQuery) &&
 		!errors.Is(err, expander.ErrTooManyASNs) &&
 		!errors.Is(err, radix.ErrRangeTooLarge) &&
-		!errors.Is(err, irrd.ErrInvalidSource)
+		!errors.Is(err, irrd.ErrInvalidSource) &&
+		!errors.Is(err, irrd.ErrInvalidCommand) &&
+		!errors.Is(err, irrd.ErrNoData) &&
+		!errors.Is(err, irrd.ErrKeyNotFound) &&
+		!errors.Is(err, irrd.ErrPayloadTooLarge)
 }
 
 func handleUpstreamCacheError(

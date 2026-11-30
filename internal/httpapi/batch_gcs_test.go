@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -393,6 +394,7 @@ func TestGCSCacheAndLayeredCacheRoundTrip(t *testing.T) {
 	l1 := httpapi.NewMemoryCache(64, 20*time.Minute, 2*time.Hour)
 	layered := httpapi.NewLayeredCache(l1, gcs)
 	layered.Set(ctx, "key-1", entry)
+	layered.WaitL2()
 
 	if uploadCalls.Load() != 1 {
 		t.Fatalf("uploadCalls = %d, want 1", uploadCalls.Load())
@@ -490,5 +492,63 @@ func TestUIHandlerOptionalMount(t *testing.T) {
 
 	if apiRec.Code != http.StatusOK || !strings.Contains(apiRec.Body.String(), "bgpsieved") {
 		t.Fatalf("GET /v1/info = (%d, %q), want 200 JSON", apiRec.Code, apiRec.Body.String())
+	}
+}
+
+func TestGCSCacheMetadataTokenSingleflightConcurrency(t *testing.T) {
+
+	t.Parallel()
+
+	var tokenCalls atomic.Int32
+	metaEntered := make(chan struct{})
+	metaRelease := make(chan struct{})
+	var once sync.Once
+
+	metaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tokenCalls.Add(1)
+		once.Do(func() {
+			close(metaEntered)
+		})
+
+		<-metaRelease
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-concurrent",
+			"expires_in":   3600,
+			"token_type":   "Bearer",
+		})
+	}))
+
+	t.Cleanup(metaSrv.Close)
+
+	gcsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+
+	t.Cleanup(gcsSrv.Close)
+
+	gcs := httpapi.NewGCSCache(&httpapi.GCSCacheOptions{
+		Bucket:           "test-bucket",
+		StorageBaseURL:   gcsSrv.URL,
+		MetadataTokenURL: metaSrv.URL,
+		HTTPClient:       gcsSrv.Client(),
+	})
+
+	const callers = 10
+	var wg sync.WaitGroup
+	for i := range callers {
+		key := fmt.Sprintf("missing-%d", i)
+		wg.Go(func() {
+			gcs.Get(context.Background(), key)
+		})
+	}
+
+	<-metaEntered
+	time.Sleep(20 * time.Millisecond)
+	close(metaRelease)
+	wg.Wait()
+
+	if got := tokenCalls.Load(); got != 1 {
+		t.Fatalf("concurrent metadata token calls = %d, want 1 (tokenGroup singleflight)", got)
 	}
 }

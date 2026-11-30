@@ -29,7 +29,6 @@ import (
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/obs"
 	"github.com/jonreyna/bgpsieve/irrd"
-	"github.com/jonreyna/bgpsieve/radix"
 )
 
 const (
@@ -82,7 +81,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	encoder := encodeStreamingGenerateResponse(deps.Renderer, deps.Logger)
 	mountGen := func(name string, dec kithttp.DecodeRequestFunc) http.Handler {
 		srv := kithttp.NewServer(buildEP(name), dec, encoder, serverOpts...)
-		return wrapGenerateTransport(name, sharedSem, deps.Metrics, deps.Logger, srv)
+		return wrapGenerateTransport(name, sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, srv)
 	}
 
 	batchEP := endpoint.Chain(
@@ -94,7 +93,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/generate", mountGen("generate", decodeGenerateRequest(deps)))
-	mux.Handle("POST /v1/generate/batch", wrapGenerateTransport("generate_batch", sharedSem, deps.Metrics, deps.Logger, batchSrv))
+	mux.Handle("POST /v1/generate/batch", wrapGenerateTransport("generate_batch", sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, batchSrv))
 	mux.Handle("GET /v1/prefix-lists/{vendor}/{object}", mountGen("prefix_lists", decodeConvenienceRequest(deps, bgpsieve.GenPrefixList)))
 	mux.Handle("GET /v1/as-paths/{vendor}/{object}", mountGen("as_paths", decodeConvenienceRequest(deps, bgpsieve.GenASPath)))
 	mux.Handle("GET /v1/as-sets/{vendor}/{object}", mountGen("as_sets", decodeConvenienceRequest(deps, bgpsieve.GenASSet)))
@@ -194,6 +193,8 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 func wrapGenerateTransport(
 	method string,
 	sem chan struct{},
+	ipExtractor *ClientIPExtractor,
+	limiter *PerIPLimiter,
 	m *obs.ServiceMetrics,
 	logger *slog.Logger,
 	next http.Handler,
@@ -207,6 +208,19 @@ func wrapGenerateTransport(
 		if m != nil && m.InFlight != nil {
 			m.InFlight.With("method", method).Add(1)
 			defer m.InFlight.With("method", method).Add(-1)
+		}
+
+		if limiter != nil && ipExtractor != nil {
+			ip := ipExtractor.Extract(r)
+			noCache := hasNoCacheDirective(r.Header.Get("Cache-Control"))
+			if !limiter.AllowN(ip, noCache, 1) {
+				tel.err = ratelimit.ErrLimited
+				encodeProblemJSON(ctx, ratelimit.ErrLimited, rec)
+				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+				return
+			}
+
+			ctx = withBaseTokenCharged(ctx)
 		}
 
 		if sem != nil {
@@ -288,6 +302,7 @@ func streamPlainText(
 		etag:            resp.etag,
 		cacheStatus:     resp.cacheStatus,
 		publicCacheable: resp.publicCacheable,
+		maxBytes:        maxPlainTextRenderBytes,
 	}
 
 	bw, ok := bufioWriterPool.Get().(*bufio.Writer)
@@ -357,10 +372,7 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 		w.Header().Set("Retry-After", "1")
 		writeProblem(w, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 
-	case errors.Is(err, ErrLimitExceeded) ||
-		errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
-		errors.Is(err, radix.ErrRangeTooLarge) ||
-		errors.Is(err, expander.ErrTooManyASNs):
+	case isLimitExceededErr(err):
 		writeProblem(w, http.StatusUnprocessableEntity, "limit_exceeded", err.Error())
 
 	case errors.Is(err, context.DeadlineExceeded):

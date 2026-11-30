@@ -34,7 +34,7 @@ func TestLoadDefaultsAndExampleYAML(t *testing.T) {
 		t.Fatalf("Source = %q, want %q", cfg.Source, config.DefaultSourceLabel)
 	}
 
-	if cfg.Server.Listen != ":8080" || cfg.IRRd.DefaultBackend != "ntt" || !cfg.IRRd.Polite.Enabled {
+	if cfg.Server.Listen != ":8080" || cfg.IRRd.DefaultBackend != "ntt" || !cfg.IRRd.Polite.Enabled || cfg.Server.TrustedProxies.Header != "X-Forwarded-For" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
@@ -246,11 +246,17 @@ func TestKnownFieldsEnvPrecedenceCLIOverridesAndRedaction(t *testing.T) {
 			"BGPSIEVE_CACHE_STALE_TTL":      "30m",
 			"BGPSIEVE_CACHE_GCS_BUCKET":     "my-bucket",
 			"BGPSIEVE_ADMIN_TOKEN":          "super-secret-token",
+			"BGPSIEVE_TRUSTED_PROXY_HEADER": "CF-Connecting-IP",
+			"BGPSIEVE_TRUSTED_PROXY_CIDRS":  "10.42.0.0/16, 172.16.0.0/12",
 		}),
 	})
 
 	if err != nil {
 		t.Fatalf("Load merged config failed: %v", err)
+	}
+
+	if cfg.Server.TrustedProxies.Header != "CF-Connecting-IP" || len(cfg.Server.TrustedProxies.CIDRs) != 2 || cfg.Server.TrustedProxies.CIDRs[0] != "10.42.0.0/16" {
+		t.Fatalf("unexpected trusted proxy env override: %+v", cfg.Server.TrustedProxies)
 	}
 
 	if cfg.Server.Listen != cliListen || cfg.Server.MetricsListen != cliMetrics || !cfg.Server.EnablePprof {

@@ -561,6 +561,7 @@ func TestCustomFormatErrorsAndShortPatterns(t *testing.T) {
 		"%z",
 		`\`,
 		`%n\`,
+		strings.Repeat("x", 4097),
 	}
 
 	for _, pat := range badPatterns {
