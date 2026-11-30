@@ -93,10 +93,12 @@ func main() {
 	})
 	defer func() { _ = pool.Close() }()
 
+	reg := format.DefaultRegistry()
 	gen := bgpsieve.NewGenerator(
 		bgpsieve.NewExpander(pool),
 		bgpsieve.DefaultTransformer(),
-		bgpsieve.NewRenderer(format.DefaultRegistry()),
+		bgpsieve.NewRenderer(reg),
+		reg,
 	)
 
 	req := &bgpsieve.Request{
