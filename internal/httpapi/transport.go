@@ -392,7 +392,7 @@ func writeProblem(w http.ResponseWriter, status int, problemType, detail string)
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(map[string]any{
-		"type":   "https://bgpsieve.dev/problems/" + problemType,
+		"type":   problemTypeURI(problemType),
 		"title":  http.StatusText(status),
 		"status": status,
 		"detail": detail,
