@@ -1,8 +1,8 @@
 bgpsieve
 Copyright (c) 2026 Jon Reyna
 
-This software is a derivative work and clean-room Go implementation based on
-bgpq3, originally designed, authored, and maintained by:
+This software is a Go port of bgpq3, a derivative work of the C original
+designed, authored, and maintained by:
 
   Alexandre Snarskii <snar@snar.spb.ru>
   Copyright (c) 2007-2026 Alexandre Snarskii <snar@snar.spb.ru>
