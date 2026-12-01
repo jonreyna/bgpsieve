@@ -162,7 +162,7 @@ curl -sS -X POST http://localhost:8080/v1/generate \
 
 ## Migration Notes from C `bgpq3`
 
-`bgpsieve` is verified byte-for-byte against upstream C `bgpq3` (`v0.1.38`) across a 173-case C-oracle differential suite (`internal/oracle`). A small set of intentional safety and correctness fixes over C `bgpq3` are documented and tested:
+`bgpsieve` is verified byte-for-byte against upstream C `bgpq3` (`v0.1.38`) across a 200-case C-oracle differential suite (`internal/oracle`). A small set of intentional safety and correctness fixes over C `bgpq3` are documented and tested:
 
 1. **Zero global mutable state**: All expansion, radix tree, and formatter state is request-scoped and race-free.
 2. **Safe `-F` format validation**: Malformed trailing `%` or unknown format specifiers fail cleanly during validation without out-of-bounds reads.
