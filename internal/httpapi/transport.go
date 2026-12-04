@@ -214,9 +214,10 @@ func wrapGenerateTransport(
 		if limiter != nil && ipExtractor != nil {
 			ip := ipExtractor.Extract(r)
 			noCache := hasNoCacheDirective(r.Header.Get("Cache-Control"))
-			if !limiter.AllowN(ip, noCache, 1) {
-				tel.err = ratelimit.ErrLimited
-				encodeProblemJSON(ctx, ratelimit.ErrLimited, rec)
+			if wait, ok := limiter.TakeN(ip, noCache, 1); !ok {
+				limitErr := &errorRateLimited{retryAfter: wait}
+				tel.err = limitErr
+				encodeProblemJSON(ctx, limitErr, rec)
 				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
 				return
 			}
@@ -370,7 +371,7 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 		writeProblem(w, http.StatusUnauthorized, "unauthorized", "valid admin bearer token required")
 
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):
-		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(err), 10))
 		writeProblem(w, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 
 	case isLimitExceededErr(err):
@@ -614,8 +615,8 @@ func wrapAdminRateLimit(extractor *ClientIPExtractor, limiter *PerIPLimiter, nex
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := extractor.Extract(r)
-		if !limiter.Allow(ip, false) {
-			encodeProblemJSON(r.Context(), ratelimit.ErrLimited, w)
+		if wait, ok := limiter.TakeN(ip, false, 1); !ok {
+			encodeProblemJSON(r.Context(), &errorRateLimited{retryAfter: wait}, w)
 			return
 		}
 

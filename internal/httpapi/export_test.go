@@ -8,3 +8,6 @@ var WriteProblem = writeProblem
 
 // ToBatchProblem exposes toBatchProblem to the external httpapi_test package.
 var ToBatchProblem = toBatchProblem
+
+// RetryAfterSeconds exposes retryAfterSeconds to the external httpapi_test package.
+var RetryAfterSeconds = retryAfterSeconds

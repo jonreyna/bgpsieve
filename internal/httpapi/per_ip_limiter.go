@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/go-kit/kit/endpoint"
-	"github.com/go-kit/kit/ratelimit"
 	"golang.org/x/time/rate"
 )
 
@@ -59,8 +58,19 @@ func (l *PerIPLimiter) Allow(ip string, noCache bool) bool {
 // if either bucket rejects so scarce noCache tokens are never leaked.
 func (l *PerIPLimiter) AllowN(ip string, noCache bool, n int) bool {
 
+	_, ok := l.TakeN(ip, noCache, n)
+	return ok
+}
+
+// TakeN deducts n tokens exactly like [PerIPLimiter.AllowN]. When it rejects
+// the request, wait is how long until both buckets the request draws from
+// hold n tokens again, which callers report to clients as Retry-After. A
+// request larger than a bucket's burst can never be allowed, so it reports a
+// full minute, the time any bucket takes to refill completely.
+func (l *PerIPLimiter) TakeN(ip string, noCache bool, n int) (wait time.Duration, ok bool) {
+
 	if l == nil || (l.stdRPM <= 0 && (!noCache || l.noCacheRPM <= 0)) {
-		return true
+		return 0, true
 	}
 
 	if n <= 0 {
@@ -71,28 +81,44 @@ func (l *PerIPLimiter) AllowN(ip string, noCache bool, n int) bool {
 	b := l.getOrCreate(key)
 	now := time.Now()
 
-	var stdRes *rate.Reservation
+	var stdRes, ncRes *rate.Reservation
 	if b.std != nil {
 		stdRes = b.std.ReserveN(now, n)
-		if !stdRes.OK() || stdRes.DelayFrom(now) > 0 {
-			stdRes.CancelAt(now)
-			return false
-		}
 	}
 
 	if noCache && b.noCache != nil {
-		ncRes := b.noCache.ReserveN(now, n)
-		if !ncRes.OK() || ncRes.DelayFrom(now) > 0 {
-			ncRes.CancelAt(now)
-			if stdRes != nil {
-				stdRes.CancelAt(now)
-			}
+		ncRes = b.noCache.ReserveN(now, n)
+	}
 
-			return false
+	wait = max(reservationWait(stdRes, now), reservationWait(ncRes, now))
+	if wait == 0 {
+		return 0, true
+	}
+
+	for _, res := range []*rate.Reservation{stdRes, ncRes} {
+		if res != nil {
+			res.CancelAt(now)
 		}
 	}
 
-	return true
+	return wait, false
+}
+
+// reservationWait returns how long res must wait from now before its tokens
+// are available: zero for nil or an immediate reservation, and a minute for a
+// reservation that exceeds its bucket's burst.
+func reservationWait(res *rate.Reservation, now time.Time) time.Duration {
+
+	switch {
+	case res == nil:
+		return 0
+
+	case !res.OK():
+		return time.Minute
+
+	default:
+		return res.DelayFrom(now)
+	}
 }
 
 // TrackedIPs returns the current number of tracked client IP buckets.
@@ -178,7 +204,8 @@ func isBaseTokenCharged(ctx context.Context) bool {
 }
 
 // MiddlewareEndpointRateLimit enforces per-IP token-bucket rate limits on a Go
-// kit [endpoint.Endpoint], returning [ratelimit.ErrLimited] on rejection.
+// kit [endpoint.Endpoint], returning an error that matches [ratelimit.ErrLimited]
+// and carries the client's wait on rejection.
 // Unauthenticated batch requests are charged one token per batch item to
 // prevent rate-limit amplification.
 func MiddlewareEndpointRateLimit(limiter *PerIPLimiter) endpoint.Middleware {
@@ -200,8 +227,10 @@ func MiddlewareEndpointRateLimit(limiter *PerIPLimiter) endpoint.Middleware {
 				cost--
 			}
 
-			if cost > 0 && !limiter.AllowN(ip, noCache, cost) {
-				return nil, ratelimit.ErrLimited
+			if cost > 0 {
+				if wait, ok := limiter.TakeN(ip, noCache, cost); !ok {
+					return nil, &errorRateLimited{retryAfter: wait}
+				}
 			}
 
 			return next(ctx, req)

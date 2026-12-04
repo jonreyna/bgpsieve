@@ -21,7 +21,7 @@
 
 ## rate_limited
 
-**429 Too Many Requests.** The client sent more requests than its per-IP limit allows, or the server is already handling as many requests as it accepts at once. Wait for the number of seconds in the `Retry-After` header, then retry.
+**429 Too Many Requests.** The client sent more requests than its per-IP limit allows, or the server is already handling as many requests as it accepts at once. Wait for the number of seconds in the `Retry-After` header, then retry. For the per-IP limit, that is how long until your limit allows the request again.
 
 ## unauthorized
 
