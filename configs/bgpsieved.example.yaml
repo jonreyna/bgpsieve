@@ -11,6 +11,7 @@ server:
   write_timeout: 60s
   idle_timeout: 120s
   shutdown_timeout: 15s
+  hsts_max_age: 0s               # e.g. 8760h adds Strict-Transport-Security; set ONLY when every client uses HTTPS
 
 ui:
   enabled: true                  # --enable-ui=false unmounts /, /docs, /static/*

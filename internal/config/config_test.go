@@ -311,6 +311,7 @@ func TestValidationAndParseErrors(t *testing.T) {
 		{"pprof_without_metrics", func(c *config.Config) { c.Server.EnablePprof = true }},
 		{"bad_timeout", func(c *config.Config) { c.Server.ReadTimeout = 0 }},
 		{"bad_proxy_cidr", func(c *config.Config) { c.Server.TrustedProxies.CIDRs = []string{"not-a-cidr"} }},
+		{"negative_hsts_max_age", func(c *config.Config) { c.Server.HSTSMaxAge = -time.Second }},
 		{"bad_log_level", func(c *config.Config) { c.Logging.Level = "verbose" }},
 		{"bad_log_format", func(c *config.Config) { c.Logging.Format = "xml" }},
 		{"empty_backends", func(c *config.Config) { c.IRRd.Backends = nil }},
