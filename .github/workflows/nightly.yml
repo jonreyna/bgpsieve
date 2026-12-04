@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: stable
 
@@ -29,16 +29,48 @@ jobs:
           BGPQ3_BIN: ${{ github.workspace }}/.cache/bin/bgpq3
         run: go test -tags=live_irrd -v -timeout=3m ./test/integration/...
 
+  image-vulnerability-scan:
+    name: Published Image Vulnerability Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+
+      # Scans the binary in the newest published image against today's
+      # advisories, so a vulnerability disclosed after the image was built
+      # fails this job even when no code has changed.
+      - name: Extract bgpsieved from the latest image
+        run: |
+          set -euo pipefail
+          for platform in linux/amd64 linux/arm64; do
+            arch="${platform#linux/}"
+            docker pull --quiet --platform "${platform}" ghcr.io/jonreyna/bgpsieved:latest
+            container="$(docker create --platform "${platform}" ghcr.io/jonreyna/bgpsieved:latest)"
+            docker cp "${container}:/usr/local/bin/bgpsieved" "bgpsieved-${arch}"
+            docker rm "${container}"
+          done
+
+      - name: Run govulncheck on the image binaries
+        run: |
+          set -euo pipefail
+          for binary in bgpsieved-amd64 bgpsieved-arm64; do
+            go version "${binary}"
+            go run golang.org/x/vuln/cmd/govulncheck@latest -mode binary "${binary}"
+          done
+
   extended-fuzz:
     name: Extended Fuzzing (10m per target)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: stable
 
@@ -55,7 +87,7 @@ jobs:
 
       - name: Upload fuzz crashers on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-crashers
           path: "**/testdata/fuzz/**"
@@ -67,7 +99,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Run full-stack E2E verification
         run: ./scripts/e2e-stack.sh
