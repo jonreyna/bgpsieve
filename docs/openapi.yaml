@@ -82,6 +82,10 @@ paths:
           description: Per-IP rate limit or server concurrency limit exceeded
           headers:
             Retry-After:
+              description: >-
+                Whole seconds until the client's per-IP limit allows the
+                request again, rounded up. 1 when the server's concurrency
+                limit is full.
               schema:
                 type: string
           content:

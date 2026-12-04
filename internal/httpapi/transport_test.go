@@ -922,5 +922,65 @@ func TestStrictTransportSecurityHeader(t *testing.T) {
 	}
 }
 
+func TestRateLimitedRetryAfter(t *testing.T) {
+
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		rpm  int
+		want string
+	}{
+		{name: "six_per_minute_waits_ten_seconds", rpm: 6, want: "10"},
+		{name: "one_per_minute_waits_a_minute", rpm: 1, want: "60"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+			st := newTestStack(t, func(c *config.Config) { c.Limits.RateLimitRPMPerIP = tc.rpm })
+			var rec *httptest.ResponseRecorder
+			for range tc.rpm + 1 {
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/AS20597", http.NoBody)
+				req.RemoteAddr = "198.51.100.20:5000"
+				rec = httptest.NewRecorder()
+				st.handler.ServeHTTP(rec, req)
+			}
+
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("request %d status = %d, want 429", tc.rpm+1, rec.Code)
+			}
+
+			if got := rec.Header().Get("Retry-After"); got != tc.want {
+				t.Fatalf("Retry-After = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetryAfterSeconds(t *testing.T) {
+
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		err  error
+		want int64
+	}{
+		{name: "concurrency_limit_is_one_second", err: httpapi.ErrTooManyConcurrent, want: 1},
+		{name: "unrelated_error_is_one_second", err: errors.New("other"), want: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := httpapi.RetryAfterSeconds(tc.err); got != tc.want {
+				t.Fatalf("RetryAfterSeconds(%v) = %d, want %d", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 // Keep io import referenced cleanly across test helpers.
 var _ = io.Discard
