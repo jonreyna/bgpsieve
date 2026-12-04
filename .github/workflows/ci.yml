@@ -75,8 +75,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # govulncheck checks the standard library of the Go it runs under, so
-      # scan with both toolchains that ship: the container image builds with
-      # Go 1.26 (keep in step with the Dockerfile) and releases with stable.
+      # scan with both: Go 1.26, the oldest go.mod supports and what library
+      # users may build with, and stable, which builds the container image
+      # (keep the Dockerfile on the newest Go) and releases.
       - name: Set up Go 1.26
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
