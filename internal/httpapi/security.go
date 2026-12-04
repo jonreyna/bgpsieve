@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jonreyna/bgpsieve"
 )
@@ -164,6 +166,20 @@ func checkAdminAuth(r *http.Request, configuredToken string) error {
 
 func isAdminAuthorized(r *http.Request, configuredToken string) bool {
 	return configuredToken != "" && checkAdminAuth(r, configuredToken) == nil
+}
+
+func hstsMiddleware(maxAge time.Duration, next http.Handler) http.Handler {
+
+	seconds := int64(maxAge / time.Second)
+	if seconds <= 0 {
+		return next
+	}
+
+	value := "max-age=" + strconv.FormatInt(seconds, 10)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", value)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {

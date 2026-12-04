@@ -889,5 +889,38 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	}
 }
 
+func TestStrictTransportSecurityHeader(t *testing.T) {
+
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		maxAge time.Duration
+		path   string
+		want   string
+	}{
+		{name: "disabled_by_default", maxAge: 0, path: "/healthz", want: ""},
+		{name: "one_year_on_health", maxAge: 8760 * time.Hour, path: "/healthz", want: "max-age=31536000"},
+		{name: "one_year_on_api", maxAge: 8760 * time.Hour, path: "/v1/info", want: "max-age=31536000"},
+		{name: "rounds_down_to_seconds", maxAge: 1500 * time.Millisecond, path: "/healthz", want: "max-age=1"},
+		{name: "under_one_second_sends_none", maxAge: 500 * time.Millisecond, path: "/healthz", want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+			st := newTestStack(t, func(c *config.Config) { c.Server.HSTSMaxAge = tc.maxAge })
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, http.NoBody)
+			rec := httptest.NewRecorder()
+			st.handler.ServeHTTP(rec, req)
+
+			if got := rec.Header().Get("Strict-Transport-Security"); got != tc.want {
+				t.Fatalf("Strict-Transport-Security = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Keep io import referenced cleanly across test helpers.
 var _ = io.Discard

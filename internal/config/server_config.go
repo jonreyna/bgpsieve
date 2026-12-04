@@ -26,4 +26,10 @@ type ServerConfig struct {
 	IdleTimeout time.Duration `yaml:"idle_timeout"`
 	// ShutdownTimeout bounds graceful HTTP drain duration during SIGINT/SIGTERM.
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	// HSTSMaxAge is the max-age, rounded down to whole seconds, of the
+	// Strict-Transport-Security header the primary listener adds to every
+	// response. Zero, the default, sends no header. Set it only when every
+	// client reaches the server over HTTPS, such as behind a TLS-terminating
+	// proxy, because browsers keep refusing plain HTTP for the whole period.
+	HSTSMaxAge time.Duration `yaml:"hsts_max_age"`
 }

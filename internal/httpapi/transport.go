@@ -113,6 +113,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	var handler http.Handler = mux
 	handler = corsMiddleware(deps.Config.Server.CORSAllowedOrigins, handler)
+	handler = hstsMiddleware(deps.Config.Server.HSTSMaxAge, handler)
 	return otelhttp.NewHandler(handler, "bgpsieved.http")
 }
 

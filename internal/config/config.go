@@ -607,6 +607,10 @@ func validateServer(s *ServerConfig) error {
 		return errors.New("server.read_header_timeout must be <= server.read_timeout")
 	}
 
+	if s.HSTSMaxAge < 0 {
+		return errors.New("server.hsts_max_age must not be negative")
+	}
+
 	for _, origin := range s.CORSAllowedOrigins {
 		if err := validateCORSOrigin(origin); err != nil {
 			return err
