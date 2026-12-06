@@ -61,7 +61,7 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 		return nil, fmt.Errorf("invalid --rpki-vrps URL %q", rawURL)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody) //nolint:gosec // G704: CLI explicitly fetches the operator-provided --rpki-vrps URL.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody) //nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
 	if err != nil {
 		return nil, fmt.Errorf("invalid --rpki-vrps URL %q: %w", rawURL, err)
 	}
@@ -69,7 +69,7 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 	req.Header.Set("User-Agent", "bgpsieve/"+version)
 	client := &http.Client{Timeout: 60 * time.Second}
 
-	resp, err := client.Do(req) //nolint:gosec // G704: CLI explicitly fetches the operator-provided --rpki-vrps URL.
+	resp, err := client.Do(req) //nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
 	if err != nil {
 		return nil, fmt.Errorf("fetch VRP URL %q: %w", rawURL, err)
 	}
