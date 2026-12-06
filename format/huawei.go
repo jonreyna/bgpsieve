@@ -52,7 +52,7 @@ func formatHuawei(w io.Writer, res *Result, opts *Options) error {
 	case GenOASPath:
 		writeHuaweiOASPath(ew, res, &o)
 
-	case GenEACL, GenRouteFilterList, GenASSet:
+	case GenEACL, GenRouteFilterList, GenASSet, GenASList:
 		return fmt.Errorf("%w: Huawei does not support %q", ErrUnsupportedGeneration, o.Generation)
 
 	default:

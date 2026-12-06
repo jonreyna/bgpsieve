@@ -49,7 +49,7 @@ func formatBIRD(w io.Writer, res *Result, opts *Options) error {
 	case GenASPath, GenASSet:
 		writeBIRDASList(ew, res, &o)
 
-	case GenEACL, GenRouteFilterList, GenOASPath:
+	case GenEACL, GenRouteFilterList, GenOASPath, GenASList:
 		return fmt.Errorf("%w: BIRD does not support %q", ErrUnsupportedGeneration, o.Generation)
 
 	default:

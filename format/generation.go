@@ -17,6 +17,8 @@ const (
 	GenOASPath Generation = "oas-path"
 	// GenASSet renders AS-sets or Juniper as-list-groups (-t).
 	GenASSet Generation = "as-set"
+	// GenASList renders Juniper origin as-list-groups (-H <num>, bgpq4).
+	GenASList Generation = "as-list"
 )
 
 // IsPrefixMode reports whether g renders prefix trees rather than ASN sets.
@@ -24,7 +26,7 @@ func (g Generation) IsPrefixMode() bool {
 	return g == GenPrefixList || g == GenEACL || g == GenRouteFilterList
 }
 
-// IsASNMode reports whether g renders ASN sets (AS-path or AS-set output).
+// IsASNMode reports whether g renders ASN sets (AS-path, AS-set, or AS-list output).
 func (g Generation) IsASNMode() bool {
-	return g == GenASPath || g == GenOASPath || g == GenASSet
+	return g == GenASPath || g == GenOASPath || g == GenASSet || g == GenASList
 }

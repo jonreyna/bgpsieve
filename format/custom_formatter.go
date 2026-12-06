@@ -14,6 +14,8 @@ const (
 	tokLiteral customTokenKind = iota + 1
 	tokNetwork
 	tokMaskLen
+	tokAggLow
+	tokAggHigh
 	tokName
 	tokMask
 	tokInvMask
@@ -24,8 +26,9 @@ type customToken struct {
 	text string
 }
 
-// CustomFormatter is a compiled, stateless [Interface] implementing bgpq3's
-// user-defined -F format string syntax (%n/%r, %l, %N, %m, %i, %%, \n, \t, \\).
+// CustomFormatter is a compiled, stateless [Interface] implementing bgpq3 and
+// bgpq4's user-defined -F format string syntax (%n/%r, %l, %a, %A, %N, %m, %i,
+// %%, \n, \t, \\).
 //
 // Compiling the pattern ahead of time via [CompileCustom] catches invalid
 // format specifiers before any IRRd queries are executed and avoids C bgpq3's
@@ -109,6 +112,14 @@ func parsePercentSpecifier(pattern string, spec byte, lit *strings.Builder, toke
 	case 'l':
 		flushLit()
 		*tokens = append(*tokens, customToken{kind: tokMaskLen})
+
+	case 'a':
+		flushLit()
+		*tokens = append(*tokens, customToken{kind: tokAggLow})
+
+	case 'A':
+		flushLit()
+		*tokens = append(*tokens, customToken{kind: tokAggHigh})
 
 	case 'N':
 		flushLit()
@@ -196,6 +207,22 @@ func (f *CustomFormatter) writeEntry(ew *errWriter, e radix.Entry, name string) 
 
 		case tokMaskLen:
 			ew.writeUint(uint64(e.Prefix.Bits())) //nolint:gosec // Prefix Bits is 0..128.
+
+		case tokAggLow:
+			aggLow := uint64(e.Prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
+			if e.IsAggregate && uint64(e.AggregateLow) > aggLow {
+				aggLow = uint64(e.AggregateLow)
+			}
+
+			ew.writeUint(aggLow)
+
+		case tokAggHigh:
+			aggHi := uint64(e.Prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
+			if e.IsAggregate {
+				aggHi = uint64(e.AggregateHi)
+			}
+
+			ew.writeUint(aggHi)
 
 		case tokName:
 			ew.writeString(name)

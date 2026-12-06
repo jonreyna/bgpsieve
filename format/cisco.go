@@ -65,7 +65,7 @@ func formatCisco(w io.Writer, res *Result, opts *Options) error {
 	case GenOASPath:
 		writeCiscoOASPath(ew, res, &o)
 
-	case GenRouteFilterList, GenASSet:
+	case GenRouteFilterList, GenASSet, GenASList:
 		return fmt.Errorf("%w: Cisco IOS does not support %q", ErrUnsupportedGeneration, o.Generation)
 
 	default:

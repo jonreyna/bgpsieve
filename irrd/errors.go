@@ -33,4 +33,8 @@ var (
 
 	// ErrPoolClosed indicates that a query was attempted against a closed [Pool].
 	ErrPoolClosed = errors.New("irrd connection pool closed")
+
+	// ErrExcludeUnsupported indicates that the IRRd server rejected a !e set
+	// exclusion command (older IRRd versions prior to 4.4).
+	ErrExcludeUnsupported = errors.New("exclude unsupported")
 )

@@ -17,7 +17,7 @@ type fixtureKey struct {
 }
 
 // Server is a deterministic in-process mock IRRd TCP server speaking the
-// persistent IRRd wire protocol (!!, !s, !n, !i, !gas, !6as, !q).
+// persistent IRRd wire protocol (!!, !s, !n, !e, !i, !a, !gas, !6as, !q).
 type Server struct {
 	ln net.Listener
 
@@ -169,7 +169,10 @@ func (s *Server) handleConn(conn net.Conn) {
 	}()
 
 	br := bufio.NewReader(conn)
-	var activeSources []string
+	var (
+		activeSources []string
+		excludedSets  []string
+	)
 
 	for {
 		rawLine, err := br.ReadString('\n')
@@ -179,36 +182,70 @@ func (s *Server) handleConn(conn net.Conn) {
 
 		cmd := strings.TrimRight(rawLine, "\r\n")
 		s.recordQuery(cmd)
-
-		if cmd == "!!" {
-			continue
-		}
-
-		if cmd == "!q" {
-			return
-		}
-
-		if strings.HasPrefix(cmd, "!s") {
-			reply := s.handleSources(cmd[2:], &activeSources)
-			if err = s.writeBytes(conn, []byte(reply)); err != nil {
-				return
-			}
-
-			continue
-		}
-
-		if strings.HasPrefix(cmd, "!n") {
-			if err = s.writeBytes(conn, []byte("C\n")); err != nil {
-				return
-			}
-
-			continue
-		}
-
-		if !s.handleQuery(conn, cmd, activeSources) {
+		if !s.dispatchCommand(conn, cmd, &activeSources, &excludedSets) {
 			return
 		}
 	}
+}
+
+func (s *Server) dispatchCommand(conn net.Conn, cmd string, activeSources, excludedSets *[]string) bool {
+
+	switch {
+	case cmd == "!!":
+		return true
+
+	case cmd == "!q":
+		return false
+
+	case strings.HasPrefix(cmd, "!s"):
+		return s.writeBytes(conn, []byte(s.handleSources(cmd[2:], activeSources))) == nil
+
+	case strings.HasPrefix(cmd, "!e"):
+		return s.writeBytes(conn, []byte(s.handleExclude(cmd[2:], excludedSets))) == nil
+
+	case strings.HasPrefix(cmd, "!n"):
+		return s.writeBytes(conn, []byte("C\n")) == nil
+
+	default:
+		return s.handleQuery(conn, cmd, *activeSources, *excludedSets)
+	}
+}
+
+func (s *Server) handleExclude(raw string, excludedSets *[]string) string {
+
+	s.mu.Lock()
+	disabled := s.faults.DisableEQuery
+	s.mu.Unlock()
+
+	if disabled {
+		return "F Unrecognised command: e\n"
+	}
+
+	param := strings.TrimSpace(raw)
+	if param == "-lc" {
+		if len(*excludedSets) == 0 {
+			return "C\n"
+		}
+
+		payload := strings.Join(*excludedSets, ",") + "\n"
+		return fmt.Sprintf("A%d\n%sC\n", len(payload), payload)
+	}
+
+	if param == "" {
+		*excludedSets = nil
+		return "C\n"
+	}
+
+	var parsed []string
+	for part := range strings.SplitSeq(strings.ToUpper(param), ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			parsed = append(parsed, part)
+		}
+	}
+
+	*excludedSets = parsed
+	return "C\n"
 }
 
 func (s *Server) handleSources(raw string, activeSources *[]string) string {
@@ -234,7 +271,7 @@ func (s *Server) handleSources(raw string, activeSources *[]string) string {
 	return "C\n"
 }
 
-func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources []string) bool {
+func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources, excludedSets []string) bool {
 
 	s.mu.Lock()
 	faults := s.faults
@@ -248,7 +285,11 @@ func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources []string) 
 		return s.writeBytes(conn, []byte(rawReply+"\n")) == nil
 	}
 
-	tokens, found := s.lookupTokens(cmd, activeSources)
+	if reply, handled := checkAQuerySpecialReply(cmd, faults.DisableAQuery); handled {
+		return s.writeBytes(conn, []byte(reply)) == nil
+	}
+
+	tokens, found := s.lookupTokens(cmd, activeSources, excludedSets)
 	if !found {
 		return s.writeBytes(conn, []byte("D\n")) == nil
 	}
@@ -286,20 +327,39 @@ func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources []string) 
 	return s.writeBytes(conn, []byte(wire)) == nil
 }
 
-func (s *Server) lookupTokens(cmd string, activeSources []string) ([]string, bool) {
+func (s *Server) lookupTokens(cmd string, activeSources, excludedSets []string) ([]string, bool) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	q := strings.ToUpper(strings.TrimSpace(cmd))
 
+	if len(q) > 3 && strings.HasPrefix(q, "!A") && (q[2] == '4' || q[2] == '6') {
+		if toks, ok := s.lookupDirectLocked(q, activeSources, true); ok {
+			return toks, true
+		}
+
+		return s.expandAQueryLocked(q[3:], q[2] == '6', activeSources, excludedSets)
+	}
+
+	if len(excludedSets) > 0 && strings.HasPrefix(q, "!I") && strings.HasSuffix(q, ",1") {
+		setName := q[2 : len(q)-2]
+		if toks, ok := s.expandSetMembersLocked(setName, activeSources, excludedSets); ok {
+			return toks, true
+		}
+	}
+
+	return s.lookupDirectLocked(q, activeSources, strings.HasPrefix(q, "!I"))
+}
+
+func (s *Server) lookupDirectLocked(q string, activeSources []string, shadowBySource bool) ([]string, bool) {
+
 	if len(activeSources) == 0 {
 		toks, ok := s.fixtures[fixtureKey{source: "", query: q}]
 		return toks, ok
 	}
 
-	// For !i object lookups, IRRd shadows by source priority (first matching source wins).
-	if strings.HasPrefix(q, "!I") {
+	if shadowBySource {
 		for _, src := range activeSources {
 			if toks, ok := s.fixtures[fixtureKey{source: src, query: q}]; ok {
 				return toks, true
@@ -310,7 +370,6 @@ func (s *Server) lookupTokens(cmd string, activeSources []string) ([]string, boo
 		return toks, ok
 	}
 
-	// For !gas / !6as prefix lookups, union across configured sources in order.
 	var (
 		combined []string
 		found    bool
@@ -329,6 +388,170 @@ func (s *Server) lookupTokens(cmd string, activeSources []string) ([]string, boo
 
 	toks, ok := s.fixtures[fixtureKey{source: "", query: q}]
 	return toks, ok
+}
+
+func (s *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, excludedSets []string) ([]string, bool) {
+
+	members, found := s.expandSetMembersLocked(setName, activeSources, excludedSets)
+	if !found {
+		return nil, false
+	}
+
+	prefixCmd := "!GAS"
+	if ipv6 {
+		prefixCmd = "!6AS"
+	}
+
+	seen := make(map[string]struct{})
+	var out []string
+	for _, member := range members {
+		upper := strings.ToUpper(member)
+		if !strings.HasPrefix(upper, "AS") || strings.ContainsAny(upper, "-:") {
+			continue
+		}
+
+		routeCmd := prefixCmd + upper[2:]
+		routes, ok := s.lookupDirectLocked(routeCmd, activeSources, false)
+		if !ok {
+			continue
+		}
+
+		for _, r := range routes {
+			if _, dup := seen[r]; dup {
+				continue
+			}
+
+			seen[r] = struct{}{}
+			out = append(out, r)
+		}
+	}
+
+	return out, true
+}
+
+func (s *Server) expandSetMembersLocked(rootSet string, activeSources, excludedSets []string) ([]string, bool) {
+
+	excluded := make(map[string]struct{}, len(excludedSets))
+	for _, ex := range excludedSets {
+		excluded[strings.ToUpper(ex)] = struct{}{}
+	}
+
+	// Prefer non-recursive BFS over !i<SET> fixtures when present (so exclusions
+	// and nested sets are evaluated accurately); otherwise fall back to !i<SET>,1.
+	rootNonRec, hasNonRec := s.lookupDirectLocked("!I"+rootSet, activeSources, true)
+	if !hasNonRec {
+		toks, ok := s.lookupDirectLocked("!I"+rootSet+",1", activeSources, true)
+		if !ok {
+			return nil, false
+		}
+
+		return filterExcludedTokens(toks, excluded), true
+	}
+
+	visited := map[string]struct{}{rootSet: {}}
+	queue := [][]string{rootNonRec}
+	seenMember := make(map[string]struct{})
+	var out []string
+
+	for len(queue) > 0 {
+		batch := queue[0]
+		queue = queue[1:]
+		s.processSetBatchLocked(batch, activeSources, excluded, visited, seenMember, &queue, &out)
+	}
+
+	return out, true
+}
+
+func (s *Server) processSetBatchLocked(
+	batch, activeSources []string,
+	excluded, visited, seenMember map[string]struct{},
+	queue *[][]string,
+	out *[]string,
+) {
+
+	for _, tok := range batch {
+		upper := strings.ToUpper(tok)
+		if isSetLikeToken(upper) {
+			s.enqueueSubSetLocked(upper, activeSources, excluded, visited, queue)
+			continue
+		}
+
+		if _, dup := seenMember[upper]; dup {
+			continue
+		}
+
+		seenMember[upper] = struct{}{}
+		*out = append(*out, tok)
+	}
+}
+
+func (s *Server) enqueueSubSetLocked(
+	upper string,
+	activeSources []string,
+	excluded, visited map[string]struct{},
+	queue *[][]string,
+) {
+
+	if _, isEx := excluded[upper]; isEx {
+		return
+	}
+
+	if _, seen := visited[upper]; seen {
+		return
+	}
+
+	visited[upper] = struct{}{}
+	if sub, ok := s.lookupDirectLocked("!I"+upper, activeSources, true); ok {
+		*queue = append(*queue, sub)
+	}
+}
+
+func checkAQuerySpecialReply(cmd string, disabled bool) (string, bool) {
+
+	if strings.EqualFold(cmd, "!a") || strings.EqualFold(cmd, "!a4") || strings.EqualFold(cmd, "!a6") {
+		if disabled {
+			return "F Unrecognised command: a\n", true
+		}
+
+		return "F Missing required set name for A query\n", true
+	}
+
+	if len(cmd) > 3 && strings.EqualFold(cmd[:2], "!a") && (cmd[2] == '4' || cmd[2] == '6') && disabled {
+		return "F Unrecognised command: a\n", true
+	}
+
+	return "", false
+}
+
+func filterExcludedTokens(toks []string, excluded map[string]struct{}) []string {
+
+	if len(excluded) == 0 {
+		return toks
+	}
+
+	out := make([]string, 0, len(toks))
+	for _, tok := range toks {
+		if _, isEx := excluded[strings.ToUpper(tok)]; isEx {
+			continue
+		}
+
+		out = append(out, tok)
+	}
+
+	return out
+}
+
+func isSetLikeToken(upper string) bool {
+	if strings.HasPrefix(upper, "AS-") || strings.HasPrefix(upper, "RS-") {
+		return true
+	}
+
+	if idx := strings.IndexByte(upper, ':'); idx > 0 {
+		rest := upper[idx+1:]
+		return strings.HasPrefix(rest, "AS-") || strings.HasPrefix(rest, "RS-")
+	}
+
+	return false
 }
 
 func (s *Server) recordQuery(cmd string) {

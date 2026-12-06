@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -409,11 +410,155 @@ func (s *expandState) expandASSets() error {
 		return nil
 	}
 
+	if s.canUseAQuery() {
+		handled, err := s.tryExpandASSetsViaAQuery()
+		if err != nil {
+			return err
+		}
+
+		if handled {
+			return nil
+		}
+	}
+
 	if s.q.MaxDepth == 0 && len(s.stop) == 0 {
-		return s.expandASSetsFast()
+		return s.expandASSetsFast(nil)
+	}
+
+	if s.q.UseServerExclude && s.canUseServerExclude() {
+		err := s.expandASSetsFast(s.excludeSetNames())
+		if err == nil {
+			return nil
+		}
+
+		if !errors.Is(err, irrd.ErrExcludeUnsupported) {
+			return err
+		}
 	}
 
 	return s.expandASSetsBFS()
+}
+
+func (s *expandState) canUseAQuery() bool {
+
+	if !s.q.UseAQuery || !s.q.ExpandPrefixes || s.q.ValidateASNs || s.q.MaxDepth != 0 || s.q.MaxASNs > 0 {
+		return false
+	}
+
+	if s.hasPinnedASSet() {
+		return false
+	}
+
+	if len(s.stop) == 0 {
+		return true
+	}
+
+	return s.q.UseServerExclude && s.canUseServerExclude()
+}
+
+func (s *expandState) hasPinnedASSet() bool {
+	return slices.ContainsFunc(s.asSets, func(item sourcedName) bool {
+		return item.source != ""
+	})
+}
+
+func (s *expandState) canUseServerExclude() bool {
+
+	if s.q.MaxDepth != 0 || len(s.stop) == 0 || len(s.stopASNs) > 0 {
+		return false
+	}
+
+	for _, raw := range s.q.Stoplist {
+		if !isSubSetToken(raw) {
+			return false
+		}
+	}
+
+	// IRRd's !e does not exclude the root query target itself; fall back to BFS
+	// if any root AS-SET is directly listed in EXCEPT.
+	return !slices.ContainsFunc(s.asSets, s.isStoppedName)
+}
+
+func (s *expandState) excludeSetNames() []string {
+
+	names := make([]string, 0, len(s.q.Stoplist))
+	for _, raw := range s.q.Stoplist {
+		names = append(names, strings.ToUpper(raw))
+	}
+
+	return names
+}
+
+func (s *expandState) tryExpandASSetsViaAQuery() (bool, error) {
+
+	resps, err := s.queryBatchWithExcludes(s.q.Sources, nil, []string{"!a"})
+	if err != nil {
+		return false, err
+	}
+
+	if len(resps) != 1 || resps[0].Code != 'F' || !strings.Contains(resps[0].Message, "Missing required set name") {
+		return false, nil
+	}
+
+	var excludes []string
+	if len(s.stop) > 0 {
+		excludes = s.excludeSetNames()
+	}
+
+	seen := make(map[string]struct{}, len(s.asSets))
+	var cmds []string
+	for _, item := range s.asSets {
+		upper := strings.ToUpper(item.name)
+		if _, dup := seen[upper]; dup {
+			continue
+		}
+
+		seen[upper] = struct{}{}
+		if s.includeV4 {
+			cmds = append(cmds, "!a4"+item.name)
+		}
+
+		if s.includeV6 {
+			cmds = append(cmds, "!a6"+item.name)
+		}
+	}
+
+	aResps, err := s.queryBatchWithExcludes(s.q.Sources, excludes, cmds)
+	if err != nil {
+		if errors.Is(err, irrd.ErrExcludeUnsupported) {
+			return false, nil
+		}
+
+		return false, err
+	}
+
+	for i, resp := range aResps {
+		if err := s.processAQueryResponse(cmds[i], resp); err != nil {
+			return false, err
+		}
+	}
+
+	return true, nil
+}
+
+func (s *expandState) processAQueryResponse(cmd string, resp irrd.Response) error {
+
+	switch resp.Code {
+	case 'A':
+		for _, tok := range resp.Tokens {
+			if err := s.addIRRPrefix(tok); err != nil {
+				return err
+			}
+		}
+
+		return nil
+
+	case 'C', 'D':
+		return nil
+
+	default:
+		return resp.Err(cmd)
+	}
 }
 
 type sourceKey struct {
@@ -421,7 +566,7 @@ type sourceKey struct {
 	upper  string
 }
 
-func (s *expandState) expandASSetsFast() error {
+func (s *expandState) expandASSetsFast(excludes []string) error {
 
 	seen := make(map[sourceKey]struct{}, len(s.asSets))
 	groups := groupBySource(s.asSets, seen)
@@ -432,7 +577,7 @@ func (s *expandState) expandASSetsFast() error {
 			cmds[i] = "!i" + name + ",1"
 		}
 
-		resps, err := s.queryBatch(s.sourcesFor(grp.source), cmds)
+		resps, err := s.queryBatchWithExcludes(s.sourcesFor(grp.source), excludes, cmds)
 		if err != nil {
 			return err
 		}
@@ -789,6 +934,10 @@ func (s *expandState) sourcesFor(pinned string) []string {
 }
 
 func (s *expandState) queryBatch(sources, cmds []string) ([]irrd.Response, error) {
+	return s.queryBatchWithExcludes(sources, nil, cmds)
+}
+
+func (s *expandState) queryBatchWithExcludes(sources, excludes, cmds []string) ([]irrd.Response, error) {
 
 	if len(cmds) == 0 {
 		return nil, nil
@@ -800,11 +949,12 @@ func (s *expandState) queryBatch(sources, cmds []string) ([]irrd.Response, error
 
 	start := time.Now()
 	resps, err := s.engine.querier.QueryBatch(s.ctx, &irrd.BatchRequest{
-		Backend:    s.q.Backend,
-		Addr:       s.q.Addr,
-		Sources:    sources,
-		Commands:   cmds,
-		Sequential: s.q.Sequential,
+		Backend:     s.q.Backend,
+		Addr:        s.q.Addr,
+		Sources:     sources,
+		ExcludeSets: excludes,
+		Commands:    cmds,
+		Sequential:  s.q.Sequential,
 	})
 
 	s.res.IRRdDuration += time.Since(start)

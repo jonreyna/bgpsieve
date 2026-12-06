@@ -19,4 +19,6 @@ const (
 	GenOASPath = format.GenOASPath
 	// GenASSet renders AS-sets or Juniper as-list-groups (-t).
 	GenASSet = format.GenASSet
+	// GenASList renders Juniper origin as-list-groups (-H <num>, bgpq4).
+	GenASList = format.GenASList
 )

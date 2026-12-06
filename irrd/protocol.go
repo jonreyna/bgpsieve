@@ -86,6 +86,53 @@ func CanonicalSources(sources []string) (string, error) {
 	return strings.Join(normalized, ","), nil
 }
 
+// CanonicalExcludeSets validates and normalizes an ordered list of IRRd set
+// names into a comma-separated string suitable for the !e<sets> command.
+// Duplicates are removed while preserving order.
+func CanonicalExcludeSets(sets []string) (string, error) {
+
+	if len(sets) == 0 {
+		return "", nil
+	}
+
+	seen := make(map[string]struct{}, len(sets))
+	normalized := make([]string, 0, len(sets))
+	for _, entry := range sets {
+		for part := range strings.SplitSeq(entry, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+
+			if err := validateExcludeToken(token); err != nil {
+				return "", err
+			}
+
+			upper := strings.ToUpper(token)
+			if _, dup := seen[upper]; dup {
+				continue
+			}
+
+			seen[upper] = struct{}{}
+			normalized = append(normalized, upper)
+		}
+	}
+
+	return strings.Join(normalized, ","), nil
+}
+
+func validateExcludeToken(token string) error {
+
+	for i := range len(token) {
+		ch := token[i]
+		if ch <= 0x20 || ch >= 0x7F {
+			return fmt.Errorf("%w: forbidden character in exclude set %q", ErrInvalidCommand, token)
+		}
+	}
+
+	return nil
+}
+
 func validateSourceToken(token string) error {
 
 	for i := range len(token) {

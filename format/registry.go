@@ -20,8 +20,8 @@ func NewRegistry() *Registry {
 	}
 }
 
-// DefaultRegistry returns a new [Registry] pre-populated with all 10 built-in
-// bgpq3 vendor dialects.
+// DefaultRegistry returns a new [Registry] pre-populated with all 15 built-in
+// bgpq3 and bgpq4 vendor dialects.
 func DefaultRegistry() *Registry {
 
 	reg := NewRegistry()
@@ -35,7 +35,12 @@ func DefaultRegistry() *Registry {
 		customFormatSpec(),
 		nokiaSpec(),
 		nokiaMDSpec(),
+		nokiaSRLSpec(),
 		huaweiSpec(),
+		huaweiXPLSpec(),
+		aristaSpec(),
+		mikrotik6Spec(),
+		mikrotik7Spec(),
 	}
 
 	for _, spec := range builtins {

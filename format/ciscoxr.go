@@ -52,7 +52,7 @@ func formatCiscoXR(w io.Writer, res *Result, opts *Options) error {
 	case GenOASPath:
 		writeCiscoXROASPath(ew, res, &o)
 
-	case GenEACL, GenRouteFilterList, GenASSet:
+	case GenEACL, GenRouteFilterList, GenASSet, GenASList:
 		return fmt.Errorf("%w: Cisco IOS XR does not support %q", ErrUnsupportedGeneration, o.Generation)
 
 	default:

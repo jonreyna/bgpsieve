@@ -152,6 +152,7 @@ func (b *backendPolite) beforeCall(ctx context.Context) (bool, uint64, error) {
 func isClientInputError(err error) bool {
 	return errors.Is(err, ErrInvalidSource) ||
 		errors.Is(err, ErrInvalidCommand) ||
+		errors.Is(err, ErrExcludeUnsupported) ||
 		errors.Is(err, ErrNoData) ||
 		errors.Is(err, ErrKeyNotFound) ||
 		errors.Is(err, ErrPayloadTooLarge)
