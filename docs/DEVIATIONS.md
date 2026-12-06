@@ -24,6 +24,7 @@ a reference C binary is listed below and verified by a dedicated test in
 | ID | Summary | Reason | Verifying Test |
 |---|---|---|---|
 | `BGPQ4-1` | Juniper `-M` `\n` escape sequence | Upstream `bgpq4` `main.c` checks `*(mc + 1) == '\n'` instead of `'n'`, rejecting valid `\n` escapes in `-M`. `bgpsieve` interprets `\n`, `\r`, `\t`, and `\\` consistently across all personalities. | `TestIntentionalBgpq4Deviations/juniper_match_newline_escape` |
+| `BGPQ4-2` | Arista AS-path generation (`-e -f`, `-e -G`) | Upstream `bgpq4` turns on prefix-list sequence numbers for `-e` and then refuses them outside prefix-list mode, so every Arista AS-path request fails. `bgpsieve` adds sequence numbers for Arista only in prefix modes; an explicit `-s` with an AS-path mode is still rejected. | `TestIntentionalBgpq4Deviations/arista_as_path_without_sequence` |
 
 ## Deviations from Debian Stable `bgpq4` 1.12 (targeting `1.17`)
 

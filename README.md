@@ -180,7 +180,7 @@ curl -sS -X POST http://localhost:8080/v1/generate \
 | --- | :---: | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Cisco IOS | *(default)* | `cisco` | Yes | Yes (IPv4) | - | Yes | Yes | - | - | - |
 | Cisco IOS XR | `-X` | `cisco-xr` | Yes | - | - | Yes | Yes | - | - | - |
-| Arista EOS | `-e` | `arista` | Yes | Yes (IPv4) | - | - | - | - | - | - |
+| Arista EOS | `-e` | `arista` | Yes | Yes (IPv4) | - | Yes | Yes | - | - | - |
 | Juniper JunOS | `-J` | `juniper` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | JSON | `-j` | `json` | Yes | - | - | Yes | - | Yes | - | Yes |
 | BIRD | `-b` | `bird` | Yes | - | - | Yes | - | Yes | - | - |
