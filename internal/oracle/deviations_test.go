@@ -30,6 +30,21 @@ func TestIntentionalBgpq4Deviations(t *testing.T) {
 			t.Fatalf("Go bgpq4 -M \\n failed: code=%d err=%q out=%q", goCode, goErr, goOut)
 		}
 	})
+
+	// BGPQ4-2: upstream bgpq4 turns on prefix-list sequence numbers for -e and
+	// then refuses them in AS-path modes, so -e -f and -e -G always fail.
+	// bgpsieve numbers Arista entries only in prefix modes.
+	t.Run("arista_as_path_without_sequence", func(t *testing.T) {
+
+		t.Parallel()
+
+		for _, mode := range []string{"-f", "-G"} {
+			goOut, goErr, goCode := runCLI(t, goBgpq4, []string{"-h", srv.Addr(), "-e", mode, "100", "AS-BASIC"}, nil)
+			if goCode != 0 || !strings.Contains(goOut, "ip as-path access-list NN permit") {
+				t.Errorf("Go bgpq4 -e %s failed: code=%d err=%q out=%q", mode, goCode, goErr, goOut)
+			}
+		}
+	})
 }
 
 // TestDocumentedDeviationsHaveTests parses docs/DEVIATIONS.md and verifies that

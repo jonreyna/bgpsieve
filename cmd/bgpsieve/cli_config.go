@@ -353,7 +353,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 			ASNumber:            asNum,
 			ASWidthSet:          set.IsSet('W'),
 			ASDot:               *asdot,
-			Sequence:            *sequence || vendor == bgpsieve.VendorArista,
+			Sequence:            sequenceFor(vendor, gen, *sequence),
 			Match:               tail.match,
 			CustomFormat:        *customFmt,
 			Aggregate:           *aggCount > 0,
@@ -379,6 +379,13 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 	}
 
 	return cfg, nil
+}
+
+// sequenceFor reports whether to emit sequence numbers. Arista EOS prefix
+// modes always get them, as with bgpq4's -e, but AS-path modes have none, so
+// forcing them there would fail validation. An explicit -s is kept as asked.
+func sequenceFor(vendor bgpsieve.Vendor, gen bgpsieve.Generation, requested bool) bool {
+	return requested || (vendor == bgpsieve.VendorArista && gen.IsPrefixMode())
 }
 
 func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, error) {
@@ -511,7 +518,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 			Stoplist:            tail.stoplist,
 			ASNumber:            asNum,
 			ASWidthSet:          set.IsSet('W'),
-			Sequence:            *sequence || vendor == bgpsieve.VendorArista,
+			Sequence:            sequenceFor(vendor, gen, *sequence),
 			Match:               tail.match,
 			CustomFormat:        *customFmt,
 			Aggregate:           *aggCount > 0,

@@ -141,7 +141,8 @@ func bgpq4CoreCases() []oracleCase {
 		{name: "err_f_zero", args: []string{"-f", "0", "AS100"}, expectFail: true},
 		{name: "err_H_zero", args: []string{"-J", "-H", "0", "AS100"}, expectFail: true},
 		{name: "err_arista_eacl_v6", args: []string{"-eE6", "2001:db8::/32"}, expectFail: true},
-		{name: "err_arista_aspath", args: []string{"-ef", "100", "AS100"}, expectFail: true},
+		// Arista -ef fails in C bgpq4 but works in bgpsieve: deviation BGPQ4-2,
+		// verified in deviations_test.go.
 	}
 }
 
