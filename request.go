@@ -488,6 +488,7 @@ func (r *Request) FormatOptions() *format.Options {
 		EscapeJSONSlash:        r.EscapeJSONSlash,
 		NokiaOASPathOmitCommit: r.NokiaOASPathOmitCommit,
 		NoDelete:               r.NoDelete,
+		Bgpq4Format:            r.Compat == CompatBgpq4,
 	}
 }
 
