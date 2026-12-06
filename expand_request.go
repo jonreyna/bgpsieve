@@ -43,4 +43,10 @@ type ExpandRequest struct {
 	UseAQuery bool
 	// UseServerExclude enables IRRd 4.4's server-side !e set exclusion when supported.
 	UseServerExclude bool
+	// RequireOrigins forces per-AS route queries instead of IRRd !a shortcuts so
+	// every expanded prefix keeps its originating ASN(s) in [RawResult.Origins].
+	RequireOrigins bool
+	// ResolveUnknownOrigins queries IRRd via !r<prefix>,o for static or
+	// route-set prefixes whose origin ASNs are otherwise unknown.
+	ResolveUnknownOrigins bool
 }

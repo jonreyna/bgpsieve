@@ -74,4 +74,11 @@ type Query struct {
 	// transparently to client-side BFS if the server returns
 	// [irrd.ErrExcludeUnsupported].
 	UseServerExclude bool
+	// RequireOrigins disables the !a4/!a6 fast shortcut so every AS-SET prefix
+	// is fetched via per-AS !gas/!6as queries and recorded in [RawResult.Origins].
+	RequireOrigins bool
+	// ResolveUnknownOrigins queries IRRd via !r<prefix>,o for prefixes that have
+	// no known origin ASN (such as static prefixes or route-set members) and
+	// populates [RawResult.Origins] with any discovered origins.
+	ResolveUnknownOrigins bool
 }

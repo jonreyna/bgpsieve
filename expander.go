@@ -63,6 +63,8 @@ func NewExpander(q irrd.Querier) Expander {
 			MaxASNs:                  req.MaxASNs,
 			UseAQuery:                req.UseAQuery,
 			UseServerExclude:         req.UseServerExclude,
+			RequireOrigins:           req.RequireOrigins,
+			ResolveUnknownOrigins:    req.ResolveUnknownOrigins,
 		})
 	})
 }

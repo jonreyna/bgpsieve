@@ -114,7 +114,7 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|o=%s|x=%s",
+	fmt.Fprintf(&b, "v2|b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|ro=%t|ru=%t|o=%s|x=%s",
 		backend,
 		strings.Join(sources, ","),
 		af,
@@ -127,6 +127,8 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 		req.MaxDepth,
 		req.MaxASNs,
 		req.MaxExpandedRangePrefixes,
+		req.RequireOrigins,
+		req.ResolveUnknownOrigins,
 		strings.Join(objects, ","),
 		strings.Join(stoplist, ","),
 	)
