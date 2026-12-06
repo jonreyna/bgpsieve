@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jonreyna/bgpsieve/docs"
+	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/webui"
 )
 
@@ -34,6 +36,9 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 				"/static/app.js",
 				"/static/styles.css",
 				"refresh-status-btn",
+				"status-rpki",
+				"rpki-options",
+				"fail_on_missing",
 			},
 		},
 		{
@@ -149,5 +154,45 @@ func TestWebUINoBackgroundPolling(t *testing.T) {
 				t.Errorf("asset %s contains forbidden background polling API %q", asset, forbidden)
 			}
 		}
+	}
+}
+
+// TestWebUICommandPreviewCoversEveryGeneration fails when a vendor offers a
+// generation mode that app.js has no case for, because the CLI preview would
+// then leave out the mode's flag and show the command for a prefix-list.
+func TestWebUICommandPreviewCoversEveryGeneration(t *testing.T) {
+
+	t.Parallel()
+
+	h := webui.NewHandler(docs.OpenAPISpec)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.js", http.NoBody)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /static/app.js status = %d, want 200", rec.Code)
+	}
+
+	appJS := rec.Body.String()
+
+	var gens []format.Generation
+	for _, spec := range format.DefaultRegistry().List() {
+		for _, g := range spec.SupportedGenerations {
+			// prefix-list is the CLI default and needs no flag.
+			if g != format.GenPrefixList && !slices.Contains(gens, g) {
+				gens = append(gens, g)
+			}
+		}
+	}
+
+	for _, g := range gens {
+		t.Run(string(g), func(t *testing.T) {
+
+			t.Parallel()
+
+			if want := `case "` + string(g) + `":`; !strings.Contains(appJS, want) {
+				t.Errorf("app.js generationFlags has no %s", want)
+			}
+		})
 	}
 }
