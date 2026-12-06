@@ -69,7 +69,10 @@ func formatNokia(w io.Writer, res *Result, opts *Options) error {
 
 func writeNokiaPrefixList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("configure router policy-options\nbegin\nno prefix-list %q\n", o.Name)
+	ew.writeString("configure router policy-options\nbegin\n")
+	if !o.NoDelete {
+		ew.printf("no prefix-list %q\n", o.Name)
+	}
 	ew.printf("prefix-list %q\n", o.Name)
 
 	tree := res.primaryTree(o.IPv6)
@@ -100,7 +103,10 @@ func writeNokiaIPPrefixList(ew *errWriter, res *Result, o *Options) {
 		afProto = "ipv6"
 	}
 
-	ew.printf("configure filter match-list\nno %s-prefix-list %q\n", afProto, o.Name)
+	ew.writeString("configure filter match-list\n")
+	if !o.NoDelete {
+		ew.printf("no %s-prefix-list %q\n", afProto, o.Name)
+	}
 	ew.printf("%s-prefix-list %q create\n", afProto, o.Name)
 
 	tree := res.primaryTree(o.IPv6)
@@ -117,7 +123,10 @@ func writeNokiaIPPrefixList(ew *errWriter, res *Result, o *Options) {
 
 func writeNokiaASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("configure router policy-options\nbegin\nno as-path-group %q\n", o.Name)
+	ew.writeString("configure router policy-options\nbegin\n")
+	if !o.NoDelete {
+		ew.printf("no as-path-group %q\n", o.Name)
+	}
 	ew.printf("as-path-group %q\n", o.Name)
 
 	width := effectiveASWidth(o, nokiaDefaultASPathWidth)
@@ -151,7 +160,10 @@ func writeNokiaASPath(ew *errWriter, res *Result, o *Options) {
 
 func writeNokiaOASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("configure router policy-options\nbegin\nno as-path-group %q\n", o.Name)
+	ew.writeString("configure router policy-options\nbegin\n")
+	if !o.NoDelete {
+		ew.printf("no as-path-group %q\n", o.Name)
+	}
 	ew.printf("as-path-group %q\n", o.Name)
 
 	width := effectiveASWidth(o, nokiaDefaultOASPathWidth)

@@ -52,6 +52,10 @@ type Options struct {
 	// NokiaOASPathOmitCommit omits the trailing "exit\ncommit\n" lines in Nokia
 	// SR OS classic [GenOASPath] output for legacy C bgpq3 parity.
 	NokiaOASPathOmitCommit bool
+	// NoDelete omits leading deletion or replace statements (such as
+	// "no ip prefix-list", "undo ip ip-prefix", "delete prefix-list", or
+	// Juniper "replace:") when supported by the vendor formatter.
+	NoDelete bool
 }
 
 // UnescapeMatch interprets bgpq3's -M escape sequences (\n, \r, \t, \\) and

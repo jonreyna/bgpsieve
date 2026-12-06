@@ -366,6 +366,9 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 	case errors.Is(err, ErrAdminDisabled):
 		writeProblem(w, http.StatusNotFound, "not_found", "administrative endpoint is disabled")
 
+	case errors.Is(err, bgpsieve.ErrObjectMissing):
+		writeProblem(w, http.StatusNotFound, "not_found", err.Error())
+
 	case errors.Is(err, ErrUnauthorized):
 		w.Header().Set("WWW-Authenticate", `Bearer realm="bgpsieved"`)
 		writeProblem(w, http.StatusUnauthorized, "unauthorized", "valid admin bearer token required")

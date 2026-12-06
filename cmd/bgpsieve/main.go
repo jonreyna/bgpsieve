@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -56,9 +57,24 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return 1
 	}
 
-	if err := cfg.request.Validate(reg); err != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
-		return 1
+	if valErr := cfg.request.Validate(reg); valErr != nil {
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
+		return exitCodeError
+	}
+
+	var prevBytes []byte
+	if cfg.previousFile != "" {
+		prevBytes, err = os.ReadFile(cfg.previousFile)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "bgpsieve: read --previous %q: %v\n", cfg.previousFile, err)
+			return exitCodeError
+		}
+	}
+
+	if cfg.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.timeout)
+		defer cancel()
 	}
 
 	pool := irrd.NewPool(&irrd.PoolConfig{
@@ -81,27 +97,66 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 
 	gen := bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
+	return executeGenerate(ctx, cfg, gen, prevBytes, stdout, stderr)
+}
+
+func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prevBytes []byte, stdout, stderr io.Writer) int {
+
+	if cfg.previousFile == "" {
+		return executeStreaming(ctx, cfg, gen, stdout, stderr)
+	}
+
+	return executeWithPrevious(ctx, cfg, gen, prevBytes, stdout, stderr)
+}
+
+func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) int {
 
 	bw := bufio.NewWriterSize(stdout, 64*1024)
 	if _, err := gen.Generate(ctx, &cfg.request, bw); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
-			return 0
+			return exitCodeOK
 		}
 
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
-		return 1
+		return exitCodeForError(cfg.compat, err)
 	}
 
 	if err := bw.Flush(); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
-			return 0
+			return exitCodeOK
 		}
 
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: write output: %v\n", err)
-		return 1
+		return exitCodeError
 	}
 
-	return 0
+	return exitCodeOK
+}
+
+func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prevBytes []byte, stdout, stderr io.Writer) int {
+
+	var buf bytes.Buffer
+	if _, err := gen.Generate(ctx, &cfg.request, &buf); err != nil {
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
+		return exitCodeForError(cfg.compat, err)
+	}
+
+	if _, err := stdout.Write(buf.Bytes()); err != nil {
+		if errors.Is(err, syscall.EPIPE) {
+			return exitCodeOK
+		}
+
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: write output: %v\n", err)
+		return exitCodeError
+	}
+
+	changed, added, removed := diffOutput(prevBytes, buf.Bytes())
+	_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +%d -%d lines\n", cfg.previousFile, added, removed)
+	if changed {
+		return exitCodeChanged
+	}
+
+	return exitCodeOK
 }
 
 func buildRegistry(templateDir string) (*format.Registry, error) {
@@ -182,11 +237,24 @@ bgpsieve extensions:
   --compat MODE        select CLI personality: native, bgpq3, or bgpq4 (env: BGPSIEVE_COMPAT)
   --hyper              hyper-aggregation (supernets only, available in all modes)
   --strip-bogons       strip bogon/martian prefixes
+  --fail-on-missing    fail when an IRR object is missing or expands to zero entries
   --max-prefixes N     fail if emitted prefix count exceeds N
+  --max-asns N         fail if expanded ASN count exceeds N
+  --timeout DURATION   overall command deadline (for example, 30s)
+  --no-delete          omit leading deletion or replace statement
+  --previous FILE      compare output with FILE, report +added/-removed lines, exit 3 if changed
   --template-dir DIR   load startup *.tmpl vendor plugins from DIR
   --vendor NAME        select vendor by name (for example, arista, mikrotik7, template:custom)
   --help               display this usage summary
   --version            display version and attribution
+
+Exit codes (native mode):
+  0  success (or output unchanged with --previous)
+  1  usage, flag, validation, or general error
+  2  IRR server unreachable, network error, or --timeout exceeded
+  3  output changed compared to --previous FILE
+  4  IRR object missing or empty (--fail-on-missing)
+  5  safety cap exceeded (--max-prefixes, --max-asns, or range/payload limit)
 
 bgpsieve version %s
 Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)

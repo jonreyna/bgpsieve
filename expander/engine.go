@@ -507,6 +507,7 @@ func (s *expandState) tryExpandASSetsViaAQuery() (bool, error) {
 
 	seen := make(map[string]struct{}, len(s.asSets))
 	var cmds []string
+	var cmdNames []string
 	for _, item := range s.asSets {
 		upper := strings.ToUpper(item.name)
 		if _, dup := seen[upper]; dup {
@@ -516,10 +517,12 @@ func (s *expandState) tryExpandASSetsViaAQuery() (bool, error) {
 		seen[upper] = struct{}{}
 		if s.includeV4 {
 			cmds = append(cmds, "!a4"+item.name)
+			cmdNames = append(cmdNames, item.name)
 		}
 
 		if s.includeV6 {
 			cmds = append(cmds, "!a6"+item.name)
+			cmdNames = append(cmdNames, item.name)
 		}
 	}
 
@@ -533,6 +536,10 @@ func (s *expandState) tryExpandASSetsViaAQuery() (bool, error) {
 	}
 
 	for i, resp := range aResps {
+		if resp.Code == 'D' {
+			s.recordMissing(cmdNames[i])
+		}
+
 		if err := s.processAQueryResponse(cmds[i], resp); err != nil {
 			return false, err
 		}
@@ -583,6 +590,10 @@ func (s *expandState) expandASSetsFast(excludes []string) error {
 		}
 
 		for i, resp := range resps {
+			if resp.Code == 'D' {
+				s.recordMissing(grp.names[i])
+			}
+
 			if err := s.processFastASSetResponse(cmds[i], resp); err != nil {
 				return err
 			}
@@ -690,6 +701,10 @@ func (s *expandState) queryBFSWave(sources, names []string, depth int, visited m
 	}
 
 	for i, resp := range resps {
+		if depth == 0 && resp.Code == 'D' {
+			s.recordMissing(names[i])
+		}
+
 		if err := s.processBFSResponse(cmds[i], resp, depth, visited, nextWave); err != nil {
 			return err
 		}
@@ -780,6 +795,10 @@ func (s *expandState) expandRouteSets() error {
 		}
 
 		for i, resp := range resps {
+			if resp.Code == 'D' {
+				s.recordMissing(grp.names[i])
+			}
+
 			if err := s.processPrefixResponse(cmds[i], resp); err != nil {
 				return err
 			}
@@ -787,6 +806,12 @@ func (s *expandState) expandRouteSets() error {
 	}
 
 	return nil
+}
+
+func (s *expandState) recordMissing(name string) {
+	if !slices.Contains(s.res.MissingObjects, name) {
+		s.res.MissingObjects = append(s.res.MissingObjects, name)
+	}
 }
 
 func (s *expandState) processPrefixResponse(cmd string, resp irrd.Response) error {
