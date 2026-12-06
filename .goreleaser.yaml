@@ -14,6 +14,7 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+      - -buildvcs=false
     ldflags:
       - -s -w -X main.version={{.Version}}
     goos:
@@ -23,9 +24,6 @@ builds:
     goarch:
       - amd64
       - arm64
-    ignore:
-      - goos: freebsd
-        goarch: arm64
 
   - id: bgpsieved
     main: ./cmd/bgpsieved
@@ -34,6 +32,7 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+      - -buildvcs=false
     ldflags:
       - -s -w -X main.version={{.Version}}
     goos:
@@ -43,9 +42,6 @@ builds:
     goarch:
       - amd64
       - arm64
-    ignore:
-      - goos: freebsd
-        goarch: arm64
 
 archives:
   - id: default
@@ -56,11 +52,83 @@ archives:
       - LICENSE
       - NOTICE
       - README.md
+      - CHANGELOG.md
+      - docs/DEVIATIONS.md
+      - docs/man/bgpsieve.1
+      - docs/man/bgpsieved.1
       - configs/bgpsieved.example.yaml
+
+nfpms:
+  - id: bgpsieve
+    package_name: bgpsieve
+    builds:
+      - bgpsieve
+    homepage: https://bgpsieve.jonreyna.dev
+    maintainer: Jon Reyna <jon@jonreyna.dev>
+    description: Drop-in bgpq3 and bgpq4 compatible BGP routing policy filter generator
+    license: BSD-2-Clause
+    formats:
+      - deb
+      - rpm
+      - apk
+    bindir: /usr/bin
+    contents:
+      - src: docs/man/bgpsieve.1
+        dst: /usr/share/man/man1/bgpsieve.1
+      - src: LICENSE
+        dst: /usr/share/doc/bgpsieve/LICENSE
+      - src: NOTICE
+        dst: /usr/share/doc/bgpsieve/NOTICE
+      - src: docs/DEVIATIONS.md
+        dst: /usr/share/doc/bgpsieve/DEVIATIONS.md
+      # Optional compatibility symlinks live outside PATH so bgpsieve coexists
+      # cleanly with system bgpq3 or bgpq4 packages until explicitly opted in.
+      - src: /usr/bin/bgpsieve
+        dst: /usr/lib/bgpsieve/compat/bgpq3
+        type: symlink
+      - src: /usr/bin/bgpsieve
+        dst: /usr/lib/bgpsieve/compat/bgpq4
+        type: symlink
+
+  - id: bgpsieved
+    package_name: bgpsieved
+    builds:
+      - bgpsieved
+    homepage: https://bgpsieve.jonreyna.dev
+    maintainer: Jon Reyna <jon@jonreyna.dev>
+    description: HTTP service and Web UI for generating BGP routing policy filters from IRR data
+    license: BSD-2-Clause
+    formats:
+      - deb
+      - rpm
+      - apk
+    bindir: /usr/bin
+    contents:
+      - src: docs/man/bgpsieved.1
+        dst: /usr/share/man/man1/bgpsieved.1
+      - src: configs/bgpsieved.example.yaml
+        dst: /etc/bgpsieved/bgpsieved.example.yaml
+        type: config|noreplace
+      - src: LICENSE
+        dst: /usr/share/doc/bgpsieved/LICENSE
+      - src: NOTICE
+        dst: /usr/share/doc/bgpsieved/NOTICE
 
 checksum:
   name_template: "checksums.txt"
   algorithm: sha256
+
+signs:
+  - cmd: cosign
+    certificate: "${artifact}.pem"
+    args:
+      - sign-blob
+      - "--output-certificate=${certificate}"
+      - "--output-signature=${signature}"
+      - "${artifact}"
+      - "--yes"
+    artifacts: checksum
+    output: true
 
 sboms:
   - artifacts: archive
@@ -79,8 +147,9 @@ release:
   header: |
     ## bgpsieve {{ .Tag }}
 
-    Idiomatic Go BGP routing policy filter generator, library, CLI, and HTTP service
-    derived from and drop-in compatible with `bgpq3` by Alexandre Snarskii (`snar@snar.spb.ru`, 2007-2026).
+    Go BGP routing policy filter generator, library, CLI, and HTTP service
+    derived from `bgpq3` by Alexandre Snarskii (`snar@snar.spb.ru`, 2007-2026)
+    with full `bgpq3` and `bgpq4` compatibility.
   footer: |
     {{- if .PreviousTag }}
     **Full Changelog**: https://github.com/jonreyna/bgpsieve/compare/{{ .PreviousTag }}...{{ .Tag }}
