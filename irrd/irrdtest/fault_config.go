@@ -25,4 +25,10 @@ type FaultConfig struct {
 	// RejectSources maps a normalized source list (such as "BOGUS") to an error
 	// message returned as "F <msg>\n" in response to !s<sources>.
 	RejectSources map[string]string
+	// DisableAQuery makes the mock server reject !a queries with
+	// "F Unrecognised command: a\n", simulating pre-IRRd-4 servers.
+	DisableAQuery bool
+	// DisableEQuery makes the mock server reject !e exclusion commands with
+	// "F Unrecognised command: e\n", simulating pre-IRRd-4.4 servers.
+	DisableEQuery bool
 }

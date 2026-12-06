@@ -57,7 +57,7 @@ func formatOpenBGPD(w io.Writer, res *Result, opts *Options) error {
 	case GenASSet:
 		writeOpenBGPDASSet(ew, res, &o)
 
-	case GenRouteFilterList:
+	case GenRouteFilterList, GenASList:
 		return fmt.Errorf("%w: OpenBGPD does not support %q", ErrUnsupportedGeneration, o.Generation)
 
 	default:

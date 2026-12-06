@@ -142,6 +142,7 @@ func LoadTemplateFile(path string) (VendorSpec, error) {
 			GenASPath,
 			GenOASPath,
 			GenASSet,
+			GenASList,
 		},
 		SupportsMixedAF:     true,
 		SupportsAggregation: generationFlags(GenPrefixList, GenEACL, GenRouteFilterList),

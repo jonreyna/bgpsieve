@@ -93,10 +93,11 @@ func (p *Pool) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response, e
 		}
 
 		responses, queryErr := pc.client.QueryBatch(ctx, &BatchRequest{
-			Backend:    backend,
-			Addr:       normAddr,
-			Commands:   req.Commands,
-			Sequential: req.Sequential,
+			Backend:     backend,
+			Addr:        normAddr,
+			ExcludeSets: req.ExcludeSets,
+			Commands:    req.Commands,
+			Sequential:  req.Sequential,
 		})
 
 		if queryErr != nil {
@@ -128,6 +129,7 @@ func isRetryableStaleConnErr(err error) bool {
 		!errors.Is(err, context.DeadlineExceeded) &&
 		!errors.Is(err, ErrInvalidSource) &&
 		!errors.Is(err, ErrInvalidCommand) &&
+		!errors.Is(err, ErrExcludeUnsupported) &&
 		!errors.Is(err, ErrPayloadTooLarge) &&
 		!errors.Is(err, ErrMalformedReply)
 }

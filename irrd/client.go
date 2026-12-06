@@ -83,7 +83,45 @@ func (c *Client) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response,
 		window = 1
 	}
 
+	if len(req.ExcludeSets) > 0 {
+		return executeWithExcludeSets(ctx, p, req.ExcludeSets, req.Commands, window)
+	}
+
 	return p.ExecuteWithWindow(ctx, req.Commands, window)
+}
+
+func executeWithExcludeSets(ctx context.Context, p *Pipeline, excludeSets, commands []string, window int) ([]Response, error) {
+
+	canonExcludes, err := CanonicalExcludeSets(excludeSets)
+	if err != nil {
+		return nil, err
+	}
+
+	if canonExcludes == "" {
+		return p.ExecuteWithWindow(ctx, commands, window)
+	}
+
+	setResp, err := p.ExecuteWithWindow(ctx, []string{"!e" + canonExcludes}, 1)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(setResp) != 1 || setResp[0].Code != 'C' {
+		msg := ""
+		if len(setResp) == 1 {
+			msg = setResp[0].Message
+		}
+
+		return nil, fmt.Errorf("%w: %s", ErrExcludeUnsupported, msg)
+	}
+
+	resps, execErr := p.ExecuteWithWindow(ctx, commands, window)
+	clearResp, clearErr := p.ExecuteWithWindow(ctx, []string{"!e"}, 1)
+	if clearErr != nil || len(clearResp) != 1 || clearResp[0].Code != 'C' {
+		p.markBroken()
+	}
+
+	return resps, execErr
 }
 
 // Broken reports whether the underlying connection experienced a transport or

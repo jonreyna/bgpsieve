@@ -24,4 +24,14 @@ const (
 	VendorNokiaMD Vendor = "nokia-md"
 	// VendorHuawei selects Huawei VRP syntax (-U).
 	VendorHuawei Vendor = "huawei"
+	// VendorHuaweiXPL selects Huawei XPL syntax (-u, bgpq4).
+	VendorHuaweiXPL Vendor = "huawei-xpl"
+	// VendorArista selects Arista EOS syntax (-e, bgpq4).
+	VendorArista Vendor = "arista"
+	// VendorMikroTik6 selects MikroTik RouterOS v6 syntax (-K, bgpq4).
+	VendorMikroTik6 Vendor = "mikrotik6"
+	// VendorMikroTik7 selects MikroTik RouterOS v7 syntax (-K7, bgpq4).
+	VendorMikroTik7 Vendor = "mikrotik7"
+	// VendorNokiaSRL selects Nokia SR Linux syntax (-n2, bgpq4).
+	VendorNokiaSRL Vendor = "nokia-srl"
 )

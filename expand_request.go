@@ -39,4 +39,8 @@ type ExpandRequest struct {
 	MaxExpandedRangePrefixes int
 	// MaxASNs caps the number of distinct ASNs collected before route queries.
 	MaxASNs int
+	// UseAQuery enables IRRd 4's !a4/!a6 fast prefix expansion when supported.
+	UseAQuery bool
+	// UseServerExclude enables IRRd 4.4's server-side !e set exclusion when supported.
+	UseServerExclude bool
 }

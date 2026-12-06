@@ -26,4 +26,14 @@ const (
 	VendorNokiaMD = format.VendorNokiaMD
 	// VendorHuawei selects Huawei VRP syntax (-U).
 	VendorHuawei = format.VendorHuawei
+	// VendorHuaweiXPL selects Huawei XPL syntax (-u, bgpq4).
+	VendorHuaweiXPL = format.VendorHuaweiXPL
+	// VendorArista selects Arista EOS syntax (-e, bgpq4).
+	VendorArista = format.VendorArista
+	// VendorMikroTik6 selects MikroTik RouterOS v6 syntax (-K, bgpq4).
+	VendorMikroTik6 = format.VendorMikroTik6
+	// VendorMikroTik7 selects MikroTik RouterOS v7 syntax (-K7, bgpq4).
+	VendorMikroTik7 = format.VendorMikroTik7
+	// VendorNokiaSRL selects Nokia SR Linux syntax (-n2, bgpq4).
+	VendorNokiaSRL = format.VendorNokiaSRL
 )

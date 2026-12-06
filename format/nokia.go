@@ -57,7 +57,7 @@ func formatNokia(w io.Writer, res *Result, opts *Options) error {
 	case GenOASPath:
 		writeNokiaOASPath(ew, res, &o)
 
-	case GenRouteFilterList, GenASSet:
+	case GenRouteFilterList, GenASSet, GenASList:
 		return fmt.Errorf("%w: Nokia SR OS classic does not support %q", ErrUnsupportedGeneration, o.Generation)
 
 	default:

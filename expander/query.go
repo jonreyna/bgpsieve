@@ -64,4 +64,14 @@ type Query struct {
 	// MaxASNs caps the total number of distinct ASNs retained during expansion,
 	// returning [ErrTooManyASNs] if exceeded. Zero disables the cap.
 	MaxASNs int
+	// UseAQuery enables IRRd 4's !a4/!a6 single-round-trip AS-SET prefix
+	// expansion when supported by the server (matching bgpq4). Falls back
+	// transparently to !i plus !gas/!6as when unsupported or when per-AS
+	// expansion is required.
+	UseAQuery bool
+	// UseServerExclude enables IRRd 4.4's server-side !e set exclusion for
+	// stoplists containing only set names when MaxDepth is zero. Falls back
+	// transparently to client-side BFS if the server returns
+	// [irrd.ErrExcludeUnsupported].
+	UseServerExclude bool
 }

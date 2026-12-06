@@ -11,6 +11,10 @@ type BatchRequest struct {
 	// Sources is the ordered list of IRR database sources (sent via !s<sources>).
 	// When empty, the server's default source set is queried.
 	Sources []string
+	// ExcludeSets lists IRR set names to exclude server-side via IRRd 4's !e
+	// command for the duration of this batch. Exclusions are cleared before the
+	// connection is returned to a [Pool] or reused.
+	ExcludeSets []string
 	// Commands is the ordered sequence of IRRd commands (without trailing newlines),
 	// such as "!iAS-ELTEL,1" or "!gas20597".
 	Commands []string

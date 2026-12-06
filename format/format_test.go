@@ -727,8 +727,8 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	reg := format.DefaultRegistry()
 	list := reg.List()
-	if len(list) != 10 {
-		t.Fatalf("DefaultRegistry has %d vendors, want 10", len(list))
+	if len(list) != 15 {
+		t.Fatalf("DefaultRegistry has %d vendors, want 15", len(list))
 	}
 
 	// Verify sorted order and capability helpers.
@@ -744,7 +744,9 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 	}
 
 	if !juniper.SupportsGeneration(format.GenRouteFilterList) ||
+		!juniper.SupportsGeneration(format.GenASList) ||
 		juniper.DefaultASWidth(format.GenASSet) != 7 ||
+		juniper.DefaultASWidth(format.GenASList) != 8 ||
 		juniper.SupportsAggregationFor(format.GenPrefixList) ||
 		!juniper.SupportsAggregationFor(format.GenEACL) ||
 		!juniper.SupportsRefineFor(format.GenRouteFilterList) {

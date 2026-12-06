@@ -83,6 +83,12 @@ type Request struct {
 	// NokiaOASPathOmitCommit omits trailing "exit\ncommit\n" in Nokia SR OS
 	// classic [GenOASPath] output for legacy C bgpq3 parity.
 	NokiaOASPathOmitCommit bool
+	// UseAQuery enables IRRd 4's !a4/!a6 fast prefix expansion when supported
+	// (used by bgpq4 compatibility mode).
+	UseAQuery bool
+	// UseServerExclude enables IRRd 4.4's server-side !e set exclusion when
+	// supported, falling back to client-side BFS on older servers.
+	UseServerExclude bool
 }
 
 // Validate checks r against vendor capabilities in reg (defaulting to
@@ -370,11 +376,15 @@ func (r *Request) validateASNOptions(spec *format.VendorSpec, vendor Vendor, gen
 		return &ValidationError{Field: "as_number", Reason: "outbound AS-path (-G) requires an ASN >= 1"}
 	}
 
+	if gen == GenASList && r.ASNumber == 0 {
+		return &ValidationError{Field: "as_number", Reason: "origin AS-list (-H) requires an ASN >= 1"}
+	}
+
 	if r.ValidateASNs && !gen.IsASNMode() {
 		return &ValidationError{Field: "validate_asns", Reason: "ASN validation (-w) is valid only for AS-path or AS-set modes"}
 	}
 
-	if (gen == GenASPath || gen == GenOASPath) && af == IPv6 && !r.ValidateASNs {
+	if (gen == GenASPath || gen == GenOASPath || gen == GenASList) && af == IPv6 && !r.ValidateASNs {
 		return &ValidationError{Field: "address_family", Reason: "IPv6 (-6) with AS-path generation requires ASN validation (-w)"}
 	}
 
@@ -410,6 +420,8 @@ func (r *Request) ExpandRequest() *ExpandRequest {
 		ParseOptions:             r.ParseOptions,
 		MaxExpandedRangePrefixes: r.MaxExpandedRangePrefixes,
 		MaxASNs:                  r.MaxASNs,
+		UseAQuery:                r.UseAQuery,
+		UseServerExclude:         r.UseServerExclude,
 	}
 }
 

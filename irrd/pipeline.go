@@ -71,6 +71,12 @@ func (p *Pipeline) Broken() bool {
 	return p.broken
 }
 
+func (p *Pipeline) markBroken() {
+	p.mu.Lock()
+	p.broken = true
+	p.mu.Unlock()
+}
+
 // Execute runs commands using the pipeline's configured window depth.
 func (p *Pipeline) Execute(ctx context.Context, commands []string) ([]Response, error) {
 	return p.ExecuteWithWindow(ctx, commands, p.window)

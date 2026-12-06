@@ -13,6 +13,7 @@ const (
 	juniperDefaultASPathWidth  = 8
 	juniperDefaultOASPathWidth = 8
 	juniperDefaultASSetWidth   = 7
+	juniperDefaultASListWidth  = 8
 )
 
 func juniperSpec() VendorSpec {
@@ -27,11 +28,13 @@ func juniperSpec() VendorSpec {
 			GenASPath,
 			GenOASPath,
 			GenASSet,
+			GenASList,
 		},
 		DefaultASWidths: asWidthDefaults(
 			widthDefault{GenASPath, juniperDefaultASPathWidth},
 			widthDefault{GenOASPath, juniperDefaultOASPathWidth},
 			widthDefault{GenASSet, juniperDefaultASSetWidth},
+			widthDefault{GenASList, juniperDefaultASListWidth},
 		),
 		SupportsMixedAF:     true,
 		SupportsAggregation: generationFlags(GenEACL, GenRouteFilterList),
@@ -70,6 +73,9 @@ func formatJuniper(w io.Writer, res *Result, opts *Options) error {
 
 	case GenASSet:
 		writeJuniperASList(ew, res, &o)
+
+	case GenASList:
+		writeJuniperOriginASList(ew, res, &o)
 
 	default:
 		return fmt.Errorf("%w: Juniper does not support %q", ErrUnsupportedGeneration, o.Generation)
@@ -336,6 +342,47 @@ func finishJuniperASList(ew *errWriter, nc, lineNo int, replacement asn.ASN) {
 			ew.printf("  /* generated as-list is empty, using replacement from -a %d */\n", replacement)
 			ew.printf("  as-list aNone members %d;\n", replacement)
 		}
+	}
+
+	ew.writeString(" }\n}\n")
+}
+
+func writeJuniperOriginASList(ew *errWriter, res *Result, o *Options) {
+
+	ew.printf("policy-options {\nreplace:\n as-list-group %s {\n", o.Name)
+
+	width := effectiveASWidth(o, juniperDefaultASListWidth)
+	lineNo := 0
+
+	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
+		ew.printf("  as-list a0 members %d;\n", o.ASNumber)
+		lineNo++
+	}
+
+	nc := 0
+	for a := range res.ASNs.All() {
+		if a == o.ASNumber {
+			continue
+		}
+
+		if nc == 0 {
+			ew.printf("  as-list a%d members [", lineNo)
+		}
+
+		if a != 0 {
+			ew.printf(" %d", a)
+		}
+
+		nc++
+		if width > 0 && nc == width {
+			ew.writeString(" ];\n")
+			nc = 0
+			lineNo++
+		}
+	}
+
+	if nc > 0 {
+		ew.writeString(" ];\n")
 	}
 
 	ew.writeString(" }\n}\n")
