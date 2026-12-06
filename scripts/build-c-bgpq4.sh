@@ -76,9 +76,9 @@ cp "${WORK_DIR}/bgpq4" "${OUT_BIN}"
 chmod 0755 "${OUT_BIN}"
 
 VERSION_OUT="$("${OUT_BIN}" -v 2>&1 || true)"
-if [[ "${VERSION_OUT}" != *"bgpq4 version:"* ]]; then
+if [[ "${VERSION_OUT}" != *"bgpq4"* || "${VERSION_OUT}" != *"version:"* ]]; then
     printf 'error: built binary %s did not print expected bgpq4 version banner\n' "${OUT_BIN}" >&2
     exit 1
 fi
 
-printf 'built reference C bgpq4 at %s (%s)\n' "${OUT_BIN}" "${VERSION_OUT}"
+printf 'built reference C bgpq4 at %s\n%s\n' "${OUT_BIN}" "${VERSION_OUT}"
