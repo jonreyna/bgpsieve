@@ -18,6 +18,9 @@ type RawResult struct {
 	V6 *radix.Tree
 	// ASNs contains all expanded 32-bit Autonomous System Numbers.
 	ASNs *asn.Set
+	// Origins maps each expanded prefix to its originating ASNs and provenance
+	// sources. Callers must clone Origins before mutating it.
+	Origins *OriginIndex
 	// IRRdQueries is the total number of individual IRRd wire commands issued.
 	IRRdQueries int
 	// IRRdDuration is the cumulative wall-clock time spent waiting on [irrd.Querier].

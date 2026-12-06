@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
@@ -58,6 +59,7 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	v4 := raw.V4.Clone()
 	v6 := raw.V6.Clone()
 	asns := raw.ASNs.Clone()
+	origins := raw.Origins.Clone()
 
 	stats := ExpansionStats{
 		IRRdQueries:     raw.IRRdQueries,
@@ -69,7 +71,7 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	}
 
 	if o.StripBogons {
-		stats.BogonsStripped = stripTreeBogons(v4) + stripTreeBogons(v6)
+		stats.BogonsStripped = stripTreeBogons(v4, origins) + stripTreeBogons(v6, origins)
 	}
 
 	// Count retained routes before refinement or aggregation can collapse covered
@@ -119,10 +121,11 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	}
 
 	return &Result{
-		V4:    v4,
-		V6:    v6,
-		ASNs:  asns,
-		Stats: stats,
+		V4:      v4,
+		V6:      v6,
+		ASNs:    asns,
+		Origins: origins,
+		Stats:   stats,
 	}, nil
 }
 
@@ -182,12 +185,22 @@ func validateRefineBoundsForAF(af string, maxBits, refineLow, refineHigh uint8) 
 	return nil
 }
 
-func stripTreeBogons(t *radix.Tree) int {
+func stripTreeBogons(t *radix.Tree, origins *expander.OriginIndex) int {
+
 	if t == nil {
 		return 0
 	}
 
-	return t.StripBogons()
+	removed := t.StripBogons()
+	if removed > 0 && origins != nil {
+		for p := range origins.All() {
+			if p.Addr().Is6() == t.IsIPv6() && radix.IsBogon(p) {
+				origins.Delete(p)
+			}
+		}
+	}
+
+	return removed
 }
 
 func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8) {

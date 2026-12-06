@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -357,6 +358,14 @@ func (s *Server) lookupTokens(cmd string, activeSources, excludedSets []string) 
 		return s.expandAQueryLocked(q[3:], q[2] == '6', activeSources, excludedSets)
 	}
 
+	if strings.HasPrefix(q, "!R") && strings.HasSuffix(q, ",O") {
+		if toks, ok := s.lookupDirectLocked(q, activeSources, false); ok {
+			return toks, true
+		}
+
+		return s.lookupRouteOriginsLocked(q[2:len(q)-2], activeSources)
+	}
+
 	if len(excludedSets) > 0 && strings.HasPrefix(q, "!I") && strings.HasSuffix(q, ",1") {
 		setName := q[2 : len(q)-2]
 		if toks, ok := s.expandSetMembersLocked(setName, activeSources, excludedSets); ok {
@@ -403,6 +412,56 @@ func (s *Server) lookupDirectLocked(q string, activeSources []string, shadowBySo
 
 	toks, ok := s.fixtures[fixtureKey{source: "", query: q}]
 	return toks, ok
+}
+
+func (s *Server) lookupRouteOriginsLocked(prefixUpper string, activeSources []string) ([]string, bool) {
+
+	allowedSource := func(src string) bool {
+		if len(activeSources) == 0 {
+			return src == ""
+		}
+
+		if src == "" {
+			return true
+		}
+
+		return slices.Contains(activeSources, src)
+	}
+
+	var origins []string
+	for k, routes := range s.fixtures {
+		if !allowedSource(k.source) {
+			continue
+		}
+
+		var asnNum string
+		switch {
+		case strings.HasPrefix(k.query, "!GAS"):
+			asnNum = k.query[4:]
+
+		case strings.HasPrefix(k.query, "!6AS"):
+			asnNum = k.query[4:]
+
+		default:
+			continue
+		}
+
+		for _, r := range routes {
+			if strings.EqualFold(r, prefixUpper) {
+				tok := "AS" + asnNum
+				if !slices.Contains(origins, tok) {
+					origins = append(origins, tok)
+				}
+			}
+		}
+	}
+
+	if len(origins) == 0 {
+		return nil, false
+	}
+
+	slices.Sort(origins)
+	return origins, true
 }
 
 func (s *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, excludedSets []string) ([]string, bool) {

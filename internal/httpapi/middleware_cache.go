@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/asn"
 	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/radix"
@@ -312,26 +314,43 @@ func computeRawRevision(raw *bgpsieve.RawResult) string {
 
 	h := sha256.New()
 	if raw != nil {
-		if raw.V4 != nil {
-			for e := range raw.V4.Entries() {
-				_, _ = fmt.Fprintf(h, "4:%s\n", e.Prefix)
-			}
-		}
-
-		if raw.V6 != nil {
-			for e := range raw.V6.Entries() {
-				_, _ = fmt.Fprintf(h, "6:%s\n", e.Prefix)
-			}
-		}
-
-		if raw.ASNs != nil {
-			for a := range raw.ASNs.All() {
-				_, _ = fmt.Fprintf(h, "a:%d\n", a)
-			}
-		}
+		writeTreeRevision(h, "4", raw.V4)
+		writeTreeRevision(h, "6", raw.V6)
+		writeASNRevision(h, raw.ASNs)
+		writeOriginRevision(h, raw.Origins)
 	}
 
 	return hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+func writeTreeRevision(w io.Writer, tag string, tree *radix.Tree) {
+	if tree == nil {
+		return
+	}
+
+	for e := range tree.Entries() {
+		_, _ = fmt.Fprintf(w, "%s:%s\n", tag, e.Prefix)
+	}
+}
+
+func writeASNRevision(w io.Writer, set *asn.Set) {
+	if set == nil {
+		return
+	}
+
+	for a := range set.All() {
+		_, _ = fmt.Fprintf(w, "a:%d\n", a)
+	}
+}
+
+func writeOriginRevision(w io.Writer, origins *expander.OriginIndex) {
+	if origins == nil {
+		return
+	}
+
+	for p, info := range origins.All() {
+		_, _ = fmt.Fprintf(w, "o:%s:%t:%v\n", p, info.Unknown, info.ASNs)
+	}
 }
 
 func recordCacheMetric(cache RawCache, cfg *CacheMiddlewareOptions, status CacheStatus, label string) {

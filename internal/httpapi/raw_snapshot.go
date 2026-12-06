@@ -12,13 +12,27 @@ import (
 
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/asn"
+	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
 const (
-	rawSnapshotFormatVersion = 1
+	rawSnapshotFormatVersion = 2
 	defaultMaxSnapshotBytes  = 16 << 20 // 16 MiB decompressed cap
 )
+
+// OriginSnapshot is the JSON-serializable origin record for a single prefix
+// stored inside [RawSnapshot].
+type OriginSnapshot struct {
+	// Prefix is the canonical CIDR prefix.
+	Prefix netip.Prefix `json:"prefix"`
+	// ASNs holds sorted numeric origin ASNs for Prefix.
+	ASNs []uint32 `json:"asns,omitempty"`
+	// Unknown reports whether Prefix was also seen without a known origin ASN.
+	Unknown bool `json:"unknown,omitempty"`
+	// Sources holds sorted provenance labels for Prefix.
+	Sources []string `json:"sources,omitempty"`
+}
 
 // RawSnapshot is the JSON-serializable persistence form of a [CachedExpansion]
 // stored as a gzipped blob in external cold-start caches such as [GCSCache].
@@ -61,6 +75,8 @@ type RawSnapshot struct {
 	SourcePins int `json:"source_pins,omitempty"`
 	// MissingObjects lists root IRR objects for which IRRd returned not-found.
 	MissingObjects []string `json:"missing_objects,omitempty"`
+	// Origins stores per-prefix originating ASNs and provenance sources.
+	Origins []OriginSnapshot `json:"origins,omitempty"`
 }
 
 // SnapshotFromCached converts a [*CachedExpansion] into a serializable [*RawSnapshot].
@@ -115,7 +131,35 @@ func SnapshotFromCached(entry *CachedExpansion) *RawSnapshot {
 		}
 	}
 
+	snap.Origins = snapshotOrigins(entry.Raw.Origins)
 	return snap
+}
+
+func snapshotOrigins(origins *expander.OriginIndex) []OriginSnapshot {
+
+	if origins == nil || origins.Len() == 0 {
+		return nil
+	}
+
+	out := make([]OriginSnapshot, 0, origins.Len())
+	for p, info := range origins.All() {
+		os := OriginSnapshot{
+			Prefix:  p,
+			Unknown: info.Unknown,
+			Sources: append([]string(nil), info.Sources...),
+		}
+
+		if len(info.ASNs) > 0 {
+			os.ASNs = make([]uint32, len(info.ASNs))
+			for i, a := range info.ASNs {
+				os.ASNs[i] = uint32(a)
+			}
+		}
+
+		out = append(out, os)
+	}
+
+	return out
 }
 
 // ToCachedExpansion reconstructs an immutable [*CachedExpansion] with freshly
@@ -155,6 +199,7 @@ func (s *RawSnapshot) ToCachedExpansion() *CachedExpansion {
 		V4:              v4,
 		V6:              v6,
 		ASNs:            asns,
+		Origins:         restoreOrigins(s.Origins),
 		IRRdQueries:     s.IRRdQueries,
 		IRRdDuration:    s.IRRdDuration,
 		BFSWaves:        s.BFSWaves,
@@ -179,6 +224,34 @@ func (s *RawSnapshot) ToCachedExpansion() *CachedExpansion {
 		Backend:    s.Backend,
 		Objects:    append([]string(nil), s.Objects...),
 	}
+}
+
+func restoreOrigins(list []OriginSnapshot) *expander.OriginIndex {
+
+	origins := expander.NewOriginIndex()
+	for _, os := range list {
+		if !os.Prefix.IsValid() {
+			continue
+		}
+
+		for _, a := range os.ASNs {
+			origins.AddOrigin(os.Prefix, asn.ASN(a), "")
+		}
+
+		if os.Unknown {
+			origins.MarkUnknown(os.Prefix, "")
+		}
+
+		for _, src := range os.Sources {
+			if os.Unknown {
+				origins.MarkUnknown(os.Prefix, src)
+			} else if len(os.ASNs) > 0 {
+				origins.AddOrigin(os.Prefix, asn.ASN(os.ASNs[0]), src)
+			}
+		}
+	}
+
+	return origins
 }
 
 // MarshalGzip encodes the snapshot as a gzip-compressed JSON blob.
