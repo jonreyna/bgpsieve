@@ -63,3 +63,12 @@ plugins:
 
 security:
   admin_token: ""                # inject via BGPSIEVE_ADMIN_TOKEN; gates DELETE /v1/cache & GET /v1/cache/stats
+
+rpki:
+  vrps_path: ""                  # local rpki-client/Routinator/RIPE VRP JSON file (mutually exclusive with vrps_url)
+  vrps_url: ""                   # server-configured HTTP(S) VRP JSON URL (never accepted from client requests)
+  slurm_path: ""                 # optional RFC 8416 SLURM JSON file for local filters and assertions
+  refresh_interval: 15m          # periodic reload interval for vrps_path or vrps_url
+  max_age: 24h                   # fail RPKI pruning with 503 rpki_stale if dataset age exceeds this
+  max_bytes: 134217728           # 128 MiB payload cap for VRP and SLURM JSON
+  max_vrps: 2000000              # maximum accepted VRP entries per load

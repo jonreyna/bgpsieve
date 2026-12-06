@@ -21,6 +21,7 @@ bgpsieve runs in three personalities selected by `--compat` (`native`, `bgpq3`, 
 | Go library | No | No | Yes (zero third-party deps) |
 | HTTP service | No | No | Yes (`bgpsieved`) |
 | Bogon filtering | No | No | Yes (`--strip-bogons`) |
+| RPKI validation & pruning | No | No | Yes (`--rpki-vrps`, `--rpki-slurm`, `--rpki-irr-source`, `--rpki-drop-invalid`) |
 | Safety caps & diffing | No | No | Yes (`--fail-on-missing`, `--max-prefixes`, `--max-asns`, `--timeout`, `--no-delete`, `--previous`) |
 | Default IRR server | `whois.radb.net` | `rr.ntt.net` | `rr.ntt.net` (`whois.radb.net` in `bgpq3` mode) |
 
@@ -29,7 +30,8 @@ What bgpsieve adds, in more detail:
 - **One binary for `bgpq3` and `bgpq4`.** Packages install optional symlinks under `/usr/lib/bgpsieve/compat/bgpq3` and `/usr/lib/bgpsieve/compat/bgpq4` rather than taking over `PATH`, so you can opt in per tool (ARouteServer, Peering Manager, IXP Manager) or pass `--compat bgpq4`.
 - **A library.** The same expansion, aggregation, and rendering the command uses, behind one-method interfaces, so a Go program can generate filters without spawning a subprocess.
 - **An HTTP service.** `bgpsieved` serves JSON or streaming `text/plain`, generates several filters in one batch request, caches raw IRR expansions, publishes an OpenAPI spec, exports Prometheus metrics and OpenTelemetry traces, and can serve a small web UI. See [cmd/bgpsieved/README.md](cmd/bgpsieved/README.md).
-- **Opt-in safety and automation flags.** `--fail-on-missing`, `--strip-bogons`, `--max-prefixes N`, `--max-asns N`, `--timeout D`, `--no-delete`, and `--previous FILE` work in every personality and stay off by default so existing scripts don't break. Native mode returns distinct exit codes (`0` ok/unchanged, `1` error, `2` IRR unreachable/timeout, `3` output changed vs `--previous`, `4` missing/empty object, `5` cap exceeded).
+- **Opt-in safety and automation flags.** `--fail-on-missing`, `--strip-bogons`, `--max-prefixes N`, `--max-asns N`, `--timeout D`, `--no-delete`, and `--previous FILE` work in every personality and stay off by default so existing scripts don't break. Native mode returns distinct exit codes (`0` ok/unchanged, `1` error, `2` IRR unreachable/timeout, `3` output changed vs `--previous`, `4` missing/empty object, `5` cap exceeded, `6` RPKI VRP dataset stale).
+- **RPKI route origin validation.** Load VRPs from `rpki-client`, Routinator, or RIPE validator JSON (`--rpki-vrps`), apply RFC 8416 SLURM overrides (`--rpki-slurm`), or read IRRd `RPKI` pseudo-objects with `max-length` (`--rpki-irr-source`), then prune RPKI-Invalid prefixes (`--rpki-drop-invalid`) before refinement and aggregation. `bgpsieved` refreshes configured VRP datasets atomically in the background and reports status at `GET /v1/rpki` and `GET /v1/status`.
 - **Output templates.** `--template-dir` loads extra vendor formats from Go templates at startup, selected with `--vendor template:<name>`, without rebuilding.
 - **Safety under concurrency.** All state is per request, connections to IRR servers are pooled, and expansion of large prefix ranges and IRR replies is bounded. Intentional fixes over the C implementations are listed in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
 
@@ -97,7 +99,7 @@ bgpsieve -6F "%n/%l;\n" AS20597
 
 ### 2. Core Go Library (`github.com/jonreyna/bgpsieve`)
 
-The root package and all core subpackages (`asn`, `radix`, `irrd`, `expander`, `format`) have **zero third-party dependencies**:
+The root package and all core subpackages (`asn`, `radix`, `irrd`, `expander`, `rpki`, `format`) have **zero third-party dependencies**:
 
 ```go
 package main

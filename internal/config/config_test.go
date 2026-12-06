@@ -327,6 +327,16 @@ func TestValidationAndParseErrors(t *testing.T) {
 		{"negative_rate_limit", func(c *config.Config) { c.Limits.RateLimitRPMPerIP = -1 }},
 		{"zero_max_objects", func(c *config.Config) { c.Limits.MaxObjectsPerRequest = 0 }},
 		{"missing_template_dir", func(c *config.Config) { c.Plugins.TemplateDir = "/nonexistent-bgpsieve-tpl" }},
+		{"rpki_both_path_and_url", func(c *config.Config) {
+			c.RPKI.VRPsPath = "/tmp/vrps.json"
+			c.RPKI.VRPsURL = "https://example.net/vrps.json"
+		}},
+		{"rpki_slurm_without_vrps", func(c *config.Config) { c.RPKI.SLURMPath = "/tmp/local.slurm" }},
+		{"rpki_bad_url_scheme", func(c *config.Config) { c.RPKI.VRPsURL = "file:///etc/passwd" }},
+		{"rpki_zero_refresh", func(c *config.Config) { c.RPKI.RefreshInterval = 0 }},
+		{"rpki_zero_max_age", func(c *config.Config) { c.RPKI.MaxAge = 0 }},
+		{"rpki_zero_max_bytes", func(c *config.Config) { c.RPKI.MaxBytes = 0 }},
+		{"rpki_zero_max_vrps", func(c *config.Config) { c.RPKI.MaxVRPs = 0 }},
 	}
 
 	for _, tc := range badCases {
@@ -361,6 +371,8 @@ func TestValidationAndParseErrors(t *testing.T) {
 		{"BGPSIEVE_CACHE_STALE_TTL": "notaduration"},
 		{"BGPSIEVE_BACKENDS": "missing-equals"},
 		{"BGPSIEVE_BACKENDS": ","},
+		{"BGPSIEVE_RPKI_REFRESH_INTERVAL": "bad"},
+		{"BGPSIEVE_RPKI_MAX_AGE": "bad"},
 	}
 
 	emptyDir := t.TempDir()
@@ -373,5 +385,37 @@ func TestValidationAndParseErrors(t *testing.T) {
 		}); err == nil {
 			t.Errorf("expected error for bad env %v", env)
 		}
+	}
+}
+
+func TestRPKIConfigEnvAndCLI(t *testing.T) {
+
+	t.Parallel()
+
+	emptyDir := t.TempDir()
+	cliRefresh := 5 * time.Minute
+	cliMaxAge := 12 * time.Hour
+	cliSLURM := "/etc/bgpsieve/local.slurm"
+
+	cfg, err := config.Load(&config.LoadOptions{
+		RPKISLURMPath:       &cliSLURM,
+		RPKIRefreshInterval: &cliRefresh,
+		RPKIMaxAge:          &cliMaxAge,
+		Getenv: mapEnv(map[string]string{
+			"BGPSIEVE_RPKI_VRPS_URL":         "https://rpki.example.net/vrps.json",
+			"BGPSIEVE_RPKI_REFRESH_INTERVAL": "30m",
+			"BGPSIEVE_RPKI_MAX_AGE":          "48h",
+		}),
+		Getwd:           func() (string, error) { return emptyDir, nil },
+		UserHomeDir:     func() (string, error) { return emptyDir, nil },
+		SystemConfigDir: filepath.Join(emptyDir, "etc"),
+	})
+	if err != nil {
+		t.Fatalf("Load RPKI config: %v", err)
+	}
+
+	if !cfg.RPKI.Enabled() || cfg.RPKI.VRPsURL != "https://rpki.example.net/vrps.json" ||
+		cfg.RPKI.SLURMPath != cliSLURM || cfg.RPKI.RefreshInterval != cliRefresh || cfg.RPKI.MaxAge != cliMaxAge {
+		t.Fatalf("unexpected RPKI config: %+v", cfg.RPKI)
 	}
 }

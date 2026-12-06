@@ -105,7 +105,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
         "503":
-          description: Upstream IRRd circuit breaker is open
+          description: Upstream IRRd circuit breaker is open or server RPKI VRP dataset is stale
           content:
             application/problem+json:
               schema:
@@ -281,7 +281,7 @@ paths:
   /v1/status:
     get:
       operationId: getStatus
-      summary: Privacy-safe aggregate upstream health and warm-instance cache efficiency
+      summary: Privacy-safe aggregate upstream health, warm-instance cache efficiency, and RPKI dataset status
       responses:
         "200":
           description: Aggregate service status
@@ -289,6 +289,18 @@ paths:
             application/json:
               schema:
                 type: object
+
+  /v1/rpki:
+    get:
+      operationId: getRPKIStatus
+      summary: Server-managed RPKI VRP dataset metadata, freshness, and refresh telemetry
+      responses:
+        "200":
+          description: Current RPKI validation table status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RPKIStatus"
 
   /v1/cache/stats:
     get:
@@ -467,6 +479,16 @@ components:
         no_delete:
           type: boolean
           description: Omit leading vendor deletion or replace statements.
+        rpki_drop_invalid:
+          type: boolean
+          description: >-
+            Prune prefixes whose origins are all RPKI-Invalid using the
+            server-configured VRP table (VRP URLs are never accepted from requests).
+        unknown_origin_policy:
+          type: string
+          enum: [keep, drop, lookup]
+          default: keep
+          description: Policy for origin-unknown prefixes during RPKI pruning.
 
     GenerateResponse:
       type: object
@@ -498,6 +520,12 @@ components:
               type: integer
             cache_hit:
               type: boolean
+            rpki_valid:
+              type: integer
+            rpki_not_found:
+              type: integer
+            rpki_dropped_invalid:
+              type: integer
         config:
           type: string
         entries:
@@ -564,3 +592,38 @@ components:
                 $ref: "#/components/schemas/GenerateResponse"
               error:
                 $ref: "#/components/schemas/ProblemDetails"
+
+    RPKIStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        loaded:
+          type: boolean
+        stale:
+          type: boolean
+        source_type:
+          type: string
+          enum: [none, file, url]
+        vrp_count:
+          type: integer
+        malformed_count:
+          type: integer
+        slurm_filtered:
+          type: integer
+        slurm_added:
+          type: integer
+        generated_at:
+          type: string
+          format: date-time
+        loaded_at:
+          type: string
+          format: date-time
+        age_seconds:
+          type: number
+        max_age_seconds:
+          type: integer
+        refresh_count:
+          type: integer
+        refresh_errors:
+          type: integer

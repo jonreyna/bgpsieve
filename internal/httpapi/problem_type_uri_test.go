@@ -34,6 +34,7 @@ func TestProblemTypeURIHasDocumentedHeading(t *testing.T) {
 		{name: "not implemented", problemType: "not_implemented"},
 		{name: "upstream timeout", problemType: "upstream_timeout"},
 		{name: "upstream unavailable", problemType: "upstream_unavailable"},
+		{name: "rpki stale", problemType: "rpki_stale"},
 		{name: "upstream error", problemType: "upstream_error"},
 	}
 

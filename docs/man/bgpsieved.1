@@ -55,6 +55,21 @@ Default allowlisted IRRd backend name.
 .TP
 .B \-public\-polite\-mode
 Enable outbound IRRd politeness throttling and circuit breaking (default \fBtrue\fR).
+.TP
+.B \-rpki\-vrps\-path \fIPATH\fR
+Load validator VRP JSON (\fBrpki-client\fR, Routinator, or RIPE format) from a local file.
+.TP
+.B \-rpki\-vrps\-url \fIURL\fR
+Fetch validator VRP JSON from an operator-configured HTTP(S) URL (never accepted from client requests).
+.TP
+.B \-rpki\-slurm\-path \fIPATH\fR
+Apply an optional RFC 8416 SLURM file after loading VRPs.
+.TP
+.B \-rpki\-refresh\-interval \fIDURATION\fR
+Background refresh interval for the configured VRP source (default \fB15m\fR).
+.TP
+.B \-rpki\-max\-age \fIDURATION\fR
+Maximum accepted VRP dataset age before RPKI pruning returns HTTP 503 \fBrpki_stale\fR (default \fB24h\fR).
 .SH EXAMPLES
 .nf
 bgpsieved \-listen :8080 \-backend ntt=rr.ntt.net:43 \-default\-backend ntt
