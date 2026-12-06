@@ -29,6 +29,7 @@ import (
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/obs"
 	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 const (
@@ -100,6 +101,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	mux.HandleFunc("GET /v1/info", makeInfoHandler(deps))
 	mux.HandleFunc("GET /v1/status", makeStatusHandler(deps))
+	mux.HandleFunc("GET /v1/rpki", makeRPKIHandler(deps))
 	mux.Handle("GET /v1/cache/stats", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeCacheStatsHandler(deps)))
 	mux.Handle("DELETE /v1/cache", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeCacheInvalidateHandler(deps)))
 	mux.Handle("PUT /admin/log-level", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeAdminLogLevelHandler(deps.Config.Security.AdminToken, deps.LevelVar, deps.Logger)))
@@ -386,6 +388,9 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 	case errors.Is(err, irrd.ErrCircuitOpen):
 		writeProblem(w, http.StatusServiceUnavailable, "upstream_unavailable", "upstream IRRd circuit breaker is open")
 
+	case errors.Is(err, rpki.ErrStaleData):
+		writeProblem(w, http.StatusServiceUnavailable, "rpki_stale", err.Error())
+
 	default:
 		writeProblem(w, http.StatusBadGateway, "upstream_error", "upstream IRRd request failed")
 	}
@@ -483,6 +488,7 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 				"entries":     stats.Entries,
 				"ttl_seconds": int64(deps.Config.Cache.TTL.Seconds()),
 			},
+			"rpki": currentRPKIStatus(deps),
 			"limits": map[string]any{
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
@@ -491,6 +497,22 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 			},
 		})
 	}
+}
+
+func makeRPKIHandler(deps *ServerDeps) http.HandlerFunc {
+
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, currentRPKIStatus(deps))
+	}
+}
+
+func currentRPKIStatus(deps *ServerDeps) RPKIStatus {
+
+	if deps != nil && deps.RPKIManager != nil {
+		return deps.RPKIManager.Status()
+	}
+
+	return RPKIStatus{SourceType: "none"}
 }
 
 func makeCacheStatsHandler(deps *ServerDeps) http.HandlerFunc {

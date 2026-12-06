@@ -22,6 +22,12 @@ type ServiceMetrics struct {
 	PrefixesCount metrics.Histogram
 	// ASNsCount observes expanded ASN counts per request by generation mode.
 	ASNsCount metrics.Histogram
+	// RPKIVRPs tracks the active VRP count loaded in the server RPKI table.
+	RPKIVRPs metrics.Gauge
+	// RPKIAgeSeconds tracks the age of the active VRP dataset in seconds.
+	RPKIAgeSeconds metrics.Gauge
+	// RPKIRefreshTotal counts RPKI VRP reload attempts by result (ok, error).
+	RPKIRefreshTotal metrics.Counter
 }
 
 // NewPrometheusServiceMetrics registers service Prometheus collectors onto reg
@@ -67,15 +73,36 @@ func NewPrometheusServiceMetrics(reg stdprometheus.Registerer) *ServiceMetrics {
 		Buckets:   []float64{0, 1, 10, 100, 1_000, 5_000, 15_000, 50_000},
 	}, []string{"generation"})
 
-	reg.MustRegister(reqTotal, reqDur, inFlight, cacheLookups, prefixes, asns)
+	rpkiVRPs := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
+		Namespace: "bgpsieve",
+		Name:      "rpki_vrps",
+		Help:      "Number of active RPKI VRPs loaded in the validation table.",
+	}, nil)
+
+	rpkiAge := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
+		Namespace: "bgpsieve",
+		Name:      "rpki_age_seconds",
+		Help:      "Age of the active RPKI VRP dataset in seconds.",
+	}, nil)
+
+	rpkiRefresh := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
+		Namespace: "bgpsieve",
+		Name:      "rpki_refresh_total",
+		Help:      "Total RPKI VRP refresh attempts by result.",
+	}, []string{"result"})
+
+	reg.MustRegister(reqTotal, reqDur, inFlight, cacheLookups, prefixes, asns, rpkiVRPs, rpkiAge, rpkiRefresh)
 
 	return &ServiceMetrics{
-		RequestsTotal:   kitprometheus.NewCounter(reqTotal),
-		RequestDuration: kitprometheus.NewHistogram(reqDur),
-		InFlight:        kitprometheus.NewGauge(inFlight),
-		CacheLookups:    kitprometheus.NewCounter(cacheLookups),
-		PrefixesCount:   kitprometheus.NewHistogram(prefixes),
-		ASNsCount:       kitprometheus.NewHistogram(asns),
+		RequestsTotal:    kitprometheus.NewCounter(reqTotal),
+		RequestDuration:  kitprometheus.NewHistogram(reqDur),
+		InFlight:         kitprometheus.NewGauge(inFlight),
+		CacheLookups:     kitprometheus.NewCounter(cacheLookups),
+		PrefixesCount:    kitprometheus.NewHistogram(prefixes),
+		ASNsCount:        kitprometheus.NewHistogram(asns),
+		RPKIVRPs:         kitprometheus.NewGauge(rpkiVRPs),
+		RPKIAgeSeconds:   kitprometheus.NewGauge(rpkiAge),
+		RPKIRefreshTotal: kitprometheus.NewCounter(rpkiRefresh),
 	}
 }
 
@@ -84,11 +111,14 @@ func NewPrometheusServiceMetrics(reg stdprometheus.Registerer) *ServiceMetrics {
 func NewDiscardServiceMetrics() *ServiceMetrics {
 
 	return &ServiceMetrics{
-		RequestsTotal:   discard.NewCounter(),
-		RequestDuration: discard.NewHistogram(),
-		InFlight:        discard.NewGauge(),
-		CacheLookups:    discard.NewCounter(),
-		PrefixesCount:   discard.NewHistogram(),
-		ASNsCount:       discard.NewHistogram(),
+		RequestsTotal:    discard.NewCounter(),
+		RequestDuration:  discard.NewHistogram(),
+		InFlight:         discard.NewGauge(),
+		CacheLookups:     discard.NewCounter(),
+		PrefixesCount:    discard.NewHistogram(),
+		ASNsCount:        discard.NewHistogram(),
+		RPKIVRPs:         discard.NewGauge(),
+		RPKIAgeSeconds:   discard.NewGauge(),
+		RPKIRefreshTotal: discard.NewCounter(),
 	}
 }

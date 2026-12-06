@@ -18,6 +18,7 @@ import (
 	"github.com/jonreyna/bgpsieve/internal/obs"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/radix"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 // MiddlewareEndpointTrace instruments a Go kit [endpoint.Endpoint] with an OTel
@@ -173,7 +174,7 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 			rev = computeRawRevision(raw)
 		}
 
-		etag := computeRequestETag(rev, &greq.request, greq.accept)
+		etag := computeRequestETag(rev, greq.rpkiRevision, &greq.request, greq.accept)
 		if etagMatches(greq.ifNoneMatch, etag) {
 			if tel != nil {
 				tel.cacheStatus = info.status.HeaderValue()
@@ -253,7 +254,7 @@ func classifyEndpointStatus(resp any, err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "504"
 
-	case errors.Is(err, irrd.ErrCircuitOpen):
+	case errors.Is(err, irrd.ErrCircuitOpen) || errors.Is(err, rpki.ErrStaleData):
 		return "503"
 
 	default:

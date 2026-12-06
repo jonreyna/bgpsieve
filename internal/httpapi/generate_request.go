@@ -82,6 +82,10 @@ type GenerateRequest struct {
 	FailOnMissing bool `json:"fail_on_missing,omitempty"`
 	// NoDelete omits leading vendor deletion or replace statements.
 	NoDelete bool `json:"no_delete,omitempty"`
+	// RPKIDropInvalid prunes prefixes whose origins are all RPKI-Invalid using the server's VRP table.
+	RPKIDropInvalid bool `json:"rpki_drop_invalid,omitempty"`
+	// UnknownOriginPolicy controls prefixes with unknown origin during RPKI pruning ("keep", "drop", or "lookup").
+	UnknownOriginPolicy string `json:"unknown_origin_policy,omitempty"`
 }
 
 // GenerateResponse is the JSON response envelope returned by POST /v1/generate
@@ -123,6 +127,12 @@ type GenerateStatsDTO struct {
 	IRRdDurationMs int64 `json:"irrd_duration_ms"`
 	// CacheHit reports whether the raw expansion was served from cache.
 	CacheHit bool `json:"cache_hit"`
+	// RPKIValid is the count of prefixes validated as RPKI-Valid during pruning.
+	RPKIValid int `json:"rpki_valid,omitempty"`
+	// RPKINotFound is the count of prefixes classified as RPKI-NotFound during pruning.
+	RPKINotFound int `json:"rpki_not_found,omitempty"`
+	// RPKIDroppedInvalid is the count of prefixes dropped as RPKI-Invalid during pruning.
+	RPKIDroppedInvalid int `json:"rpki_dropped_invalid,omitempty"`
 }
 
 // GenerateEntryDTO represents a single prefix rule inside JSON responses.
@@ -139,6 +149,7 @@ type GenerateEntryDTO struct {
 
 type endpointGenerateRequest struct {
 	request         bgpsieve.Request
+	rpkiRevision    uint64
 	accept          string
 	ifNoneMatch     string
 	publicCacheable bool
@@ -191,18 +202,20 @@ func decodeConvenienceRequest(deps *ServerDeps, gen bgpsieve.Generation) func(co
 		obj := strings.TrimSpace(r.PathValue("object"))
 
 		dto := GenerateRequest{
-			Backend:        q.Get("backend"),
-			Vendor:         vendor,
-			Generation:     string(gen),
-			AddressFamily:  normalizeQueryAF(q.Get("af")),
-			Name:           q.Get("name"),
-			Objects:        []string{obj},
-			Aggregate:      parseQueryBool(q.Get("aggregate")),
-			HyperAggregate: parseQueryBool(q.Get("hyperaggregate")),
-			StripBogons:    parseQueryBool(q.Get("strip_bogons")),
-			ASN32:          parseQueryBool(q.Get("asn32")),
-			ValidateASNs:   parseQueryBool(q.Get("validate_asns")),
-			Match:          q.Get("match"),
+			Backend:             q.Get("backend"),
+			Vendor:              vendor,
+			Generation:          string(gen),
+			AddressFamily:       normalizeQueryAF(q.Get("af")),
+			Name:                q.Get("name"),
+			Objects:             []string{obj},
+			Aggregate:           parseQueryBool(q.Get("aggregate")),
+			HyperAggregate:      parseQueryBool(q.Get("hyperaggregate")),
+			StripBogons:         parseQueryBool(q.Get("strip_bogons")),
+			ASN32:               parseQueryBool(q.Get("asn32")),
+			ValidateASNs:        parseQueryBool(q.Get("validate_asns")),
+			Match:               q.Get("match"),
+			RPKIDropInvalid:     parseQueryBool(q.Get("rpki_drop_invalid")),
+			UnknownOriginPolicy: q.Get("unknown_origin"),
 		}
 
 		if src := strings.TrimSpace(q.Get("sources")); src != "" {
@@ -378,6 +391,8 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		Sequential:               isAdmin && dto.Sequential,
 		FailOnMissing:            dto.FailOnMissing,
 		NoDelete:                 dto.NoDelete,
+		RPKIDropInvalid:          dto.RPKIDropInvalid,
+		UnknownOriginPolicy:      bgpsieve.UnknownOriginPolicy(strings.ToLower(strings.TrimSpace(dto.UnknownOriginPolicy))),
 		MaxExpandedRangePrefixes: deps.Config.Limits.MaxExpandedRangePrefixes,
 		MaxASNs:                  maxASNs,
 	}
@@ -387,16 +402,44 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		req.ASWidthSet = true
 	}
 
-	if err := req.Validate(deps.Registry); err != nil {
-		return nil, err
+	rpkiRev, rpkiErr := attachServerRPKITable(deps, &req)
+	if rpkiErr != nil {
+		return nil, rpkiErr
+	}
+
+	if valErr := req.Validate(deps.Registry); valErr != nil {
+		return nil, valErr
 	}
 
 	return &endpointGenerateRequest{
 		request:         req,
+		rpkiRevision:    rpkiRev,
 		accept:          r.Header.Get("Accept"),
 		ifNoneMatch:     r.Header.Get("If-None-Match"),
 		publicCacheable: r.Method == http.MethodGet,
 	}, nil
+}
+
+func attachServerRPKITable(deps *ServerDeps, req *bgpsieve.Request) (uint64, error) {
+
+	if !req.RPKIDropInvalid {
+		return 0, nil
+	}
+
+	if deps.RPKIManager == nil || !deps.RPKIManager.Enabled() {
+		return 0, &bgpsieve.ValidationError{
+			Field:  "rpki_drop_invalid",
+			Reason: "RPKI VRP dataset is not configured on this server",
+		}
+	}
+
+	tbl, rev, err := deps.RPKIManager.Table()
+	if err != nil {
+		return 0, err
+	}
+
+	req.RPKITable = tbl
+	return rev, nil
 }
 
 func normalizeVendorToken(raw string) bgpsieve.Vendor {
@@ -467,11 +510,11 @@ func resolvedName(req *bgpsieve.Request) string {
 	return req.Name
 }
 
-func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string) string {
+func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.Request, accept string) string {
 
 	fmtOpts := req.FormatOptions()
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t",
+	_, _ = fmt.Fprintf(h, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t|rd=%t|uo=%s|rr=%d",
 		rawRevision,
 		req.Compat,
 		resolvedVendor(req),
@@ -494,6 +537,9 @@ func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string
 		req.Match,
 		req.CustomFormat,
 		prefersPlainText(accept),
+		req.RPKIDropInvalid,
+		req.UnknownOriginPolicy,
+		rpkiRevision,
 	)
 
 	return `"` + hex.EncodeToString(h.Sum(nil)[:12]) + `"`
@@ -547,6 +593,9 @@ func toGenerateEnvelope(resp *endpointGenerateResponse, rendered string) Generat
 			IRRdQueries:        st.IRRdQueries,
 			IRRdDurationMs:     st.IRRdDuration.Milliseconds(),
 			CacheHit:           resp.cacheStatus == CacheStatusHit,
+			RPKIValid:          st.RPKIValid,
+			RPKINotFound:       st.RPKINotFound,
+			RPKIDroppedInvalid: st.RPKIDroppedInvalid,
 		}
 
 		if gen.IsPrefixMode() {

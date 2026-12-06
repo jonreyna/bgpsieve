@@ -1,5 +1,7 @@
 package config
 
+import "time"
+
 // LoadOptions supplies explicit CLI overrides and injectable OS hooks for
 // deterministic configuration discovery and testing.
 type LoadOptions struct {
@@ -23,6 +25,16 @@ type LoadOptions struct {
 	PublicPoliteMode *bool
 	// Backends merges or replaces irrd.backends entries when non-empty.
 	Backends map[string]string
+	// RPKIVRPsPath overrides rpki.vrps_path when non-nil.
+	RPKIVRPsPath *string
+	// RPKIVRPsURL overrides rpki.vrps_url when non-nil.
+	RPKIVRPsURL *string
+	// RPKISLURMPath overrides rpki.slurm_path when non-nil.
+	RPKISLURMPath *string
+	// RPKIRefreshInterval overrides rpki.refresh_interval when non-nil.
+	RPKIRefreshInterval *time.Duration
+	// RPKIMaxAge overrides rpki.max_age when non-nil.
+	RPKIMaxAge *time.Duration
 	// Getenv optionally replaces os.Getenv for testing.
 	Getenv func(string) string
 	// Getwd optionally replaces os.Getwd for testing.

@@ -17,6 +17,7 @@ import (
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 const (
@@ -307,7 +308,7 @@ func executeBatchItem(
 		request:     item.request.request,
 		result:      res,
 		accept:      "application/json",
-		etag:        computeRequestETag(rev, &item.request.request, "application/json"),
+		etag:        computeRequestETag(rev, item.request.rpkiRevision, &item.request.request, "application/json"),
 		cacheStatus: info.status,
 	}
 
@@ -359,6 +360,11 @@ func toBatchProblem(err error) *BatchProblem {
 		status = http.StatusServiceUnavailable
 		problemType = "upstream_unavailable"
 		detail = "upstream IRRd circuit breaker is open"
+
+	case errors.Is(err, rpki.ErrStaleData):
+		status = http.StatusServiceUnavailable
+		problemType = "rpki_stale"
+		detail = err.Error()
 	}
 
 	return &BatchProblem{

@@ -43,6 +43,10 @@
 
 **503 Service Unavailable.** Repeated IRRd failures opened the circuit breaker, so `bgpsieved` isn't sending queries to that backend for now. Retry after the breaker's open period (60 seconds by default).
 
+## rpki_stale
+
+**503 Service Unavailable.** RPKI pruning was requested, but the server's VRP dataset hasn't loaded yet or is older than `rpki.max_age`. Check `GET /v1/rpki` or retry once a fresh VRP export loads.
+
 ## upstream_error
 
 **502 Bad Gateway.** The IRRd lookup failed for another reason, such as a dropped connection or a response that couldn't be parsed.

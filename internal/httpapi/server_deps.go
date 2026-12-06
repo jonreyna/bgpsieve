@@ -33,6 +33,8 @@ type ServerDeps struct {
 	Limiter *PerIPLimiter
 	// BackendStatus tracks per-backend circuit-breaker states for /v1/status.
 	BackendStatus *BackendStatusTracker
+	// RPKIManager optionally supplies the server-managed VRP table for pruning and /v1/rpki.
+	RPKIManager *RPKIManager
 	// Metrics holds Go kit ServiceMetrics for endpoint RED counters/histograms.
 	Metrics *obs.ServiceMetrics
 	// Tracer creates OTel endpoint spans.

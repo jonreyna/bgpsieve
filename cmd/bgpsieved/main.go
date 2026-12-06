@@ -129,6 +129,11 @@ func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, run
 		templateDir    = fs.String("template-dir", "", "startup directory of *.tmpl vendor plugins")
 		defaultBackend = fs.String("default-backend", "", "default allowlisted IRRd backend name")
 		politeMode     = fs.Bool("public-polite-mode", true, "enable public IRRd politeness throttling")
+		rpkiVRPsPath   = fs.String("rpki-vrps-path", "", "local file path to validator VRP JSON")
+		rpkiVRPsURL    = fs.String("rpki-vrps-url", "", "allowlisted HTTP(S) URL for validator VRP JSON")
+		rpkiSLURMPath  = fs.String("rpki-slurm-path", "", "optional RFC 8416 SLURM JSON file path")
+		rpkiRefresh    = fs.Duration("rpki-refresh-interval", 0, "background RPKI VRP refresh interval (e.g. 15m)")
+		rpkiMaxAge     = fs.Duration("rpki-max-age", 0, "maximum accepted RPKI VRP dataset age (e.g. 24h)")
 		backends       backendFlag
 	)
 
@@ -147,31 +152,25 @@ func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, run
 		Backends:   backends.values,
 	}
 
+	flagSet := map[string]func(){
+		"listen":                func() { opts.Listen = listen },
+		"metrics-listen":        func() { opts.MetricsListen = metricsListen },
+		"log-level":             func() { opts.LogLevel = logLevel },
+		"log-format":            func() { opts.LogFormat = logFormat },
+		"enable-ui":             func() { opts.EnableUI = enableUI },
+		"template-dir":          func() { opts.TemplateDir = templateDir },
+		"default-backend":       func() { opts.DefaultBackend = defaultBackend },
+		"public-polite-mode":    func() { opts.PublicPoliteMode = politeMode },
+		"rpki-vrps-path":        func() { opts.RPKIVRPsPath = rpkiVRPsPath },
+		"rpki-vrps-url":         func() { opts.RPKIVRPsURL = rpkiVRPsURL },
+		"rpki-slurm-path":       func() { opts.RPKISLURMPath = rpkiSLURMPath },
+		"rpki-refresh-interval": func() { opts.RPKIRefreshInterval = rpkiRefresh },
+		"rpki-max-age":          func() { opts.RPKIMaxAge = rpkiMaxAge },
+	}
+
 	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "listen":
-			opts.Listen = listen
-
-		case "metrics-listen":
-			opts.MetricsListen = metricsListen
-
-		case "log-level":
-			opts.LogLevel = logLevel
-
-		case "log-format":
-			opts.LogFormat = logFormat
-
-		case "enable-ui":
-			opts.EnableUI = enableUI
-
-		case "template-dir":
-			opts.TemplateDir = templateDir
-
-		case "default-backend":
-			opts.DefaultBackend = defaultBackend
-
-		case "public-polite-mode":
-			opts.PublicPoliteMode = politeMode
+		if apply, ok := flagSet[f.Name]; ok {
+			apply()
 		}
 	})
 
@@ -295,6 +294,9 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	ready := new(atomic.Bool)
 	ready.Store(true)
 
+	rpkiMgr, rpkiDone := startRPKIManager(ctx, cfg, svcMetrics, logger)
+	defer func() { <-rpkiDone }()
+
 	var uiHandler http.Handler
 	if cfg.UI.Enabled {
 		uiHandler = webui.NewHandler(docs.OpenAPISpec)
@@ -310,6 +312,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		Cache:         cache,
 		Limiter:       limiter,
 		BackendStatus: statusTracker,
+		RPKIManager:   rpkiMgr,
 		Metrics:       svcMetrics,
 		Tracer:        tracer,
 		Logger:        logger,
@@ -558,4 +561,30 @@ func buildRegistry(templateDir string) (*format.Registry, error) {
 	}
 
 	return reg, nil
+}
+
+func startRPKIManager(
+	ctx context.Context,
+	cfg *config.Config,
+	metrics *obs.ServiceMetrics,
+	logger *slog.Logger,
+) (*httpapi.RPKIManager, <-chan struct{}) {
+
+	mgr := httpapi.NewRPKIManager(&cfg.RPKI, &httpapi.RPKIManagerOptions{
+		Metrics: metrics,
+		Logger:  logger,
+		Version: version,
+	})
+
+	if mgr.Enabled() {
+		initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		if err := mgr.Refresh(initCtx); err != nil && logger != nil {
+			logger.WarnContext(ctx, "initial rpki vrps load failed; background refresh will retry", slog.Any("error", err))
+		}
+
+		cancel()
+	}
+
+	done := mgr.Start(ctx)
+	return mgr, done
 }

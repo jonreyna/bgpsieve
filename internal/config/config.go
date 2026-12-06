@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 const (
@@ -44,6 +45,8 @@ type Config struct {
 	Plugins PluginsConfig `yaml:"plugins"`
 	// Security configures administrative bearer-token authentication.
 	Security SecurityConfig `yaml:"security"`
+	// RPKI configures server-managed VRP loading, SLURM overrides, and periodic refresh.
+	RPKI RPKIConfig `yaml:"rpki"`
 	// Source records the resolved config file path or "defaults" (omitted from YAML).
 	Source string `yaml:"-"`
 }
@@ -109,6 +112,12 @@ func Default() *Config {
 			MaxExpandedRangePrefixes: 65536,
 			MaxIRRdPayloadBytes:      33554432,
 			MaxConcurrentRequests:    64,
+		},
+		RPKI: RPKIConfig{
+			RefreshInterval: 15 * time.Minute,
+			MaxAge:          rpki.DefaultMaxAge,
+			MaxBytes:        rpki.DefaultMaxBytes,
+			MaxVRPs:         rpki.DefaultMaxVRPs,
 		},
 		Source: DefaultSourceLabel,
 	}
@@ -220,7 +229,11 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	return validateSecurity(&c.Security)
+	if err := validateSecurity(&c.Security); err != nil {
+		return err
+	}
+
+	return validateRPKI(&c.RPKI)
 }
 
 func discoverPath(o *LoadOptions, getenv func(string) string) (path string, explicit bool, err error) {
@@ -329,7 +342,11 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		return err
 	}
 
-	return applyIRRdAndCacheEnv(cfg, getenv)
+	if err := applyIRRdAndCacheEnv(cfg, getenv); err != nil {
+		return err
+	}
+
+	return applyRPKIEnv(cfg, getenv)
 }
 
 func applyServerAndLogEnv(cfg *Config, getenv func(string) string) error {
@@ -489,6 +506,52 @@ func applyCLI(cfg *Config, o *LoadOptions) {
 		}
 
 		maps.Copy(cfg.IRRd.Backends, o.Backends)
+	}
+
+	applyRPKICLI(cfg, o)
+}
+
+func applyRPKIEnv(cfg *Config, getenv func(string) string) error {
+
+	if v := strings.TrimSpace(getenv("BGPSIEVE_RPKI_VRPS_PATH")); v != "" {
+		cfg.RPKI.VRPsPath = v
+	}
+
+	if v := strings.TrimSpace(getenv("BGPSIEVE_RPKI_VRPS_URL")); v != "" {
+		cfg.RPKI.VRPsURL = v
+	}
+
+	if v := strings.TrimSpace(getenv("BGPSIEVE_RPKI_SLURM_PATH")); v != "" {
+		cfg.RPKI.SLURMPath = v
+	}
+
+	if err := parseDurationEnv(getenv, "BGPSIEVE_RPKI_REFRESH_INTERVAL", &cfg.RPKI.RefreshInterval); err != nil {
+		return err
+	}
+
+	return parseDurationEnv(getenv, "BGPSIEVE_RPKI_MAX_AGE", &cfg.RPKI.MaxAge)
+}
+
+func applyRPKICLI(cfg *Config, o *LoadOptions) {
+
+	if o.RPKIVRPsPath != nil {
+		cfg.RPKI.VRPsPath = *o.RPKIVRPsPath
+	}
+
+	if o.RPKIVRPsURL != nil {
+		cfg.RPKI.VRPsURL = *o.RPKIVRPsURL
+	}
+
+	if o.RPKISLURMPath != nil {
+		cfg.RPKI.SLURMPath = *o.RPKISLURMPath
+	}
+
+	if o.RPKIRefreshInterval != nil {
+		cfg.RPKI.RefreshInterval = *o.RPKIRefreshInterval
+	}
+
+	if o.RPKIMaxAge != nil {
+		cfg.RPKI.MaxAge = *o.RPKIMaxAge
 	}
 }
 
@@ -777,6 +840,46 @@ func validateSecurity(sc *SecurityConfig) error {
 
 	if strings.ContainsAny(sc.AdminToken, "\r\n") {
 		return errors.New("security.admin_token must not contain CR or LF characters")
+	}
+
+	return nil
+}
+
+func validateRPKI(rc *RPKIConfig) error {
+
+	path := strings.TrimSpace(rc.VRPsPath)
+	rawURL := strings.TrimSpace(rc.VRPsURL)
+	slurm := strings.TrimSpace(rc.SLURMPath)
+
+	if path != "" && rawURL != "" {
+		return errors.New("rpki.vrps_path and rpki.vrps_url are mutually exclusive")
+	}
+
+	if slurm != "" && path == "" && rawURL == "" {
+		return errors.New("rpki.slurm_path requires rpki.vrps_path or rpki.vrps_url")
+	}
+
+	if rawURL != "" {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("rpki.vrps_url %q must be a valid http or https URL", rc.VRPsURL)
+		}
+	}
+
+	if rc.RefreshInterval <= 0 {
+		return errors.New("rpki.refresh_interval must be positive")
+	}
+
+	if rc.MaxAge <= 0 {
+		return errors.New("rpki.max_age must be positive")
+	}
+
+	if rc.MaxBytes <= 0 {
+		return errors.New("rpki.max_bytes must be positive")
+	}
+
+	if rc.MaxVRPs <= 0 {
+		return errors.New("rpki.max_vrps must be positive")
 	}
 
 	return nil
