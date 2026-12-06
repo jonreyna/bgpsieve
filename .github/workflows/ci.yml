@@ -106,16 +106,27 @@ jobs:
         with:
           go-version: stable
 
-      - name: Build reference C bgpq3
-        run: ./scripts/build-c-bgpq3.sh .cache/bin/bgpq3
+      - name: Build reference C bgpq3 and bgpq4 oracles
+        run: |
+          set -euo pipefail
+          if ! command -v autoreconf >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq autoconf automake libtool
+          fi
+          ./scripts/build-c-bgpq3.sh .cache/bin/bgpq3
+          ./scripts/build-c-bgpq4.sh .cache/bin/bgpq4
+          BGPQ4_COMMIT=95d3a4c12b18dce45a1fbb62a2327ed302a8f046 ./scripts/build-c-bgpq4.sh .cache/bin/bgpq4-1.12
 
       - name: Run C-oracle differential tests
         run: |
           set -euo pipefail
           if [[ -d internal/oracle ]]; then
-            BGPQ3_BIN="${PWD}/.cache/bin/bgpq3" go test -race -v ./internal/oracle/...
+            BGPQ3_BIN="${PWD}/.cache/bin/bgpq3" \
+            BGPQ4_BIN="${PWD}/.cache/bin/bgpq4" \
+            BGPQ4_112_BIN="${PWD}/.cache/bin/bgpq4-1.12" \
+              go test -race -v ./internal/oracle/...
           else
-            echo "internal/oracle not yet implemented; reference C bgpq3 build verified."
+            echo "internal/oracle not yet implemented; reference C builds verified."
           fi
 
   smoke-fuzz:

@@ -100,7 +100,9 @@ func setupOracleServer(t *testing.T) *irrdtest.Server {
 
 	// Multi-source fixtures.
 	srv.SetFixture("RIPE", "!iAS-SRC,1", "AS100")
+	srv.SetFixture("RIPE", "!iAS-SRC", "AS100")
 	srv.SetFixture("RADB", "!iAS-SRC,1", "AS200")
+	srv.SetFixture("RADB", "!iAS-SRC", "AS200")
 	srv.SetFixture("RIPE", "!gas100", "81.9.0.0/22", "81.9.0.0/24", "81.9.1.0/24")
 	srv.SetFixture("RADB", "!gas100", "192.0.2.0/24", "192.0.2.0/25", "192.0.2.128/25")
 	srv.SetFixture("RIPE", "!gas200", "198.51.100.0/24")

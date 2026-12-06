@@ -74,7 +74,7 @@ func writeCiscoXRPrefixList(ew *errWriter, res *Result, o *Options) {
 	needsComma := false
 	if tree != nil {
 		for e := range tree.Entries() {
-			writeCiscoXRPrefixEntry(ew, e, needsComma)
+			writeCiscoXRPrefixEntry(ew, e, needsComma, o.Bgpq4Format)
 			needsComma = true
 		}
 	}
@@ -82,11 +82,16 @@ func writeCiscoXRPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\nend-set\n")
 }
 
-func writeCiscoXRPrefixEntry(ew *errWriter, e radix.Entry, needsComma bool) {
+func writeCiscoXRPrefixEntry(ew *errWriter, e radix.Entry, needsComma, bgpq4Indent bool) {
 
-	sep := "  "
+	indent := "  "
+	if bgpq4Indent {
+		indent = " "
+	}
+
+	sep := indent
 	if needsComma {
-		sep = ",\n  "
+		sep = ",\n" + indent
 	}
 
 	if !e.IsAggregate {

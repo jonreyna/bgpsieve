@@ -250,11 +250,26 @@ func (s *Server) handleExclude(raw string, excludedSets *[]string) string {
 
 func (s *Server) handleSources(raw string, activeSources *[]string) string {
 
+	trimmed := strings.TrimSpace(raw)
+	if strings.EqualFold(trimmed, "-lc") {
+		payload := "-*"
+		if len(*activeSources) > 0 {
+			payload = strings.Join(*activeSources, ",")
+		}
+
+		return fmt.Sprintf("A%d\n%s\nC\n", len(payload)+1, payload)
+	}
+
+	if trimmed == "-*" {
+		*activeSources = nil
+		return "C\n"
+	}
+
 	s.mu.Lock()
 	rejectMap := s.faults.RejectSources
 	s.mu.Unlock()
 
-	upper := strings.ToUpper(strings.TrimSpace(raw))
+	upper := strings.ToUpper(trimmed)
 	if msg, bad := rejectMap[upper]; bad {
 		return "F " + msg + "\n"
 	}

@@ -95,6 +95,11 @@ func writeBIRDPrefixEntry(ew *errWriter, e radix.Entry, needsComma bool) {
 
 func writeBIRDASList(ew *errWriter, res *Result, o *Options) {
 
+	if o.Bgpq4Format {
+		writeBIRDASListBgpq4(ew, res, o)
+		return
+	}
+
 	if res.ASNs == nil || res.ASNs.Len() == 0 {
 		return
 	}
@@ -128,4 +133,36 @@ func writeBIRDASList(ew *errWriter, res *Result, o *Options) {
 	}
 
 	ew.writeString("];\n")
+}
+
+func writeBIRDASListBgpq4(ew *errWriter, res *Result, o *Options) {
+
+	ew.printf("%s = [", o.Name)
+	if res.ASNs == nil || res.ASNs.Len() == 0 {
+		ew.writeString("];\n")
+		return
+	}
+
+	width := effectiveASWidth(o, birdDefaultASSetWidth)
+	needsComma := false
+	nc := 0
+	for a := range res.ASNs.All() {
+		if nc == 0 {
+			if needsComma {
+				ew.writeByte(',')
+			}
+
+			ew.printf("\n    %d", a)
+		} else {
+			ew.printf(", %d", a)
+		}
+
+		needsComma = true
+		nc++
+		if width > 0 && nc == width {
+			nc = 0
+		}
+	}
+
+	ew.writeString("\n];\n")
 }

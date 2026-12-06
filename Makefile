@@ -14,10 +14,12 @@ GOLANGCI_LINT ?= $(shell \
 	fi)
 
 BGPQ3_BIN ?= $(CURDIR)/.cache/bin/bgpq3
+BGPQ4_BIN ?= $(CURDIR)/.cache/bin/bgpq4
+BGPQ4_112_BIN ?= $(CURDIR)/.cache/bin/bgpq4-1.12
 FUZZTIME ?= 10s
 
 .PHONY: help build test race cover test-integration test-live test-diff test-e2e \
-        bench fuzz lint vet vuln shellcheck doc build-c-bgpq3 clean
+        bench fuzz lint vet vuln shellcheck doc build-c-bgpq3 build-c-bgpq4 build-c-bgpq4-112 clean
 
 help: ## Show available make targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\n  make <target>\n\nTargets:\n"} \
@@ -45,11 +47,17 @@ test-live: ## Run live IRRd smoke tests (//go:build live_irrd)
 build-c-bgpq3: ## Build reference C bgpq3 binary for differential oracle tests
 	./scripts/build-c-bgpq3.sh "$(BGPQ3_BIN)"
 
-test-diff: build-c-bgpq3 ## Run differential C-oracle tests against reference C bgpq3
+build-c-bgpq4: ## Build reference C bgpq4 1.17 binary for differential oracle tests
+	./scripts/build-c-bgpq4.sh "$(BGPQ4_BIN)"
+
+build-c-bgpq4-112: ## Build reference C bgpq4 1.12 binary for Debian stable oracle tests
+	BGPQ4_COMMIT=95d3a4c12b18dce45a1fbb62a2327ed302a8f046 ./scripts/build-c-bgpq4.sh "$(BGPQ4_112_BIN)"
+
+test-diff: build-c-bgpq3 build-c-bgpq4 build-c-bgpq4-112 ## Run differential C-oracle tests against bgpq3 and bgpq4
 	@if [[ -d internal/oracle ]]; then \
-		BGPQ3_BIN="$(BGPQ3_BIN)" $(GO) test -race -v ./internal/oracle/...; \
+		BGPQ3_BIN="$(BGPQ3_BIN)" BGPQ4_BIN="$(BGPQ4_BIN)" BGPQ4_112_BIN="$(BGPQ4_112_BIN)" $(GO) test -race -v ./internal/oracle/...; \
 	else \
-		echo "internal/oracle not yet implemented; verified reference C bgpq3 build."; \
+		echo "internal/oracle not yet implemented; verified reference C builds."; \
 	fi
 
 test-e2e: ## Run full-stack Docker Compose E2E suite

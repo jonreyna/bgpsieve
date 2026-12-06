@@ -56,6 +56,10 @@ type Options struct {
 	// "no ip prefix-list", "undo ip ip-prefix", "delete prefix-list", or
 	// Juniper "replace:") when supported by the vendor formatter.
 	NoDelete bool
+	// Bgpq4Format selects bgpq4 formatting details where bgpq4 intentionally
+	// differs from bgpq3 (such as multiline BIRD AS-sets and 1-space Cisco
+	// IOS XR prefix-set indentation).
+	Bgpq4Format bool
 }
 
 // UnescapeMatch interprets bgpq3's -M escape sequences (\n, \r, \t, \\) and
