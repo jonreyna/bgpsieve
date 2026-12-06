@@ -59,6 +59,8 @@ type RawSnapshot struct {
 	PrunedASNs int `json:"pruned_asns,omitempty"`
 	// SourcePins is the count of SOURCE::OBJECT root pins processed.
 	SourcePins int `json:"source_pins,omitempty"`
+	// MissingObjects lists root IRR objects for which IRRd returned not-found.
+	MissingObjects []string `json:"missing_objects,omitempty"`
 }
 
 // SnapshotFromCached converts a [*CachedExpansion] into a serializable [*RawSnapshot].
@@ -88,6 +90,7 @@ func SnapshotFromCached(entry *CachedExpansion) *RawSnapshot {
 	snap.StoplistSkipped = entry.Raw.StoplistSkipped
 	snap.PrunedASNs = entry.Raw.PrunedASNs
 	snap.SourcePins = entry.Raw.SourcePins
+	snap.MissingObjects = append([]string(nil), entry.Raw.MissingObjects...)
 
 	if entry.Raw.V4 != nil {
 		snap.HasV4 = true
@@ -158,6 +161,7 @@ func (s *RawSnapshot) ToCachedExpansion() *CachedExpansion {
 		StoplistSkipped: s.StoplistSkipped,
 		PrunedASNs:      s.PrunedASNs,
 		SourcePins:      s.SourcePins,
+		MissingObjects:  append([]string(nil), s.MissingObjects...),
 	}
 
 	rev := computeRawRevision(raw)

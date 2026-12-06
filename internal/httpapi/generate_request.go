@@ -78,6 +78,10 @@ type GenerateRequest struct {
 	ValidateASNs bool `json:"validate_asns,omitempty"`
 	// Sequential disables IRRd pipelining (-T).
 	Sequential bool `json:"sequential,omitempty"`
+	// FailOnMissing returns 404 if any requested IRR object is missing or expands empty.
+	FailOnMissing bool `json:"fail_on_missing,omitempty"`
+	// NoDelete omits leading vendor deletion or replace statements.
+	NoDelete bool `json:"no_delete,omitempty"`
 }
 
 // GenerateResponse is the JSON response envelope returned by POST /v1/generate
@@ -372,6 +376,8 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		AllowSpecialASNs:         dto.AllowSpecialASNs,
 		ValidateASNs:             dto.ValidateASNs,
 		Sequential:               isAdmin && dto.Sequential,
+		FailOnMissing:            dto.FailOnMissing,
+		NoDelete:                 dto.NoDelete,
 		MaxExpandedRangePrefixes: deps.Config.Limits.MaxExpandedRangePrefixes,
 		MaxASNs:                  maxASNs,
 	}
@@ -465,7 +471,7 @@ func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string
 
 	fmtOpts := req.FormatOptions()
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|m=%s|cf=%s|pl=%t",
+	_, _ = fmt.Fprintf(h, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t",
 		rawRevision,
 		req.Compat,
 		resolvedVendor(req),
@@ -484,6 +490,7 @@ func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string
 		req.ASWidthSet,
 		req.ASDot,
 		req.Sequence,
+		req.NoDelete,
 		req.Match,
 		req.CustomFormat,
 		prefersPlainText(accept),

@@ -2,8 +2,10 @@ package bgpsieve
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/jonreyna/bgpsieve/format"
 )
@@ -69,10 +71,44 @@ func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Re
 			return nil, err
 		}
 
+		if err := req.CheckMissing(raw, res); err != nil {
+			return nil, err
+		}
+
 		if err := rend.Render(ctx, w, res, req.effectiveVendor(), req.FormatOptions()); err != nil {
 			return nil, err
 		}
 
 		return res, nil
 	})
+}
+
+// CheckMissing verifies that req produced a non-empty result without missing
+// root IRR objects when [Request.FailOnMissing] is enabled. It returns
+// [ErrObjectMissing] on violation and nil when FailOnMissing is false.
+func (r *Request) CheckMissing(raw *RawResult, res *Result) error {
+
+	if r == nil || !r.FailOnMissing {
+		return nil
+	}
+
+	if raw != nil && len(raw.MissingObjects) > 0 {
+		return fmt.Errorf("%w: %s", ErrObjectMissing, strings.Join(raw.MissingObjects, ", "))
+	}
+
+	if r.effectiveGeneration().IsPrefixMode() {
+		v4Empty := res == nil || res.V4 == nil || res.V4.Len() == 0
+		v6Empty := res == nil || res.V6 == nil || res.V6.Len() == 0
+		if v4Empty && v6Empty {
+			return fmt.Errorf("%w: expanded to zero prefixes", ErrObjectMissing)
+		}
+
+		return nil
+	}
+
+	if res == nil || res.ASNs == nil || res.ASNs.Len() == 0 {
+		return fmt.Errorf("%w: expanded to zero ASNs", ErrObjectMissing)
+	}
+
+	return nil
 }

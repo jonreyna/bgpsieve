@@ -216,7 +216,8 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 			{"bgpsieve", "-S", "RIPE\nBAD", "AS-A"},
 			{"bgpsieve", "-h", "", "192.0.2.0/24"},
 			{"bgpsieve", "--template-dir", "/nonexistent-bgpsieve-dir", "192.0.2.0/24"},
-			{"bgpsieve", "--max-prefixes", "1", "192.0.2.0/24", "198.51.100.0/24"},
+			{"bgpsieve", "--timeout", "0s", "192.0.2.0/24"},
+			{"bgpsieve", "--timeout", "bad", "192.0.2.0/24"},
 			{"bgpsieve", "--unknown-flag", "192.0.2.0/24"},
 		}
 

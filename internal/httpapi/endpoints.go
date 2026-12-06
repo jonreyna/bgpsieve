@@ -194,6 +194,10 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 			return nil, err
 		}
 
+		if err := greq.request.CheckMissing(raw, res); err != nil {
+			return nil, err
+		}
+
 		if tel != nil {
 			tel.cacheStatus = info.status.HeaderValue()
 			tel.prefixesV4 = res.Stats.IPv4Prefixes
@@ -236,6 +240,9 @@ func classifyEndpointStatus(resp any, err error) string {
 	switch {
 	case isValidationErr(err) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		return "400"
+
+	case errors.Is(err, bgpsieve.ErrObjectMissing):
+		return "404"
 
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):
 		return "429"

@@ -80,7 +80,9 @@ func writeAristaPrefixList(ew *errWriter, res *Result, o *Options) {
 		emptyPrefix = "::/0"
 	}
 
-	ew.printf("no %s prefix-list %s\n", afProto, o.Name)
+	if !o.NoDelete {
+		ew.printf("no %s prefix-list %s\n", afProto, o.Name)
+	}
 
 	tree := res.primaryTree(o.IPv6)
 	if isTreeEmpty(tree) {

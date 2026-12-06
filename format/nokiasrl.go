@@ -51,7 +51,10 @@ func formatNokiaSRL(w io.Writer, res *Result, opts *Options) error {
 
 func writeNokiaSRLPrefixSet(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("/routing-policy\ndelete prefix-set \"%s\"\n", o.Name)
+	ew.writeString("/routing-policy\n")
+	if !o.NoDelete {
+		ew.printf("delete prefix-set \"%s\"\n", o.Name)
+	}
 	ew.printf("prefix-set \"%s\" {\n", o.Name)
 
 	tree := res.primaryTree(o.IPv6)
@@ -82,7 +85,10 @@ func writeNokiaSRLACLFilter(ew *errWriter, res *Result, o *Options) {
 		afChar = '6'
 	}
 
-	ew.printf("/acl \ndelete ipv%c-filter \"%s\"\n", afChar, o.Name)
+	ew.writeString("/acl \n")
+	if !o.NoDelete {
+		ew.printf("delete ipv%c-filter \"%s\"\n", afChar, o.Name)
+	}
 	ew.printf("ipv%c-filter \"%s\" {\n", afChar, o.Name)
 
 	tree := res.primaryTree(o.IPv6)

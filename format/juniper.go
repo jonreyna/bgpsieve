@@ -84,9 +84,17 @@ func formatJuniper(w io.Writer, res *Result, opts *Options) error {
 	return ew.flush()
 }
 
+func juniperReplaceTag(o *Options) string {
+	if o.NoDelete {
+		return ""
+	}
+
+	return "replace:\n"
+}
+
 func writeJuniperPrefixList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("policy-options {\nreplace:\n prefix-list %s {\n", o.Name)
+	ew.printf("policy-options {\n%s prefix-list %s {\n", juniperReplaceTag(o), o.Name)
 
 	writeTree := func(tree *radix.Tree) {
 		if tree == nil {
@@ -112,9 +120,9 @@ func writeJuniperRouteFilter(ew *errWriter, res *Result, o *Options) {
 
 	pol, term, hasSlash := strings.Cut(o.Name, "/")
 	if hasSlash {
-		ew.printf("policy-options {\n policy-statement %s {\n  term %s {\nreplace:\n   from {\n", pol, term)
+		ew.printf("policy-options {\n policy-statement %s {\n  term %s {\n%s   from {\n", pol, term, juniperReplaceTag(o))
 	} else {
-		ew.printf("policy-options {\n policy-statement %s { \nreplace:\n  from {\n", o.Name)
+		ew.printf("policy-options {\n policy-statement %s { \n%s  from {\n", o.Name, juniperReplaceTag(o))
 	}
 
 	if o.Match != "" {
@@ -136,7 +144,7 @@ func writeJuniperRouteFilter(ew *errWriter, res *Result, o *Options) {
 
 func writeJuniperRouteFilterList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("policy-options {\nreplace:\n  route-filter-list %s {\n", o.Name)
+	ew.printf("policy-options {\n%s  route-filter-list %s {\n", juniperReplaceTag(o), o.Name)
 
 	if res.isPrefixEmpty(o) {
 		writeJuniperEmptyReject(ew, o, "")
@@ -201,7 +209,7 @@ func writeJuniperFilterEntry(ew *errWriter, itemPrefix string, e radix.Entry) {
 
 func writeJuniperASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("policy-options {\nreplace:\n as-path-group %s {\n", o.Name)
+	ew.printf("policy-options {\n%s as-path-group %s {\n", juniperReplaceTag(o), o.Name)
 
 	width := effectiveASWidth(o, juniperDefaultASPathWidth)
 	lineNo := 0
@@ -230,7 +238,7 @@ func writeJuniperASPath(ew *errWriter, res *Result, o *Options) {
 
 func writeJuniperOASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("policy-options {\nreplace:\n as-path-group %s {\n", o.Name)
+	ew.printf("policy-options {\n%s as-path-group %s {\n", juniperReplaceTag(o), o.Name)
 
 	width := effectiveASWidth(o, juniperDefaultOASPathWidth)
 	lineNo := 0
@@ -282,7 +290,7 @@ func finishJuniperASPath(ew *errWriter, nc, lineNo int) {
 
 func writeJuniperASList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("policy-options {\nreplace:\n as-list-group %s {\n", o.Name)
+	ew.printf("policy-options {\n%s as-list-group %s {\n", juniperReplaceTag(o), o.Name)
 
 	width := effectiveASWidth(o, juniperDefaultASSetWidth)
 	nc, lineNo := 0, 0
@@ -349,7 +357,7 @@ func finishJuniperASList(ew *errWriter, nc, lineNo int, replacement asn.ASN) {
 
 func writeJuniperOriginASList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("policy-options {\nreplace:\n as-list-group %s {\n", o.Name)
+	ew.printf("policy-options {\n%s as-list-group %s {\n", juniperReplaceTag(o), o.Name)
 
 	width := effectiveASWidth(o, juniperDefaultASListWidth)
 	lineNo := 0

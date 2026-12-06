@@ -92,6 +92,12 @@ type Request struct {
 	// UseServerExclude enables IRRd 4.4's server-side !e set exclusion when
 	// supported, falling back to client-side BFS on older servers.
 	UseServerExclude bool
+	// FailOnMissing fails generation with [ErrObjectMissing] when any requested
+	// IRR object is missing or expands to zero entries.
+	FailOnMissing bool
+	// NoDelete omits leading vendor deletion or replace statements (such as
+	// "no ip prefix-list" or Juniper "replace:").
+	NoDelete bool
 }
 
 // Validate checks r against vendor capabilities in reg (defaulting to
@@ -481,6 +487,7 @@ func (r *Request) FormatOptions() *format.Options {
 		CustomFormat:           r.CustomFormat,
 		EscapeJSONSlash:        r.EscapeJSONSlash,
 		NokiaOASPathOmitCommit: r.NokiaOASPathOmitCommit,
+		NoDelete:               r.NoDelete,
 	}
 }
 

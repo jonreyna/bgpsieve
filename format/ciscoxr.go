@@ -64,7 +64,11 @@ func formatCiscoXR(w io.Writer, res *Result, opts *Options) error {
 
 func writeCiscoXRPrefixList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("no prefix-set %s\nprefix-set %s\n", o.Name, o.Name)
+	if !o.NoDelete {
+		ew.printf("no prefix-set %s\n", o.Name)
+	}
+
+	ew.printf("prefix-set %s\n", o.Name)
 
 	tree := res.primaryTree(o.IPv6)
 	needsComma := false

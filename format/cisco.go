@@ -84,7 +84,9 @@ func writeCiscoPrefixList(ew *errWriter, res *Result, o *Options) {
 		emptyPrefix = "::/0"
 	}
 
-	ew.printf("no %s prefix-list %s\n", afProto, o.Name)
+	if !o.NoDelete {
+		ew.printf("no %s prefix-list %s\n", afProto, o.Name)
+	}
 
 	tree := res.primaryTree(o.IPv6)
 	if isTreeEmpty(tree) {
@@ -138,7 +140,9 @@ func writeCiscoPrefixEntry(ew *errWriter, afProto, name, seqStr string, e radix.
 
 func writeCiscoEACL(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("no ip access-list extended %s\n", o.Name)
+	if !o.NoDelete {
+		ew.printf("no ip access-list extended %s\n", o.Name)
+	}
 
 	tree := res.V4
 	if isTreeEmpty(tree) {
@@ -213,7 +217,9 @@ func uint32ToIPv4(v uint32) netip.Addr {
 
 func writeCiscoASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("no ip as-path access-list %s\n", o.Name)
+	if !o.NoDelete {
+		ew.printf("no ip as-path access-list %s\n", o.Name)
+	}
 
 	width := effectiveASWidth(o, ciscoDefaultASPathWidth)
 	empty := true
@@ -250,7 +256,9 @@ func writeCiscoASPath(ew *errWriter, res *Result, o *Options) {
 
 func writeCiscoOASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("no ip as-path access-list %s\n", o.Name)
+	if !o.NoDelete {
+		ew.printf("no ip as-path access-list %s\n", o.Name)
+	}
 
 	width := effectiveASWidth(o, ciscoDefaultOASPathWidth)
 	empty := true

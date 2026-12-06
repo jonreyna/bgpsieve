@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pborman/getopt/v2"
 
@@ -20,11 +21,108 @@ var (
 )
 
 type cliConfig struct {
-	compat      bgpsieve.Compat
-	request     bgpsieve.Request
-	localAddr   string
-	debugLevel  int
-	templateDir string
+	compat       bgpsieve.Compat
+	request      bgpsieve.Request
+	localAddr    string
+	debugLevel   int
+	templateDir  string
+	timeout      time.Duration
+	previousFile string
+}
+
+type longFlags struct {
+	hyper         *bool
+	showHelp      *bool
+	showVersion   *bool
+	stripBogons   *bool
+	maxPrefixes   *int
+	maxASNs       *int
+	failOnMissing *bool
+	noDelete      *bool
+	timeoutRaw    *string
+	previousFile  *string
+	templateDir   *string
+	vendor        *string
+}
+
+func registerLongFlags(set *getopt.Set, compat bgpsieve.Compat) *longFlags {
+
+	_ = set.StringLong("compat", 0, string(compat), "compatibility mode: native, bgpq3, or bgpq4")
+	return &longFlags{
+		hyper:         set.BoolLong("hyper", 0, "hyper-aggregation (supernets only)"),
+		showHelp:      set.BoolLong("help", 0, "show usage and exit"),
+		showVersion:   set.BoolLong("version", 0, "show version and exit"),
+		stripBogons:   set.BoolLong("strip-bogons", 0, "strip bogon/martian prefixes"),
+		maxPrefixes:   set.IntLong("max-prefixes", 0, 0, "fail if final prefix count exceeds limit"),
+		maxASNs:       set.IntLong("max-asns", 0, 0, "fail if expanded ASN count exceeds limit"),
+		failOnMissing: set.BoolLong("fail-on-missing", 0, "fail if an IRR object is missing or expands empty"),
+		noDelete:      set.BoolLong("no-delete", 0, "omit leading deletion or replace statement"),
+		timeoutRaw:    set.StringLong("timeout", 0, "", "overall command deadline (for example, 30s)"),
+		previousFile:  set.StringLong("previous", 0, "", "compare output with previous file and exit 3 if changed"),
+		templateDir:   set.StringLong("template-dir", 0, "", "directory of startup *.tmpl vendor plugins"),
+		vendor:        set.StringLong("vendor", 0, "", "vendor name (for example, arista or template:custom)"),
+	}
+}
+
+type parsedCommonTail struct {
+	match    string
+	sources  []string
+	timeout  time.Duration
+	objects  []string
+	stoplist []string
+	addr     string
+}
+
+func resolveCommonTail(set *getopt.Set, lf *longFlags, matchRaw, sourcesRaw, serverHost string, getenv func(string) string) (parsedCommonTail, error) {
+
+	match, err := resolveMatchFlag(set, matchRaw)
+	if err != nil {
+		return parsedCommonTail{}, err
+	}
+
+	sources, err := resolveSources(set, sourcesRaw, getenv)
+	if err != nil {
+		return parsedCommonTail{}, err
+	}
+
+	timeout, err := parseTimeoutFlag(*lf.timeoutRaw)
+	if err != nil {
+		return parsedCommonTail{}, err
+	}
+
+	objects, stoplist := splitObjectsAndExcept(set.Args())
+	if len(objects) == 0 {
+		return parsedCommonTail{}, errors.New("at least one IRR object or prefix is required")
+	}
+
+	addr, err := irrd.NormalizeAddr(serverHost)
+	if err != nil {
+		return parsedCommonTail{}, fmt.Errorf("invalid server address %q: %w", serverHost, err)
+	}
+
+	return parsedCommonTail{
+		match:    match,
+		sources:  sources,
+		timeout:  timeout,
+		objects:  objects,
+		stoplist: stoplist,
+		addr:     addr,
+	}, nil
+}
+
+func parseTimeoutFlag(raw string) (time.Duration, error) {
+
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid --timeout duration %q (expected positive Go duration like 30s)", raw)
+	}
+
+	return d, nil
 }
 
 type asnFlagEntry struct {
@@ -101,15 +199,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		vendorArista = new(bool)
 		vendorMK6    = new(bool)
 		vendorHXPL   = new(bool)
-
-		_           = set.StringLong("compat", 0, string(compat), "compatibility mode: native, bgpq3, or bgpq4")
-		hyperLong   = set.BoolLong("hyper", 0, "hyper-aggregation (supernets only)")
-		showHelp    = set.BoolLong("help", 0, "show usage and exit")
-		showVersion = set.BoolLong("version", 0, "show version and exit")
-		stripBogons = set.BoolLong("strip-bogons", 0, "strip bogon/martian prefixes")
-		maxPrefixes = set.IntLong("max-prefixes", 0, 0, "fail if final prefix count exceeds limit")
-		templateDir = set.StringLong("template-dir", 0, "", "directory of startup *.tmpl vendor plugins")
-		vendorLong  = set.StringLong("vendor", 0, "", "vendor name (for example, arista or template:custom)")
+		lf           = registerLongFlags(set, compat)
 	)
 
 	if compat == bgpsieve.CompatNative {
@@ -135,16 +225,16 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		return nil, err
 	}
 
-	if *showHelp {
+	if *lf.showHelp {
 		return nil, errShowHelp
 	}
 
-	if *showVersion {
+	if *lf.showVersion {
 		return nil, errShowVersion
 	}
 
 	vendor, err := resolveVendorFlag(set, vendorSelections{
-		vendorLong: *vendorLong,
+		vendorLong: *lf.vendor,
 		bird:       *vendorBIRD,
 		openbgpd:   *vendorOBGP,
 		juniper:    *vendorJun,
@@ -176,57 +266,47 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		return nil, err
 	}
 
-	match, err := resolveMatchFlag(set, *matchRaw)
+	tail, err := resolveCommonTail(set, lf, *matchRaw, *sourcesRaw, *serverHost, getenv)
 	if err != nil {
 		return nil, err
-	}
-
-	sources, err := resolveSources(set, *sourcesRaw, getenv)
-	if err != nil {
-		return nil, err
-	}
-
-	objects, stoplist := splitObjectsAndExcept(set.Args())
-	if len(objects) == 0 {
-		return nil, errors.New("at least one IRR object or prefix is required")
-	}
-
-	addr, err := irrd.NormalizeAddr(*serverHost)
-	if err != nil {
-		return nil, fmt.Errorf("invalid server address %q: %w", *serverHost, err)
 	}
 
 	cfg := &cliConfig{
-		compat:      compat,
-		localAddr:   *localAddr,
-		debugLevel:  *debugCount,
-		templateDir: *templateDir,
+		compat:       compat,
+		localAddr:    *localAddr,
+		debugLevel:   *debugCount,
+		templateDir:  *lf.templateDir,
+		timeout:      tail.timeout,
+		previousFile: *lf.previousFile,
 		request: bgpsieve.Request{
 			Compat:           compat,
-			Backend:          addr,
-			Addr:             addr,
-			Sources:          sources,
+			Backend:          tail.addr,
+			Addr:             tail.addr,
+			Sources:          tail.sources,
 			Vendor:           vendor,
 			Generation:       gen,
 			AddressFamily:    af,
 			Name:             *name,
-			Objects:          objects,
-			Stoplist:         stoplist,
+			Objects:          tail.objects,
+			Stoplist:         tail.stoplist,
 			ASNumber:         asNum,
 			ASWidthSet:       set.IsSet('W'),
 			ASDot:            *asdot,
 			Sequence:         *sequence || vendor == bgpsieve.VendorArista,
-			Match:            match,
+			Match:            tail.match,
 			CustomFormat:     *customFmt,
 			Aggregate:        *aggCount > 0,
-			HyperAggregate:   *hyperAgg || *hyperLong,
-			StripBogons:      *stripBogons,
+			HyperAggregate:   *hyperAgg || *lf.hyper,
+			StripBogons:      *lf.stripBogons,
 			ASN32:            *asn32 || vendor == bgpsieve.VendorOpenBGPD,
 			AllowAS23456:     *allowAS23456,
 			AllowSpecialASNs: *allowSpecial,
 			ValidateASNs:     *validateASNs,
 			Sequential:       *sequential,
-			MaxPrefixes:      *maxPrefixes,
+			MaxPrefixes:      *lf.maxPrefixes,
+			MaxASNs:          *lf.maxASNs,
+			FailOnMissing:    *lf.failOnMissing,
+			NoDelete:         *lf.noDelete,
 			UseServerExclude: compat == bgpsieve.CompatNative,
 		},
 	}
@@ -285,15 +365,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		validateASNs = set.Bool('w', "validate ASNs against registered routes")
 		_            = set.Bool('X', "generate Cisco IOS XR output")
 		genRFList    = set.Bool('z', "generate Juniper route-filter-list")
-
-		_           = set.StringLong("compat", 0, string(bgpsieve.CompatBgpq4), "compatibility mode: native, bgpq3, or bgpq4")
-		hyperLong   = set.BoolLong("hyper", 0, "hyper-aggregation (supernets only)")
-		showHelp    = set.BoolLong("help", 0, "show usage and exit")
-		showVersion = set.BoolLong("version", 0, "show version and exit")
-		stripBogons = set.BoolLong("strip-bogons", 0, "strip bogon/martian prefixes")
-		maxPrefixes = set.IntLong("max-prefixes", 0, 0, "fail if final prefix count exceeds limit")
-		templateDir = set.StringLong("template-dir", 0, "", "directory of startup *.tmpl vendor plugins")
-		vendorLong  = set.StringLong("vendor", 0, "", "vendor name")
+		lf           = registerLongFlags(set, bgpsieve.CompatBgpq4)
 	)
 
 	var (
@@ -323,15 +395,15 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		return nil, err
 	}
 
-	if *showHelp {
+	if *lf.showHelp {
 		return nil, errShowHelp
 	}
 
-	if *showVersion || *showVerShort {
+	if *lf.showVersion || *showVerShort {
 		return nil, errShowVersion
 	}
 
-	vendor, err = finalizeBgpq4Vendor(vendor, *vendorLong)
+	vendor, err = finalizeBgpq4Vendor(vendor, *lf.vendor)
 	if err != nil {
 		return nil, err
 	}
@@ -351,55 +423,45 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		return nil, err
 	}
 
-	match, err := resolveMatchFlag(set, *matchRaw)
+	tail, err := resolveCommonTail(set, lf, *matchRaw, *sourcesRaw, *serverHost, getenv)
 	if err != nil {
 		return nil, err
-	}
-
-	sources, err := resolveSources(set, *sourcesRaw, getenv)
-	if err != nil {
-		return nil, err
-	}
-
-	objects, stoplist := splitObjectsAndExcept(set.Args())
-	if len(objects) == 0 {
-		return nil, errors.New("at least one IRR object or prefix is required")
-	}
-
-	addr, err := irrd.NormalizeAddr(*serverHost)
-	if err != nil {
-		return nil, fmt.Errorf("invalid server address %q: %w", *serverHost, err)
 	}
 
 	cfg := &cliConfig{
-		compat:      bgpsieve.CompatBgpq4,
-		debugLevel:  *debugCount,
-		templateDir: *templateDir,
+		compat:       bgpsieve.CompatBgpq4,
+		debugLevel:   *debugCount,
+		templateDir:  *lf.templateDir,
+		timeout:      tail.timeout,
+		previousFile: *lf.previousFile,
 		request: bgpsieve.Request{
 			Compat:           bgpsieve.CompatBgpq4,
-			Backend:          addr,
-			Addr:             addr,
-			Sources:          sources,
+			Backend:          tail.addr,
+			Addr:             tail.addr,
+			Sources:          tail.sources,
 			Vendor:           vendor,
 			Generation:       gen,
 			AddressFamily:    af,
 			Name:             *name,
-			Objects:          objects,
-			Stoplist:         stoplist,
+			Objects:          tail.objects,
+			Stoplist:         tail.stoplist,
 			ASNumber:         asNum,
 			ASWidthSet:       set.IsSet('W'),
 			Sequence:         *sequence || vendor == bgpsieve.VendorArista,
-			Match:            match,
+			Match:            tail.match,
 			CustomFormat:     *customFmt,
 			Aggregate:        *aggCount > 0,
-			HyperAggregate:   *hyperLong,
-			StripBogons:      *stripBogons,
+			HyperAggregate:   *lf.hyper,
+			StripBogons:      *lf.stripBogons,
 			ASN32:            true,
 			AllowAS23456:     *allowSpecial,
 			AllowSpecialASNs: *allowSpecial,
 			ValidateASNs:     *validateASNs,
 			Sequential:       *sequential,
-			MaxPrefixes:      *maxPrefixes,
+			MaxPrefixes:      *lf.maxPrefixes,
+			MaxASNs:          *lf.maxASNs,
+			FailOnMissing:    *lf.failOnMissing,
+			NoDelete:         *lf.noDelete,
 			UseAQuery:        true,
 			UseServerExclude: true,
 		},

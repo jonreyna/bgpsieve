@@ -15,4 +15,7 @@ var (
 	// ErrPrefixLimitExceeded indicates that the post-transform prefix count
 	// exceeded [TransformOptions.MaxPrefixes].
 	ErrPrefixLimitExceeded = errors.New("bgpsieve: prefix limit exceeded")
+	// ErrObjectMissing indicates that a requested IRR object was not found or
+	// expanded to an empty result when [Request.FailOnMissing] was set.
+	ErrObjectMissing = errors.New("bgpsieve: object missing")
 )

@@ -69,7 +69,10 @@ func formatNokiaMD(w io.Writer, res *Result, opts *Options) error {
 
 func writeNokiaMDPrefixList(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("/configure policy-options\ndelete prefix-list %q\n", o.Name)
+	ew.writeString("/configure policy-options\n")
+	if !o.NoDelete {
+		ew.printf("delete prefix-list %q\n", o.Name)
+	}
 	ew.printf("prefix-list %q {\n", o.Name)
 
 	tree := res.primaryTree(o.IPv6)
@@ -106,7 +109,10 @@ func writeNokiaMDIPPrefixList(ew *errWriter, res *Result, o *Options) {
 		afProto = "ipv6"
 	}
 
-	ew.printf("/configure filter match-list\ndelete %s-prefix-list %q\n", afProto, o.Name)
+	ew.writeString("/configure filter match-list\n")
+	if !o.NoDelete {
+		ew.printf("delete %s-prefix-list %q\n", afProto, o.Name)
+	}
 	ew.printf("%s-prefix-list %q {\n", afProto, o.Name)
 
 	tree := res.primaryTree(o.IPv6)
@@ -123,7 +129,10 @@ func writeNokiaMDIPPrefixList(ew *errWriter, res *Result, o *Options) {
 
 func writeNokiaMDASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("/configure policy-options\ndelete as-path-group %q\n", o.Name)
+	ew.writeString("/configure policy-options\n")
+	if !o.NoDelete {
+		ew.printf("delete as-path-group %q\n", o.Name)
+	}
 	ew.printf("as-path-group %q {\n", o.Name)
 
 	width := effectiveASWidth(o, nokiaMDDefaultASPathWidth)
@@ -157,7 +166,10 @@ func writeNokiaMDASPath(ew *errWriter, res *Result, o *Options) {
 
 func writeNokiaMDOASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("/configure policy-options\ndelete as-path-group %q\n", o.Name)
+	ew.writeString("/configure policy-options\n")
+	if !o.NoDelete {
+		ew.printf("delete as-path-group %q\n", o.Name)
+	}
 	ew.printf("as-path-group %q {\n", o.Name)
 
 	width := effectiveASWidth(o, nokiaMDDefaultOASPathWidth)

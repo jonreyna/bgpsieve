@@ -31,4 +31,7 @@ type RawResult struct {
 	PrunedASNs int
 	// SourcePins is the number of source-pinned ("SOURCE::OBJECT") root inputs processed.
 	SourcePins int
+	// MissingObjects lists root AS-SET or ROUTE-SET names for which IRRd
+	// returned 'D' (key not found).
+	MissingObjects []string
 }

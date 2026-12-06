@@ -71,7 +71,9 @@ func writeHuaweiPrefixList(ew *errWriter, res *Result, o *Options) {
 		emptyPrefix = "::/0"
 	}
 
-	ew.printf("undo ip %s-prefix %s\n", afProto, o.Name)
+	if !o.NoDelete {
+		ew.printf("undo ip %s-prefix %s\n", afProto, o.Name)
+	}
 
 	tree := res.primaryTree(o.IPv6)
 	if isTreeEmpty(tree) {
@@ -108,7 +110,9 @@ func writeHuaweiPrefixEntry(ew *errWriter, afProto, name string, e radix.Entry) 
 
 func writeHuaweiASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("undo ip as-path-filter %s\n", o.Name)
+	if !o.NoDelete {
+		ew.printf("undo ip as-path-filter %s\n", o.Name)
+	}
 
 	width := effectiveASWidth(o, huaweiDefaultASPathWidth)
 	empty := true
@@ -144,7 +148,9 @@ func writeHuaweiASPath(ew *errWriter, res *Result, o *Options) {
 
 func writeHuaweiOASPath(ew *errWriter, res *Result, o *Options) {
 
-	ew.printf("undo ip as-path-filter %s\n", o.Name)
+	if !o.NoDelete {
+		ew.printf("undo ip as-path-filter %s\n", o.Name)
+	}
 
 	width := effectiveASWidth(o, huaweiDefaultOASPathWidth)
 	empty := true

@@ -982,5 +982,50 @@ func TestRetryAfterSeconds(t *testing.T) {
 	}
 }
 
+func TestSafetyOptionsNoDeleteAndFailOnMissing(t *testing.T) {
+
+	t.Parallel()
+
+	st := newTestStack(t, nil)
+
+	t.Run("no_delete_changes_output_and_etag", func(t *testing.T) {
+		t.Parallel()
+
+		req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+			strings.NewReader(`{"vendor":"cisco","objects":["192.0.2.0/24"]}`))
+		req1.Header.Set("Accept", "text/plain")
+		rec1 := httptest.NewRecorder()
+		st.handler.ServeHTTP(rec1, req1)
+
+		req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+			strings.NewReader(`{"vendor":"cisco","objects":["192.0.2.0/24"],"no_delete":true}`))
+		req2.Header.Set("Accept", "text/plain")
+		req2.Header.Set("If-None-Match", rec1.Header().Get("ETag"))
+		rec2 := httptest.NewRecorder()
+		st.handler.ServeHTTP(rec2, req2)
+
+		if rec2.Code != http.StatusOK || rec2.Header().Get("ETag") == rec1.Header().Get("ETag") {
+			t.Fatalf("no_delete ETag collision or status error: code=%d etag1=%s etag2=%s", rec2.Code, rec1.Header().Get("ETag"), rec2.Header().Get("ETag"))
+		}
+
+		if strings.Contains(rec2.Body.String(), "no ip prefix-list") {
+			t.Fatalf("no_delete=true still emitted delete line:\n%s", rec2.Body.String())
+		}
+	})
+
+	t.Run("fail_on_missing_returns_404_not_found", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+			strings.NewReader(`{"vendor":"cisco","objects":["AS-NO-SUCH-OBJECT"],"fail_on_missing":true}`))
+		rec := httptest.NewRecorder()
+		st.handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not_found") {
+			t.Fatalf("fail_on_missing: code=%d body=%s, want 404 not_found", rec.Code, rec.Body.String())
+		}
+	})
+}
+
 // Keep io import referenced cleanly across test helpers.
 var _ = io.Discard

@@ -69,7 +69,11 @@ func writeHuaweiXPLPrefixList(ew *errWriter, res *Result, o *Options) {
 		afProto = "ipv6"
 	}
 
-	ew.printf("no xpl %s-prefix-list %s\nxpl %s-prefix-list %s\n", afProto, o.Name, afProto, o.Name)
+	if !o.NoDelete {
+		ew.printf("no xpl %s-prefix-list %s\n", afProto, o.Name)
+	}
+
+	ew.printf("xpl %s-prefix-list %s\n", afProto, o.Name)
 
 	tree := res.primaryTree(o.IPv6)
 	if !isTreeEmpty(tree) {
