@@ -1,0 +1,275 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
+)
+
+func writeTempRPKIFile(t *testing.T, name, content string) string {
+
+	t.Helper()
+
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+
+	return p
+}
+
+func TestCLIRPKIPruning(t *testing.T) {
+
+	t.Parallel()
+
+	srv, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatalf("start mock irrd: %v", err)
+	}
+
+	t.Cleanup(func() { _ = srv.Close() })
+
+	srv.SetFixture("", "!iAS-CUST,1", "AS100", "AS200")
+	srv.SetFixture("", "!iAS-CUST", "AS100", "AS200")
+	srv.SetFixture("", "!gas100", "192.0.2.0/24", "203.0.113.0/24")
+	srv.SetFixture("", "!gas200", "198.51.100.0/24")
+	// !a4 intentionally returns all three without per-AS origin; bgpq4 mode must NOT use !a4 when RPKI pruning is enabled.
+	srv.SetFixture("", "!a4AS-CUST", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+
+	nowUnix := time.Now().UTC().Unix()
+	freshVRPJSON := fmt.Sprintf(`{
+		"metadata": {"generated": %d},
+		"roas": [
+			{"prefix": "192.0.2.0/24", "maxLength": 24, "asn": "AS100", "ta": "arin"},
+			{"prefix": "198.51.100.0/24", "maxLength": 24, "asn": "AS100", "ta": "arin"}
+		]
+	}`, nowUnix)
+
+	t.Run("vrps_file_prunes_invalid_in_native_and_bgpq4_modes_with_debug_stats", func(t *testing.T) {
+		t.Parallel()
+
+		vrpPath := writeTempRPKIFile(t, "vrps.json", freshVRPJSON)
+
+		for _, prog := range []string{"bgpsieve", "bgpq4"} {
+			var out, errBuf bytes.Buffer
+			code := run(context.Background(), []string{
+				prog, "-h", srv.Addr(), "-d",
+				"--rpki-vrps", vrpPath, "--rpki-drop-invalid",
+				"AS-CUST",
+			}, emptyEnv, &out, &errBuf)
+			if code != exitCodeOK {
+				t.Fatalf("%s: code=%d stderr=%q, want 0", prog, code, errBuf.String())
+			}
+
+			got := out.String()
+			if !strings.Contains(got, "192.0.2.0/24") || !strings.Contains(got, "203.0.113.0/24") {
+				t.Fatalf("%s: expected Valid and NotFound prefixes in:\n%s", prog, got)
+			}
+
+			if strings.Contains(got, "198.51.100.0/24") {
+				t.Fatalf("%s: expected Invalid prefix 198.51.100.0/24 to be dropped:\n%s", prog, got)
+			}
+
+			if !strings.Contains(errBuf.String(), "bgpsieve: rpki: valid=1 notfound=1 dropped_invalid=1") {
+				t.Fatalf("%s: stderr missing RPKI debug counts: %q", prog, errBuf.String())
+			}
+		}
+	})
+
+	t.Run("vrps_url_and_slurm_override", func(t *testing.T) {
+		t.Parallel()
+
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(freshVRPJSON))
+		}))
+		t.Cleanup(httpSrv.Close)
+
+		// SLURM asserts AS200 is valid for 198.51.100.0/24, saving it from being pruned.
+		slurmPath := writeTempRPKIFile(t, "local.slurm", `{
+			"slurmVersion": 1,
+			"validationOutputFilters": {"prefixFilters": [], "bgpsecFilters": []},
+			"locallyAddedAssertions": {
+				"prefixAssertions": [
+					{"asn": 200, "prefix": "198.51.100.0/24", "maxPrefixLength": 24, "comment": "local override"}
+				],
+				"bgpsecAssertions": []
+			}
+		}`)
+
+		var out, errBuf bytes.Buffer
+		code := run(context.Background(), []string{
+			"bgpsieve", "-h", srv.Addr(),
+			"--rpki-vrps", httpSrv.URL,
+			"--rpki-slurm", slurmPath,
+			"--rpki-drop-invalid",
+			"AS-CUST",
+		}, emptyEnv, &out, &errBuf)
+		if code != exitCodeOK {
+			t.Fatalf("code=%d stderr=%q, want 0", code, errBuf.String())
+		}
+
+		got := out.String()
+		if !strings.Contains(got, "198.51.100.0/24") {
+			t.Fatalf("expected SLURM-asserted prefix 198.51.100.0/24 to survive:\n%s", got)
+		}
+	})
+
+	t.Run("stale_vrps_returns_exit_6_native_and_1_compat", func(t *testing.T) {
+		t.Parallel()
+
+		staleUnix := time.Now().UTC().Add(-48 * time.Hour).Unix()
+		staleJSON := fmt.Sprintf(`{"metadata":{"generated":%d},"roas":[{"prefix":"192.0.2.0/24","maxLength":24,"asn":100}]}`, staleUnix)
+		stalePath := writeTempRPKIFile(t, "stale.json", staleJSON)
+
+		var out, errBuf bytes.Buffer
+		code := run(context.Background(), []string{
+			"bgpsieve", "-h", srv.Addr(),
+			"--rpki-vrps", stalePath, "--rpki-max-age", "24h", "--rpki-drop-invalid",
+			"AS-CUST",
+		}, emptyEnv, &out, &errBuf)
+		if code != exitCodeRPKIStale {
+			t.Fatalf("native stale: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeRPKIStale)
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		code = run(context.Background(), []string{
+			"bgpq4", "-h", srv.Addr(),
+			"--rpki-vrps", stalePath, "--rpki-max-age", "24h", "--rpki-drop-invalid",
+			"AS-CUST",
+		}, emptyEnv, &out, &errBuf)
+		if code != exitCodeError {
+			t.Fatalf("bgpq4 stale: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeError)
+		}
+	})
+
+	t.Run("unknown_origin_policies_cli", func(t *testing.T) {
+		t.Parallel()
+
+		vrpPath := writeTempRPKIFile(t, "vrps.json", freshVRPJSON)
+
+		// Static prefix 198.51.100.0/24 has unknown origin.
+		var outKeep, errKeep bytes.Buffer
+		if code := run(context.Background(), []string{
+			"bgpsieve", "--rpki-vrps", vrpPath, "--rpki-drop-invalid", "--unknown-origin", "keep",
+			"198.51.100.0/24",
+		}, emptyEnv, &outKeep, &errKeep); code != exitCodeOK {
+			t.Fatalf("keep: code=%d stderr=%q", code, errKeep.String())
+		}
+
+		if !strings.Contains(outKeep.String(), "198.51.100.0/24") {
+			t.Fatalf("keep should retain static prefix:\n%s", outKeep.String())
+		}
+
+		var outDrop, errDrop bytes.Buffer
+		if code := run(context.Background(), []string{
+			"bgpsieve", "--rpki-vrps", vrpPath, "--rpki-drop-invalid", "--unknown-origin", "drop",
+			"198.51.100.0/24",
+		}, emptyEnv, &outDrop, &errDrop); code != exitCodeOK {
+			t.Fatalf("drop: code=%d stderr=%q", code, errDrop.String())
+		}
+
+		if strings.Contains(outDrop.String(), "198.51.100.0/24") {
+			t.Fatalf("drop should remove unknown-origin static prefix:\n%s", outDrop.String())
+		}
+	})
+
+	t.Run("rpki_irr_source_and_irrd_rpki_aware_crosscheck", func(t *testing.T) {
+		t.Parallel()
+
+		// Plain IRR server that also exposes source RPKI pseudo-objects with max-length.
+		plainSrv, sErr := irrdtest.NewServer()
+		if sErr != nil {
+			t.Fatalf("start plain mock irrd: %v", sErr)
+		}
+
+		t.Cleanup(func() { _ = plainSrv.Close() })
+
+		plainSrv.SetFixture("", "!iAS-EDGE,1", "AS100", "AS200")
+		plainSrv.SetFixture("", "!gas100", "192.0.2.0/24", "198.51.100.0/25")
+		plainSrv.SetFixture("", "!gas200", "203.0.113.0/24")
+
+		// RPKI pseudo-objects: 192.0.2.0/24 AS100 max-length 24 (Valid),
+		// 198.51.100.0/24 AS100 max-length 24 (makes /25 Invalid!),
+		// 203.0.113.0/24 AS100 max-length 24 (makes AS200 Invalid!).
+		plainSrv.SetFixture("RPKI", "!r192.0.2.0/24,L", "192.0.2.0/24")
+		plainSrv.SetFixture("RPKI", "!mroute,192.0.2.0/24",
+			"route: 192.0.2.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n")
+		plainSrv.SetFixture("RPKI", "!r198.51.100.0/25,L", "198.51.100.0/24")
+		plainSrv.SetFixture("RPKI", "!mroute,198.51.100.0/24",
+			"route: 198.51.100.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n")
+		plainSrv.SetFixture("RPKI", "!r203.0.113.0/24,L", "203.0.113.0/24")
+		plainSrv.SetFixture("RPKI", "!mroute,203.0.113.0/24",
+			"route: 203.0.113.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n")
+
+		// Simulated RPKI-aware IRRd server that already filters out Invalid routes server-side.
+		rpkiAwareSrv, rErr := irrdtest.NewServer()
+		if rErr != nil {
+			t.Fatalf("start rpki-aware mock irrd: %v", rErr)
+		}
+
+		t.Cleanup(func() { _ = rpkiAwareSrv.Close() })
+
+		rpkiAwareSrv.SetFixture("", "!iAS-EDGE,1", "AS100", "AS200")
+		rpkiAwareSrv.SetFixture("", "!gas100", "192.0.2.0/24")
+		rpkiAwareSrv.SetFixture("", "!gas200")
+
+		var outClientPruned, errClient bytes.Buffer
+		if code := run(context.Background(), []string{
+			"bgpsieve", "-h", plainSrv.Addr(),
+			"--rpki-irr-source", "--rpki-drop-invalid",
+			"AS-EDGE",
+		}, emptyEnv, &outClientPruned, &errClient); code != exitCodeOK {
+			t.Fatalf("rpki-irr-source: code=%d stderr=%q", code, errClient.String())
+		}
+
+		var outServerPruned, errServer bytes.Buffer
+		if code := run(context.Background(), []string{
+			"bgpsieve", "-h", rpkiAwareSrv.Addr(),
+			"AS-EDGE",
+		}, emptyEnv, &outServerPruned, &errServer); code != exitCodeOK {
+			t.Fatalf("rpki-aware server: code=%d stderr=%q", code, errServer.String())
+		}
+
+		if outClientPruned.String() != outServerPruned.String() {
+			t.Fatalf("client RPKI pruning mismatch vs RPKI-aware IRRd:\nclient:\n%s\nserver:\n%s",
+				outClientPruned.String(), outServerPruned.String())
+		}
+	})
+
+	t.Run("flag_validation_errors", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "drop_invalid_without_source", args: []string{"bgpsieve", "--rpki-drop-invalid", "AS100"}},
+			{name: "both_vrps_and_irr_source", args: []string{"bgpsieve", "--rpki-vrps", "a.json", "--rpki-irr-source", "AS100"}},
+			{name: "invalid_max_age", args: []string{"bgpsieve", "--rpki-max-age", "nope", "AS100"}},
+			{name: "zero_max_age", args: []string{"bgpsieve", "--rpki-max-age", "0s", "AS100"}},
+			{name: "invalid_unknown_origin", args: []string{"bgpsieve", "--unknown-origin", "maybe", "AS100"}},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var out, errBuf bytes.Buffer
+				if code := run(context.Background(), tc.args, emptyEnv, &out, &errBuf); code != exitCodeError {
+					t.Fatalf("args=%v: code=%d stderr=%q, want %d", tc.args, code, errBuf.String(), exitCodeError)
+				}
+			})
+		}
+	})
+}

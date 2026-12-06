@@ -11,6 +11,15 @@ type ExpansionStats struct {
 	IPv6Prefixes int
 	// BogonsStripped is the total number of bogon prefixes removed by StripBogons.
 	BogonsStripped int
+	// RPKIDroppedInvalid is the total number of prefixes removed because all of
+	// their origins validated as RPKI Invalid (or were dropped by
+	// [UnknownOriginDrop]).
+	RPKIDroppedInvalid int
+	// RPKIValid is the count of retained prefixes with at least one RPKI Valid origin.
+	RPKIValid int
+	// RPKINotFound is the count of retained prefixes with no Valid origin and
+	// at least one NotFound or retained origin-unknown state.
+	RPKINotFound int
 	// SuggestedMaxPrefix is a recommended BGP session maximum-prefix ceiling
 	// derived from retained routes after bogon stripping and prior to refinement
 	// or aggregation compression (excluding routes shorter than RefineLow, with
