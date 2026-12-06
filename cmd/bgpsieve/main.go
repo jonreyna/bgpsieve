@@ -57,9 +57,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return 1
 	}
 
-	if valErr := cfg.request.Validate(reg); valErr != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
-		return exitCodeError
+	if cfg.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.timeout)
+		defer cancel()
+	}
+
+	if code, ok := prepareRequest(ctx, cfg, reg, stderr); !ok {
+		return code
 	}
 
 	var prevBytes []byte
@@ -69,12 +74,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			_, _ = fmt.Fprintf(stderr, "bgpsieve: read --previous %q: %v\n", cfg.previousFile, err)
 			return exitCodeError
 		}
-	}
-
-	if cfg.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, cfg.timeout)
-		defer cancel()
 	}
 
 	pool := irrd.NewPool(&irrd.PoolConfig{
@@ -96,8 +95,49 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		exp = bgpsieve.MiddlewareExpanderLog(logger)(exp)
 	}
 
-	gen := bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
+	gen := buildGenerator(cfg, exp, reg, pool)
 	return executeGenerate(ctx, cfg, gen, prevBytes, stdout, stderr)
+}
+
+func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, stderr io.Writer) (int, bool) {
+
+	if cfg.rpki.vrpsSource != "" {
+		tbl, rpkiErr := loadStaticRPKITable(ctx, &cfg.rpki)
+		if rpkiErr != nil {
+			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", rpkiErr)
+			return exitCodeForError(cfg.compat, rpkiErr), false
+		}
+
+		cfg.request.RPKITable = tbl
+	}
+
+	if !cfg.rpki.useIRRSource {
+		if valErr := cfg.request.Validate(reg); valErr != nil {
+			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
+			return exitCodeError, false
+		}
+
+		return exitCodeOK, true
+	}
+
+	// Validate everything except RPKITable (which is loaded from IRRd after expansion).
+	checkReq := cfg.request
+	checkReq.RPKIDropInvalid = false
+	if valErr := checkReq.Validate(reg); valErr != nil {
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
+		return exitCodeError, false
+	}
+
+	return exitCodeOK, true
+}
+
+func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry, pool *irrd.Pool) bgpsieve.Generator {
+
+	if cfg.rpki.useIRRSource && cfg.request.RPKIDropInvalid {
+		return newIRRdRPKIGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), pool, cfg.rpki.slurmPath)
+	}
+
+	return bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
 }
 
 func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prevBytes []byte, stdout, stderr io.Writer) int {
@@ -112,7 +152,8 @@ func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator
 func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) int {
 
 	bw := bufio.NewWriterSize(stdout, 64*1024)
-	if _, err := gen.Generate(ctx, &cfg.request, bw); err != nil {
+	res, err := gen.Generate(ctx, &cfg.request, bw)
+	if err != nil {
 		if errors.Is(err, syscall.EPIPE) {
 			return exitCodeOK
 		}
@@ -120,6 +161,8 @@ func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generato
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
 		return exitCodeForError(cfg.compat, err)
 	}
+
+	logRPKIDebugStats(stderr, cfg, res)
 
 	if err := bw.Flush(); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
@@ -136,10 +179,13 @@ func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generato
 func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prevBytes []byte, stdout, stderr io.Writer) int {
 
 	var buf bytes.Buffer
-	if _, err := gen.Generate(ctx, &cfg.request, &buf); err != nil {
+	res, err := gen.Generate(ctx, &cfg.request, &buf)
+	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
 		return exitCodeForError(cfg.compat, err)
 	}
+
+	logRPKIDebugStats(stderr, cfg, res)
 
 	if _, err := stdout.Write(buf.Bytes()); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
@@ -157,6 +203,14 @@ func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Gener
 	}
 
 	return exitCodeOK
+}
+
+func logRPKIDebugStats(stderr io.Writer, cfg *cliConfig, res *bgpsieve.Result) {
+
+	if cfg.debugLevel > 0 && cfg.request.RPKIDropInvalid && res != nil {
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: rpki: valid=%d notfound=%d dropped_invalid=%d\n",
+			res.Stats.RPKIValid, res.Stats.RPKINotFound, res.Stats.RPKIDroppedInvalid)
+	}
 }
 
 func buildRegistry(templateDir string) (*format.Registry, error) {
@@ -243,6 +297,12 @@ bgpsieve extensions:
   --timeout DURATION   overall command deadline (for example, 30s)
   --no-delete          omit leading deletion or replace statement
   --previous FILE      compare output with FILE, report +added/-removed lines, exit 3 if changed
+  --rpki-vrps PATH|URL load VRP JSON (rpki-client, Routinator, RIPE) from file or URL
+  --rpki-slurm PATH    apply RFC 8416 SLURM local filters and assertions
+  --rpki-irr-source    load covering RPKI pseudo-objects (with max-length) from IRRd source RPKI
+  --rpki-max-age DUR   reject VRP datasets older than DUR (default: 24h)
+  --rpki-drop-invalid  prune RPKI-Invalid prefixes before refinement and aggregation
+  --unknown-origin POL policy for origin-unknown prefixes during RPKI pruning (keep, drop, lookup)
   --template-dir DIR   load startup *.tmpl vendor plugins from DIR
   --vendor NAME        select vendor by name (for example, arista, mikrotik7, template:custom)
   --help               display this usage summary
@@ -255,6 +315,7 @@ Exit codes (native mode):
   3  output changed compared to --previous FILE
   4  IRR object missing or empty (--fail-on-missing)
   5  safety cap exceeded (--max-prefixes, --max-asns, or range/payload limit)
+  6  RPKI VRP dataset is stale (--rpki-max-age exceeded)
 
 bgpsieve version %s
 Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)

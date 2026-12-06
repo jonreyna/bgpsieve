@@ -6,6 +6,7 @@ import (
 	"github.com/jonreyna/bgpsieve/asn"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/radix"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 // Request specifies an end-to-end BGP routing policy generation request.
@@ -98,6 +99,14 @@ type Request struct {
 	// NoDelete omits leading vendor deletion or replace statements (such as
 	// "no ip prefix-list" or Juniper "replace:").
 	NoDelete bool
+	// RPKITable supplies the VRP dataset used when RPKIDropInvalid is true.
+	RPKITable *rpki.Table
+	// RPKIDropInvalid prunes RPKI-Invalid prefixes before refinement and
+	// aggregation.
+	RPKIDropInvalid bool
+	// UnknownOriginPolicy selects how origin-unknown prefixes are handled when
+	// RPKI validation is active (default [UnknownOriginKeep]).
+	UnknownOriginPolicy UnknownOriginPolicy
 }
 
 // Validate checks r against vendor capabilities in reg (defaulting to
@@ -115,6 +124,14 @@ func (r *Request) Validate(reg *format.Registry) error {
 
 	if !r.Compat.IsValid() {
 		return &ValidationError{Field: "compat", Reason: fmt.Sprintf("unknown compat mode %q", r.Compat)}
+	}
+
+	if !r.UnknownOriginPolicy.IsValid() {
+		return &ValidationError{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q (expected keep, drop, or lookup)", r.UnknownOriginPolicy)}
+	}
+
+	if r.RPKIDropInvalid && r.RPKITable == nil {
+		return &ValidationError{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
 	vendor := r.effectiveVendor()
@@ -438,8 +455,10 @@ func (r *Request) ExpandRequest() *ExpandRequest {
 		ParseOptions:             r.ParseOptions,
 		MaxExpandedRangePrefixes: r.MaxExpandedRangePrefixes,
 		MaxASNs:                  r.MaxASNs,
-		UseAQuery:                r.UseAQuery,
+		UseAQuery:                r.UseAQuery && !r.RPKIDropInvalid,
 		UseServerExclude:         r.UseServerExclude,
+		RequireOrigins:           r.RPKIDropInvalid,
+		ResolveUnknownOrigins:    r.RPKIDropInvalid && r.UnknownOriginPolicy == UnknownOriginLookup,
 	}
 }
 
@@ -448,12 +467,15 @@ func (r *Request) ExpandRequest() *ExpandRequest {
 func (r *Request) TransformOptions() *TransformOptions {
 
 	return &TransformOptions{
-		StripBogons:    r.StripBogons,
-		RefineLow:      r.RefineLow,
-		RefineHigh:     r.RefineHigh,
-		Aggregate:      r.Aggregate,
-		HyperAggregate: r.HyperAggregate,
-		MaxPrefixes:    r.MaxPrefixes,
+		StripBogons:         r.StripBogons,
+		RPKITable:           r.RPKITable,
+		RPKIDropInvalid:     r.RPKIDropInvalid,
+		UnknownOriginPolicy: r.UnknownOriginPolicy,
+		RefineLow:           r.RefineLow,
+		RefineHigh:          r.RefineHigh,
+		Aggregate:           r.Aggregate,
+		HyperAggregate:      r.HyperAggregate,
+		MaxPrefixes:         r.MaxPrefixes,
 	}
 }
 

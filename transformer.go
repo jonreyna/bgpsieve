@@ -3,10 +3,13 @@ package bgpsieve
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 
+	"github.com/jonreyna/bgpsieve/asn"
 	"github.com/jonreyna/bgpsieve/expander"
 	"github.com/jonreyna/bgpsieve/radix"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 // Transformer clones an immutable [RawResult] and applies post-expansion prefix
@@ -74,6 +77,11 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		stats.BogonsStripped = stripTreeBogons(v4, origins) + stripTreeBogons(v6, origins)
 	}
 
+	if o.RPKIDropInvalid && o.RPKITable != nil {
+		pruneTreeRPKI(v4, origins, o.RPKITable, o.UnknownOriginPolicy, &stats)
+		pruneTreeRPKI(v6, origins, o.RPKITable, o.UnknownOriginPolicy, &stats)
+	}
+
 	// Count retained routes before refinement or aggregation can collapse covered
 	// descendants into glue nodes, excluding routes shorter than RefineLow.
 	retainedRoutes := countRetainedRoutes(v4, o.RefineLow) + countRetainedRoutes(v6, o.RefineLow)
@@ -84,25 +92,7 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	stats.BeforeAggregateV4 = countActiveEntries(v4)
 	stats.BeforeAggregateV6 = countActiveEntries(v6)
 
-	if o.Aggregate || o.HyperAggregate {
-		if v4 != nil {
-			v4.Aggregate()
-		}
-
-		if v6 != nil {
-			v6.Aggregate()
-		}
-	}
-
-	if o.HyperAggregate {
-		if v4 != nil {
-			v4.HyperAggregate()
-		}
-
-		if v6 != nil {
-			v6.HyperAggregate()
-		}
-	}
+	applyAggregation(v4, v6, o.Aggregate, o.HyperAggregate)
 
 	stats.IPv4Prefixes = countActiveEntries(v4)
 	stats.IPv6Prefixes = countActiveEntries(v6)
@@ -129,10 +119,41 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	}, nil
 }
 
+func applyAggregation(v4, v6 *radix.Tree, aggregate, hyper bool) {
+
+	if aggregate || hyper {
+		if v4 != nil {
+			v4.Aggregate()
+		}
+
+		if v6 != nil {
+			v6.Aggregate()
+		}
+	}
+
+	if hyper {
+		if v4 != nil {
+			v4.HyperAggregate()
+		}
+
+		if v6 != nil {
+			v6.HyperAggregate()
+		}
+	}
+}
+
 func validateTransformOptions(v4, v6 *radix.Tree, o *TransformOptions) error {
 
 	if o.MaxPrefixes < 0 {
 		return &ValidationError{Field: "max_prefixes", Reason: "must be >= 0"}
+	}
+
+	if !o.UnknownOriginPolicy.IsValid() {
+		return &ValidationError{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q", o.UnknownOriginPolicy)}
+	}
+
+	if o.RPKIDropInvalid && o.RPKITable == nil {
+		return &ValidationError{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
 	if o.RefineLow == 0 && o.RefineHigh == 0 {
@@ -201,6 +222,95 @@ func stripTreeBogons(t *radix.Tree, origins *expander.OriginIndex) int {
 	}
 
 	return removed
+}
+
+func pruneTreeRPKI(t *radix.Tree, origins *expander.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy, stats *ExpansionStats) {
+
+	if t == nil || table == nil {
+		return
+	}
+
+	var toDelete []netip.Prefix
+	for e := range t.Entries() {
+		keep, valid := evaluatePrefixForPruning(e.Prefix, origins, table, unknownPolicy)
+		if !keep {
+			toDelete = append(toDelete, e.Prefix)
+			continue
+		}
+
+		if valid {
+			stats.RPKIValid++
+		} else {
+			stats.RPKINotFound++
+		}
+	}
+
+	for _, p := range toDelete {
+		if t.Delete(p) {
+			stats.RPKIDroppedInvalid++
+		}
+
+		if origins != nil {
+			origins.Delete(p)
+		}
+	}
+}
+
+func evaluatePrefixForPruning(p netip.Prefix, origins *expander.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy) (keep, hasValid bool) {
+
+	info, found := origins.Lookup(p)
+	if !found || len(info.ASNs) == 0 {
+		if unknownPolicy == UnknownOriginDrop {
+			return false, false
+		}
+
+		return true, false
+	}
+
+	var surviving []asn.ASN
+	hasNotFound := false
+	for _, origin := range info.ASNs {
+		switch table.Validate(p, uint32(origin)) {
+		case rpki.Valid:
+			hasValid = true
+			surviving = append(surviving, origin)
+
+		case rpki.NotFound:
+			hasNotFound = true
+			surviving = append(surviving, origin)
+
+		case rpki.Invalid:
+			// Drop this (prefix, origin) pair.
+		}
+	}
+
+	if len(surviving) == 0 {
+		if info.Unknown && unknownPolicy != UnknownOriginDrop {
+			origins.Delete(p)
+			origins.MarkUnknown(p, expander.OriginSourceStatic)
+			return true, false
+		}
+
+		return false, false
+	}
+
+	if len(surviving) < len(info.ASNs) {
+		origins.Delete(p)
+		for _, a := range surviving {
+			origins.AddOrigin(p, a, "")
+		}
+
+		if info.Unknown && unknownPolicy != UnknownOriginDrop {
+			origins.MarkUnknown(p, "")
+		}
+
+		for _, src := range info.Sources {
+			origins.AddOrigin(p, surviving[0], src)
+		}
+	}
+
+	_ = hasNotFound
+	return true, hasValid
 }
 
 func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8) {

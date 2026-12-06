@@ -12,6 +12,7 @@ import (
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/radix"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 	exitCodeChanged        = 3
 	exitCodeMissing        = 4
 	exitCodeCapExceeded    = 5
+	exitCodeRPKIStale      = 6
 )
 
 func exitCodeForError(compat bgpsieve.Compat, err error) int {
@@ -36,6 +38,9 @@ func exitCodeForError(compat bgpsieve.Compat, err error) int {
 	}
 
 	switch {
+	case errors.Is(err, rpki.ErrStaleData):
+		return exitCodeRPKIStale
+
 	case errors.Is(err, bgpsieve.ErrObjectMissing):
 		return exitCodeMissing
 
@@ -56,7 +61,9 @@ func isCapExceededError(err error) bool {
 		errors.Is(err, expander.ErrTooManyASNs) ||
 		errors.Is(err, radix.ErrRangeTooLarge) ||
 		errors.Is(err, irrd.ErrPayloadTooLarge) ||
-		errors.Is(err, format.ErrOutputLimitExceeded)
+		errors.Is(err, format.ErrOutputLimitExceeded) ||
+		errors.Is(err, rpki.ErrPayloadTooLarge) ||
+		errors.Is(err, rpki.ErrTooManyVRPs)
 }
 
 func isIRRUnreachableError(err error) bool {

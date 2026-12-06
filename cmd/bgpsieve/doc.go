@@ -11,6 +11,7 @@
 //   - 3: output changed compared to --previous FILE
 //   - 4: IRR object missing or expanded to an empty result (--fail-on-missing)
 //   - 5: safety cap exceeded (--max-prefixes, --max-asns, or range/payload limit)
+//   - 6: RPKI VRP dataset is stale (--rpki-max-age exceeded)
 //
 // Derived from bgpq3, originally created by Alexandre Snarskii
 // (http://snar.spb.ru/prog/bgpq3/), with bgpq4 compatibility.
