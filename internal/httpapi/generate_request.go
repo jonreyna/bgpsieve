@@ -22,6 +22,8 @@ const maxJSONRequestBodyBytes = 1 << 20 // 1 MiB
 
 // GenerateRequest is the HTTP JSON payload accepted by POST /v1/generate.
 type GenerateRequest struct {
+	// Compat selects optional compatibility mode ("native", "bgpq3", or "bgpq4").
+	Compat string `json:"compat,omitempty"`
 	// Backend selects an allowlisted IRRd backend name (defaults to server default).
 	Backend string `json:"backend,omitempty"`
 	// Sources lists IRR sources in lookup priority order.
@@ -342,6 +344,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 	}
 
 	req := bgpsieve.Request{
+		Compat:                   bgpsieve.Compat(strings.ToLower(strings.TrimSpace(dto.Compat))),
 		Backend:                  backendName,
 		Addr:                     backendAddr,
 		Sources:                  dto.Sources,
@@ -462,8 +465,9 @@ func computeRequestETag(rawRevision string, req *bgpsieve.Request, accept string
 
 	fmtOpts := req.FormatOptions()
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "rev=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|m=%s|cf=%s|pl=%t",
+	_, _ = fmt.Fprintf(h, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|m=%s|cf=%s|pl=%t",
 		rawRevision,
+		req.Compat,
 		resolvedVendor(req),
 		resolvedGeneration(req),
 		resolvedAddressFamily(req),

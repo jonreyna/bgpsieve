@@ -14,18 +14,22 @@ import (
 	"github.com/jonreyna/bgpsieve/irrd"
 )
 
-const defaultServer = "whois.radb.net:43"
-
 var (
 	errShowHelp    = errors.New("show help")
 	errShowVersion = errors.New("show version")
 )
 
 type cliConfig struct {
+	compat      bgpsieve.Compat
 	request     bgpsieve.Request
 	localAddr   string
 	debugLevel  int
 	templateDir string
+}
+
+type asnFlagEntry struct {
+	flag  string
+	value string
 }
 
 func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error) {
@@ -34,8 +38,24 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		args = []string{"bgpsieve"}
 	}
 
+	compat, err := resolvePersonality(args, getenv)
+	if err != nil {
+		return nil, err
+	}
+
+	if compat == bgpsieve.CompatBgpq4 {
+		return parseBgpq4Args(args, getenv)
+	}
+
+	return parseStandardArgs(args, getenv, compat)
+}
+
+func parseStandardArgs(args []string, getenv func(string) string, compat bgpsieve.Compat) (*cliConfig, error) {
+
 	set := getopt.New()
 	set.SetUsage(func() {})
+
+	defaultSrv := defaultServerForCompat(compat)
 
 	var (
 		allowAS23456 = set.Bool('2', "allow routes belonging to AS23456")
@@ -53,7 +73,7 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		_            = set.String('f', "", "generate input as-path access-list")
 		_            = set.String('G', "", "generate output as-path access-list")
 		hyperAgg     = set.Bool('H', "hyper-aggregation (supernets only)")
-		serverHost   = set.String('h', defaultServer, "IRRd host[:port]")
+		serverHost   = set.String('h', defaultSrv, "IRRd host[:port]")
 		localAddr    = set.String('I', "", "local source IP address to bind")
 		vendorJun    = set.Bool('J', "generate Juniper JunOS output")
 		vendorJSON   = set.Bool('j', "generate JSON output")
@@ -67,7 +87,7 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		allowSpecial = set.Bool('p', "allow private, documentation, and reserved ASNs")
 		refineLowStr = set.String('r', "", "allow more-specific routes from masklen")
 		refineHiStr  = set.String('R', "", "allow more-specific routes up to masklen")
-		sequence     = set.Bool('s', "generate sequence numbers (Cisco IOS only)")
+		sequence     = set.Bool('s', "generate sequence numbers (Cisco IOS / Arista EOS)")
 		sourcesRaw   = set.String('S', "", "comma-separated IRR sources")
 		genASSet     = set.Bool('t', "generate as-set / Juniper as-list-group")
 		sequential   = set.Bool('T', "disable IRRd request pipelining")
@@ -78,13 +98,25 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		afMixed      = set.Bool('x', "generate mixed IPv4/IPv6 filters")
 		genRFList    = set.Bool('z', "generate Juniper route-filter-list")
 
+		vendorArista = new(bool)
+		vendorMK6    = new(bool)
+		vendorHXPL   = new(bool)
+
+		_           = set.StringLong("compat", 0, string(compat), "compatibility mode: native, bgpq3, or bgpq4")
+		hyperLong   = set.BoolLong("hyper", 0, "hyper-aggregation (supernets only)")
 		showHelp    = set.BoolLong("help", 0, "show usage and exit")
 		showVersion = set.BoolLong("version", 0, "show version and exit")
 		stripBogons = set.BoolLong("strip-bogons", 0, "strip bogon/martian prefixes")
 		maxPrefixes = set.IntLong("max-prefixes", 0, 0, "fail if final prefix count exceeds limit")
 		templateDir = set.StringLong("template-dir", 0, "", "directory of startup *.tmpl vendor plugins")
-		vendorLong  = set.StringLong("vendor", 0, "", "vendor name (for example, template:arista)")
+		vendorLong  = set.StringLong("vendor", 0, "", "vendor name (for example, arista or template:custom)")
 	)
+
+	if compat == bgpsieve.CompatNative {
+		vendorArista = set.Bool('e', "generate Arista EOS output")
+		vendorMK6 = set.Bool('K', "generate MikroTik RouterOS v6 output")
+		vendorHXPL = set.Bool('u', "generate Huawei XPL output")
+	}
 
 	var asnFlags []asnFlagEntry
 	err := set.Getopt(args, func(opt getopt.Option) bool {
@@ -111,12 +143,25 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		return nil, errShowVersion
 	}
 
-	vendor, err := resolveVendorFlag(set, *vendorLong, *vendorBIRD, *vendorOBGP, *vendorJun, *vendorJSON, *vendorNokia, *vendorNokiaM, *vendorHuawei, *vendorXR)
+	vendor, err := resolveVendorFlag(set, vendorSelections{
+		vendorLong: *vendorLong,
+		bird:       *vendorBIRD,
+		openbgpd:   *vendorOBGP,
+		juniper:    *vendorJun,
+		json:       *vendorJSON,
+		nokia:      *vendorNokia,
+		nokiaMD:    *vendorNokiaM,
+		huawei:     *vendorHuawei,
+		huaweiXPL:  *vendorHXPL,
+		ciscoXR:    *vendorXR,
+		arista:     *vendorArista,
+		mikrotik6:  *vendorMK6,
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	gen, err := resolveGenerationFlag(set, *genPrefix, *genEACL, *genASSet, *genRFList)
+	gen, err := resolveGenerationFlag(set, *genPrefix, *genEACL, *genASSet, *genRFList, false)
 	if err != nil {
 		return nil, err
 	}
@@ -126,17 +171,14 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 		return nil, err
 	}
 
-	asNum, err := resolveASNumberFlags(asnFlags)
+	asNum, err := resolveASNumberFlags(asnFlags, true)
 	if err != nil {
 		return nil, err
 	}
 
-	match := ""
-	if set.IsSet('M') {
-		match, err = format.UnescapeMatch(*matchRaw)
-		if err != nil {
-			return nil, err
-		}
+	match, err := resolveMatchFlag(set, *matchRaw)
+	if err != nil {
+		return nil, err
 	}
 
 	sources, err := resolveSources(set, *sourcesRaw, getenv)
@@ -155,10 +197,12 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 	}
 
 	cfg := &cliConfig{
+		compat:      compat,
 		localAddr:   *localAddr,
 		debugLevel:  *debugCount,
 		templateDir: *templateDir,
 		request: bgpsieve.Request{
+			Compat:           compat,
 			Backend:          addr,
 			Addr:             addr,
 			Sources:          sources,
@@ -171,11 +215,11 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 			ASNumber:         asNum,
 			ASWidthSet:       set.IsSet('W'),
 			ASDot:            *asdot,
-			Sequence:         *sequence,
+			Sequence:         *sequence || vendor == bgpsieve.VendorArista,
 			Match:            match,
 			CustomFormat:     *customFmt,
 			Aggregate:        *aggCount > 0,
-			HyperAggregate:   *hyperAgg,
+			HyperAggregate:   *hyperAgg || *hyperLong,
 			StripBogons:      *stripBogons,
 			ASN32:            *asn32 || vendor == bgpsieve.VendorOpenBGPD,
 			AllowAS23456:     *allowAS23456,
@@ -183,6 +227,7 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 			ValidateASNs:     *validateASNs,
 			Sequential:       *sequential,
 			MaxPrefixes:      *maxPrefixes,
+			UseServerExclude: compat == bgpsieve.CompatNative,
 		},
 	}
 
@@ -193,11 +238,268 @@ func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error)
 	return cfg, nil
 }
 
-func resolveVendorFlag(
-	set *getopt.Set,
-	vendorLong string,
-	vBIRD, vOBGP, vJun, vJSON, vNokia, vNokiaM, vHuawei, vXR bool,
-) (bgpsieve.Vendor, error) {
+func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, error) {
+
+	set := getopt.New()
+	set.SetUsage(func() {})
+
+	var (
+		_            = set.Bool('2', "Nokia SR Linux modifier (only valid after -n)")
+		_            = set.Bool('3', "assume 32-bit ASN support (default no-op in bgpq4)")
+		af4          = set.Bool('4', "generate IPv4 filters (default)")
+		af6          = set.Bool('6', "generate IPv6 filters")
+		_            = set.Bool('7', "MikroTik RouterOS v7 modifier (only valid after -K)")
+		_            = set.String('a', "", "replacement ASN for empty OpenBGPD prefix-lists")
+		aggCount     = set.Counter('A', "aggregate prefix-lists/route-filters")
+		_            = set.Bool('b', "generate BIRD output")
+		_            = set.Bool('B', "generate OpenBGPD output")
+		_            = set.Bool('D', "unsupported in bgpq4")
+		debugCount   = set.Counter('d', "increase debug verbosity")
+		genEACL      = set.Bool('E', "generate extended ACL / route-filter / prefix-set")
+		_            = set.Bool('e', "generate Arista EOS output")
+		customFmt    = set.String('F', "", "generate output in user-defined format")
+		_            = set.String('f', "", "generate input as-path access-list")
+		_            = set.String('G', "", "generate output as-path access-list")
+		_            = set.String('H', "", "generate origin as-lists (JunOS only)")
+		serverHost   = set.String('h', defaultServerBgpq4, "IRRd host[:port]")
+		_            = set.Bool('J', "generate Juniper JunOS output")
+		_            = set.Bool('j', "generate JSON output")
+		_            = set.Bool('K', "generate MikroTik RouterOS v6 output (-K7 for v7)")
+		name         = set.String('l', format.DefaultName, "name of generated list")
+		maxDepthStr  = set.String('L', "", "limit AS-SET recursion depth")
+		maxLenStr    = set.String('m', "", "maximum prefix length")
+		matchRaw     = set.String('M', "", "extra match conditions for JunOS route-filters")
+		_            = set.Bool('N', "generate Nokia SR OS classic CLI output")
+		_            = set.Bool('n', "generate Nokia SR OS MD-CLI output (-n2 for SR Linux)")
+		allowSpecial = set.Bool('p', "allow special ASNs including AS23456 and private ranges")
+		refineLowStr = set.String('r', "", "allow more-specific routes from masklen")
+		refineHiStr  = set.String('R', "", "allow more-specific routes up to masklen")
+		sequence     = set.Bool('s', "generate sequence numbers (Cisco IOS / Arista EOS)")
+		sourcesRaw   = set.String('S', "", "comma-separated IRR sources")
+		genASSet     = set.Bool('t', "generate as-set (OpenBGPD, BIRD, JSON)")
+		sequential   = set.Bool('T', "disable IRRd request pipelining")
+		_            = set.Bool('U', "generate Huawei VRP output")
+		_            = set.Bool('u', "generate Huawei XPL output")
+		showVerShort = set.Bool('v', "print version and exit")
+		asWidthStr   = set.String('W', "", "max ASNs per line (0 for unlimited)")
+		validateASNs = set.Bool('w', "validate ASNs against registered routes")
+		_            = set.Bool('X', "generate Cisco IOS XR output")
+		genRFList    = set.Bool('z', "generate Juniper route-filter-list")
+
+		_           = set.StringLong("compat", 0, string(bgpsieve.CompatBgpq4), "compatibility mode: native, bgpq3, or bgpq4")
+		hyperLong   = set.BoolLong("hyper", 0, "hyper-aggregation (supernets only)")
+		showHelp    = set.BoolLong("help", 0, "show usage and exit")
+		showVersion = set.BoolLong("version", 0, "show version and exit")
+		stripBogons = set.BoolLong("strip-bogons", 0, "strip bogon/martian prefixes")
+		maxPrefixes = set.IntLong("max-prefixes", 0, 0, "fail if final prefix count exceeds limit")
+		templateDir = set.StringLong("template-dir", 0, "", "directory of startup *.tmpl vendor plugins")
+		vendorLong  = set.StringLong("vendor", 0, "", "vendor name")
+	)
+
+	var (
+		vendor   bgpsieve.Vendor
+		optErr   error
+		asnFlags []asnFlagEntry
+	)
+
+	err := set.Getopt(args, func(opt getopt.Option) bool {
+		if optErr != nil {
+			return false
+		}
+
+		if err := handleBgpq4ShortOpt(opt, &vendor, &asnFlags); err != nil {
+			optErr = err
+			return false
+		}
+
+		return true
+	})
+
+	if optErr != nil {
+		return nil, optErr
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if *showHelp {
+		return nil, errShowHelp
+	}
+
+	if *showVersion || *showVerShort {
+		return nil, errShowVersion
+	}
+
+	vendor, err = finalizeBgpq4Vendor(vendor, *vendorLong)
+	if err != nil {
+		return nil, err
+	}
+
+	gen, err := resolveGenerationFlag(set, false, *genEACL, *genASSet, *genRFList, set.IsSet('H'))
+	if err != nil {
+		return nil, err
+	}
+
+	af, err := resolveAddressFamilyFlag(*af4, *af6, false)
+	if err != nil {
+		return nil, err
+	}
+
+	asNum, err := resolveASNumberFlags(asnFlags, false)
+	if err != nil {
+		return nil, err
+	}
+
+	match, err := resolveMatchFlag(set, *matchRaw)
+	if err != nil {
+		return nil, err
+	}
+
+	sources, err := resolveSources(set, *sourcesRaw, getenv)
+	if err != nil {
+		return nil, err
+	}
+
+	objects, stoplist := splitObjectsAndExcept(set.Args())
+	if len(objects) == 0 {
+		return nil, errors.New("at least one IRR object or prefix is required")
+	}
+
+	addr, err := irrd.NormalizeAddr(*serverHost)
+	if err != nil {
+		return nil, fmt.Errorf("invalid server address %q: %w", *serverHost, err)
+	}
+
+	cfg := &cliConfig{
+		compat:      bgpsieve.CompatBgpq4,
+		debugLevel:  *debugCount,
+		templateDir: *templateDir,
+		request: bgpsieve.Request{
+			Compat:           bgpsieve.CompatBgpq4,
+			Backend:          addr,
+			Addr:             addr,
+			Sources:          sources,
+			Vendor:           vendor,
+			Generation:       gen,
+			AddressFamily:    af,
+			Name:             *name,
+			Objects:          objects,
+			Stoplist:         stoplist,
+			ASNumber:         asNum,
+			ASWidthSet:       set.IsSet('W'),
+			Sequence:         *sequence || vendor == bgpsieve.VendorArista,
+			Match:            match,
+			CustomFormat:     *customFmt,
+			Aggregate:        *aggCount > 0,
+			HyperAggregate:   *hyperLong,
+			StripBogons:      *stripBogons,
+			ASN32:            true,
+			AllowAS23456:     *allowSpecial,
+			AllowSpecialASNs: *allowSpecial,
+			ValidateASNs:     *validateASNs,
+			Sequential:       *sequential,
+			MaxPrefixes:      *maxPrefixes,
+			UseAQuery:        true,
+			UseServerExclude: true,
+		},
+	}
+
+	if err := applyNumericFlags(&cfg.request, set, *maxDepthStr, *maxLenStr, *refineLowStr, *refineHiStr, *asWidthStr); err != nil {
+		return nil, err
+	}
+
+	return cfg, nil
+}
+
+var bgpq4VendorFlags = map[string]bgpsieve.Vendor{
+	"b": bgpsieve.VendorBIRD,
+	"B": bgpsieve.VendorOpenBGPD,
+	"e": bgpsieve.VendorArista,
+	"F": bgpsieve.VendorFormat,
+	"J": bgpsieve.VendorJuniper,
+	"j": bgpsieve.VendorJSON,
+	"K": bgpsieve.VendorMikroTik6,
+	"N": bgpsieve.VendorNokia,
+	"n": bgpsieve.VendorNokiaMD,
+	"U": bgpsieve.VendorHuawei,
+	"u": bgpsieve.VendorHuaweiXPL,
+	"X": bgpsieve.VendorCiscoXR,
+}
+
+func handleBgpq4ShortOpt(opt getopt.Option, vendor *bgpsieve.Vendor, asnFlags *[]asnFlagEntry) error {
+
+	short := opt.ShortName()
+	if v, ok := bgpq4VendorFlags[short]; ok {
+		if *vendor != "" {
+			return errors.New("-b, -B, -e, -F, -J, -j, -K[7], -N, -n[2], -U, -u, and -X are mutually exclusive")
+		}
+
+		*vendor = v
+		return nil
+	}
+
+	switch short {
+	case "2":
+		if *vendor != bgpsieve.VendorNokiaMD {
+			return errors.New("'2' can only be used after -n")
+		}
+
+		*vendor = bgpsieve.VendorNokiaSRL
+
+	case "7":
+		if *vendor != bgpsieve.VendorMikroTik6 {
+			return errors.New("'7' can only be used after -K")
+		}
+
+		*vendor = bgpsieve.VendorMikroTik7
+
+	case "D":
+		return errors.New("-D is not supported in bgpq4 mode")
+
+	case "a", "f", "G", "H":
+		*asnFlags = append(*asnFlags, asnFlagEntry{
+			flag:  short,
+			value: opt.String(),
+		})
+	}
+
+	return nil
+}
+
+func finalizeBgpq4Vendor(shortVendor bgpsieve.Vendor, longVendor string) (bgpsieve.Vendor, error) {
+
+	if shortVendor != "" && longVendor != "" {
+		return "", errors.New("short vendor flags and --vendor are mutually exclusive")
+	}
+
+	if longVendor != "" {
+		return bgpsieve.Vendor(longVendor), nil
+	}
+
+	if shortVendor == "" {
+		return bgpsieve.VendorCisco, nil
+	}
+
+	return shortVendor, nil
+}
+
+type vendorSelections struct {
+	vendorLong string
+	bird       bool
+	openbgpd   bool
+	juniper    bool
+	json       bool
+	nokia      bool
+	nokiaMD    bool
+	huawei     bool
+	huaweiXPL  bool
+	ciscoXR    bool
+	arista     bool
+	mikrotik6  bool
+}
+
+func resolveVendorFlag(set *getopt.Set, sel vendorSelections) (bgpsieve.Vendor, error) {
 
 	var chosen bgpsieve.Vendor
 	count := 0
@@ -206,48 +508,36 @@ func resolveVendorFlag(
 		count++
 	}
 
-	if vBIRD {
-		pick(bgpsieve.VendorBIRD)
+	checks := []struct {
+		on bool
+		v  bgpsieve.Vendor
+	}{
+		{sel.bird, bgpsieve.VendorBIRD},
+		{sel.openbgpd, bgpsieve.VendorOpenBGPD},
+		{set.IsSet('F'), bgpsieve.VendorFormat},
+		{sel.juniper, bgpsieve.VendorJuniper},
+		{sel.json, bgpsieve.VendorJSON},
+		{sel.nokia, bgpsieve.VendorNokia},
+		{sel.nokiaMD, bgpsieve.VendorNokiaMD},
+		{sel.huawei, bgpsieve.VendorHuawei},
+		{sel.huaweiXPL, bgpsieve.VendorHuaweiXPL},
+		{sel.ciscoXR, bgpsieve.VendorCiscoXR},
+		{sel.arista, bgpsieve.VendorArista},
+		{sel.mikrotik6, bgpsieve.VendorMikroTik6},
 	}
 
-	if vOBGP {
-		pick(bgpsieve.VendorOpenBGPD)
+	for _, c := range checks {
+		if c.on {
+			pick(c.v)
+		}
 	}
 
-	if set.IsSet('F') {
-		pick(bgpsieve.VendorFormat)
-	}
-
-	if vJun {
-		pick(bgpsieve.VendorJuniper)
-	}
-
-	if vJSON {
-		pick(bgpsieve.VendorJSON)
-	}
-
-	if vNokia {
-		pick(bgpsieve.VendorNokia)
-	}
-
-	if vNokiaM {
-		pick(bgpsieve.VendorNokiaMD)
-	}
-
-	if vHuawei {
-		pick(bgpsieve.VendorHuawei)
-	}
-
-	if vXR {
-		pick(bgpsieve.VendorCiscoXR)
-	}
-
-	if vendorLong != "" {
-		pick(bgpsieve.Vendor(vendorLong))
+	if sel.vendorLong != "" {
+		pick(bgpsieve.Vendor(sel.vendorLong))
 	}
 
 	if count > 1 {
-		return "", errors.New("-b, -B, -F, -J, -j, -N, -n, -U, -X, and --vendor are mutually exclusive")
+		return "", errors.New("-b, -B, -e, -F, -J, -j, -K, -N, -n, -U, -u, -X, and --vendor are mutually exclusive")
 	}
 
 	if chosen == "" {
@@ -257,7 +547,7 @@ func resolveVendorFlag(
 	return chosen, nil
 }
 
-func resolveGenerationFlag(set *getopt.Set, genPrefix, genEACL, genASSet, genRFList bool) (bgpsieve.Generation, error) {
+func resolveGenerationFlag(set *getopt.Set, genPrefix, genEACL, genASSet, genRFList, genASList bool) (bgpsieve.Generation, error) {
 
 	var chosen bgpsieve.Generation
 	count := 0
@@ -282,6 +572,10 @@ func resolveGenerationFlag(set *getopt.Set, genPrefix, genEACL, genASSet, genRFL
 		pick(bgpsieve.GenOASPath)
 	}
 
+	if genASList {
+		pick(bgpsieve.GenASList)
+	}
+
 	if genASSet {
 		pick(bgpsieve.GenASSet)
 	}
@@ -291,7 +585,7 @@ func resolveGenerationFlag(set *getopt.Set, genPrefix, genEACL, genASSet, genRFL
 	}
 
 	if count > 1 {
-		return "", errors.New("-E, -f, -G, -P, -t, and -z are mutually exclusive")
+		return "", errors.New("-E, -f, -G, -H, -P, -t, and -z are mutually exclusive")
 	}
 
 	if chosen == "" {
@@ -331,16 +625,11 @@ func resolveAddressFamilyFlag(af4, af6, afMixed bool) (bgpsieve.AddressFamily, e
 	return bgpsieve.IPv4, nil
 }
 
-type asnFlagEntry struct {
-	flag  string
-	value string
-}
-
-func resolveASNumberFlags(entries []asnFlagEntry) (asn.ASN, error) {
+func resolveASNumberFlags(entries []asnFlagEntry, allowFZero bool) (asn.ASN, error) {
 
 	var out asn.ASN
 	for _, entry := range entries {
-		allowZero := entry.flag == "f"
+		allowZero := allowFZero && entry.flag == "f"
 		a, err := parseFlagASN(entry.value, allowZero)
 		if err != nil {
 			return 0, fmt.Errorf("invalid -%s ASN %q: %w", entry.flag, entry.value, err)
@@ -364,6 +653,14 @@ func parseFlagASN(raw string, allowZero bool) (asn.ASN, error) {
 	}
 
 	return a, nil
+}
+
+func resolveMatchFlag(set *getopt.Set, raw string) (string, error) {
+	if !set.IsSet('M') {
+		return "", nil
+	}
+
+	return format.UnescapeMatch(raw)
 }
 
 func applyNumericFlags(req *bgpsieve.Request, set *getopt.Set, maxDepthStr, maxLenStr, refineLowStr, refineHiStr, asWidthStr string) error {
