@@ -18,8 +18,18 @@ permissions:
 
 jobs:
   build-and-push:
-    name: Build & Push Multi-Arch Image
+    name: Build & Push Multi-Arch Image (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: bgpsieved
+            dockerfile: Dockerfile
+            image: ghcr.io/jonreyna/bgpsieved
+          - name: bgpsieve
+            dockerfile: Dockerfile.cli
+            image: ghcr.io/jonreyna/bgpsieve
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,7 +48,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/jonreyna/bgpsieved
+          images: ${{ matrix.image }}
           tags: |
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
@@ -59,6 +69,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

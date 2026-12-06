@@ -1,0 +1,249 @@
+.TH BGPSIEVE 1 "2026-12-05" "bgpsieve" "User Commands"
+.SH NAME
+bgpsieve \- generate BGP routing policy filters from IRR data (bgpq3 and bgpq4 compatible)
+.SH SYNOPSIS
+.B bgpsieve
+[\fB\-\-compat\fR \fIMODE\fR]
+[\fB\-h\fR \fIhost[:port]\fR]
+[\fB\-S\fR \fIsources\fR]
+[\fIoptions\fR]
+\fIOBJECTS\fR...
+[\fBEXCEPT\fR \fIOBJECTS\fR...]
+.SH DESCRIPTION
+.B bgpsieve
+queries Internet Routing Registry (IRR) servers over the IRRd TCP protocol and
+generates BGP prefix lists, extended access lists, route filters, AS-path
+filters, and AS-sets for Cisco IOS, Cisco IOS XR, Arista EOS, Juniper JunOS,
+BIRD, OpenBGPD, Nokia SR OS (classic and MD-CLI), Nokia SR Linux, Huawei VRP,
+Huawei XPL, MikroTik RouterOS (v6 and v7), JSON, custom format strings, and
+startup Go templates.
+.PP
+.B bgpsieve
+can run in three CLI personalities selected in priority order:
+.IP 1. 4
+Explicit \fB\-\-compat\fR \fInative\fR|\fIbgpq3\fR|\fIbgpq4\fR flag.
+.IP 2. 4
+Environment variable \fBBGPSIEVE_COMPAT\fR.
+.IP 3. 4
+Executable basename (\fBargv[0]\fR): invoking via a symlink named \fBbgpq3\fR
+or \fBbgpq4\fR selects the corresponding compatibility mode. Packages install
+optional compatibility symlinks at \fI/usr/lib/bgpsieve/compat/bgpq3\fR and
+\fI/usr/lib/bgpsieve/compat/bgpq4\fR rather than placing them on \fBPATH\fR by
+default.
+.SH SHORT OPTIONS
+.TP
+.B \-2
+In \fBnative\fR and \fBbgpq3\fR modes: allow routes belonging to AS23456.
+In \fBbgpq4\fR mode: modifier immediately following \fB\-n\fR to select Nokia SR Linux (\fB\-n2\fR).
+.TP
+.B \-3
+Assume target router supports 32-bit ASNs (always enabled in \fBbgpq4\fR mode and OpenBGPD).
+.TP
+.B \-4
+Generate IPv4 filters (default).
+.TP
+.B \-6
+Generate IPv6 filters.
+.TP
+.B \-7
+In \fBbgpq4\fR mode only: modifier immediately following \fB\-K\fR to select MikroTik RouterOS v7 (\fB\-K7\fR).
+.TP
+.B \-a \fIasn\fR
+Replacement ASN for empty OpenBGPD prefix-lists or Juniper AS-lists.
+.TP
+.B \-A
+Aggregate prefix-lists and route-filters.
+.TP
+.B \-b
+Generate BIRD output.
+.TP
+.B \-B
+Generate OpenBGPD output.
+.TP
+.B \-D
+Use Cisco RFC 5396 asdot notation in AS-paths (\fBnative\fR and \fBbgpq3\fR modes only).
+.TP
+.B \-d
+Increase debug verbosity on stderr (repeatable).
+.TP
+.B \-E
+Generate extended ACL (Cisco/Arista), route-filter (Juniper), prefix-list match-list (Nokia), or prefix-set (OpenBGPD).
+.TP
+.B \-e
+Generate Arista EOS output (\fBnative\fR and \fBbgpq4\fR modes).
+.TP
+.B \-F \fIfmt\fR
+Generate output in user-defined format (\fB%n\fR, \fB%l\fR, \fB%a\fR, \fB%A\fR, \fB%N\fR, \fB%i\fR, \fB%I\fR, \fB%r\fR, \fB%R\fR).
+.TP
+.B \-f \fIasn\fR
+Generate inbound AS-path filter.
+.TP
+.B \-G \fIasn\fR
+Generate outbound AS-path filter.
+.TP
+.B \-H \fR[\fIasn\fR]
+In \fBnative\fR and \fBbgpq3\fR modes: hyper-aggregation (supernets only).
+In \fBbgpq4\fR mode: generate Juniper origin \fBas-list-group\fR for \fIasn\fR.
+.TP
+.B \-h \fIhost[:port]\fR
+Target IRRd server (default \fBrr.ntt.net:43\fR in \fBnative\fR and \fBbgpq4\fR modes; \fBwhois.radb.net:43\fR in \fBbgpq3\fR mode).
+.TP
+.B \-I \fIaddr\fR
+Bind outbound IRRd TCP socket to local IP address (\fBnative\fR and \fBbgpq3\fR modes).
+.TP
+.B \-J
+Generate Juniper JunOS output.
+.TP
+.B \-j
+Generate JSON output.
+.TP
+.B \-K
+Generate MikroTik RouterOS v6 output (\fB\-K7\fR for v7 in \fBbgpq4\fR mode).
+.TP
+.B \-L \fIdepth\fR
+Limit client-side AS-SET recursion depth.
+.TP
+.B \-l \fIname\fR
+Name of the generated list or policy (default \fBNN\fR).
+.TP
+.B \-m \fIlen\fR
+Maximum accepted prefix length.
+.TP
+.B \-M \fImatch\fR
+Extra match conditions for Juniper route-filters (\fB\-JE\fR).
+.TP
+.B \-N
+Generate Nokia SR OS classic CLI output.
+.TP
+.B \-n
+Generate Nokia SR OS MD-CLI output (\fB\-n2\fR for SR Linux in \fBbgpq4\fR mode).
+.TP
+.B \-P
+Generate prefix-list (\fBnative\fR and \fBbgpq3\fR modes; default).
+.TP
+.B \-p
+Allow private, documentation, and reserved ASNs (also allows AS23456 in \fBbgpq4\fR mode).
+.TP
+.B \-r \fIlen\fR
+Allow more-specific routes starting at mask length \fIlen\fR.
+.TP
+.B \-R \fIlen\fR
+Allow more-specific routes up to mask length \fIlen\fR.
+.TP
+.B \-s
+Generate sequence numbers (Cisco IOS and Arista EOS).
+.TP
+.B \-S \fIsources\fR
+Comma-separated IRR sources (falls back to \fBIRRD_SOURCES\fR).
+.TP
+.B \-t
+Generate AS-set (OpenBGPD, BIRD, JSON; also Juniper in \fBnative\fR/\fBbgpq3\fR modes).
+.TP
+.B \-T
+Disable IRRd request pipelining.
+.TP
+.B \-U
+Generate Huawei VRP output.
+.TP
+.B \-u
+Generate Huawei XPL output (\fBnative\fR and \fBbgpq4\fR modes).
+.TP
+.B \-v
+Print version and exit (\fBbgpq4\fR mode).
+.TP
+.B \-W \fIwidth\fR
+Maximum ASNs per line (\fB0\fR for unlimited).
+.TP
+.B \-w
+Validate ASNs against registered routes.
+.TP
+.B \-X
+Generate Cisco IOS XR output.
+.TP
+.B \-x
+Generate mixed IPv4/IPv6 prefix filters (\fBnative\fR and \fBbgpq3\fR modes).
+.TP
+.B \-z
+Generate Juniper \fBroute-filter-list\fR.
+.SH LONG OPTIONS (BGPSIEVE EXTENSIONS)
+Available in every personality and strictly opt-in:
+.TP
+.B \-\-compat \fIMODE\fR
+Select CLI personality: \fBnative\fR, \fBbgpq3\fR, or \fBbgpq4\fR.
+.TP
+.B \-\-hyper
+Hyper-aggregation (supernets only), available in all modes including \fBbgpq4\fR.
+.TP
+.B \-\-strip\-bogons
+Strip bogon and martian prefixes before refinement and aggregation.
+.TP
+.B \-\-fail\-on\-missing
+Fail if any requested IRR object is missing or expands to zero entries.
+.TP
+.B \-\-max\-prefixes \fIN\fR
+Fail before printing if the emitted prefix count exceeds \fIN\fR.
+.TP
+.B \-\-max\-asns \fIN\fR
+Fail if the expanded ASN count exceeds \fIN\fR.
+.TP
+.B \-\-timeout \fIDURATION\fR
+Overall command deadline as a Go duration (for example, \fB30s\fR).
+.TP
+.B \-\-no\-delete
+Omit leading vendor deletion or replace lines (such as \fBno ip prefix-list\fR or Juniper \fBreplace:\fR).
+.TP
+.B \-\-previous \fIFILE\fR
+Compare newly generated output with \fIFILE\fR, report \fB+added \-removed lines\fR to stderr, write new output to stdout, and exit \fB3\fR if output changed.
+.TP
+.B \-\-template\-dir \fIDIR\fR
+Load startup \fI*.tmpl\fR vendor templates from \fIDIR\fR.
+.TP
+.B \-\-vendor \fINAME\fR
+Select output vendor by name (for example, \fBarista\fR, \fBmikrotik7\fR, \fBnokia-srl\fR, \fBhuawei-xpl\fR, or \fBtemplate:custom\fR).
+.TP
+.B \-\-help
+Display usage summary and exit.
+.TP
+.B \-\-version
+Display version and attribution and exit.
+.SH EXIT STATUS
+In \fBnative\fR mode:
+.TP
+.B 0
+Success (or output unchanged when \fB\-\-previous\fR is set).
+.TP
+.B 1
+Usage, flag, validation, or general error.
+.TP
+.B 2
+IRR server unreachable, network error, or \fB\-\-timeout\fR exceeded.
+.TP
+.B 3
+Output changed compared to \fB\-\-previous\fR \fIFILE\fR (all personalities).
+.TP
+.B 4
+IRR object missing or expanded empty (\fB\-\-fail\-on\-missing\fR).
+.TP
+.B 5
+Safety cap exceeded (\fB\-\-max\-prefixes\fR, \fB\-\-max\-asns\fR, or range/payload limit).
+.PP
+In \fBbgpq3\fR and \fBbgpq4\fR compatibility modes, errors exit \fB1\fR and \fB\-\-previous\fR changes exit \fB3\fR.
+.SH ENVIRONMENT
+.TP
+.B BGPSIEVE_COMPAT
+Default compatibility personality when \fB\-\-compat\fR is not passed.
+.TP
+.B IRRD_SOURCES
+Default comma-separated IRR sources when \fB\-S\fR is not passed.
+.SH EXAMPLES
+.nf
+bgpsieve \-Al CUST\-V4 AS\-EXAMPLE
+bgpsieve \-\-compat bgpq4 \-AK7l CUST AS\-EXAMPLE
+bgpsieve \-\-fail\-on\-missing \-\-strip\-bogons \-\-max\-prefixes 5000 \-\-timeout 30s \-Al CUST AS\-EXAMPLE
+bgpsieve \-\-previous /etc/bgp/cust.txt \-Al CUST AS\-EXAMPLE > /etc/bgp/cust.txt.new
+.fi
+.SH ATTRIBUTION
+Derived from \fBbgpq3\fR by Alexandre Snarskii (<snar@snar.spb.ru>, 2007\-2026), with \fBbgpq4\fR compatibility.
+Licensed under the BSD 2-Clause License.
+.SH SEE ALSO
+.BR bgpsieved (1)

@@ -72,6 +72,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
+        "404":
+          description: Requested IRR object was missing or expanded empty when fail_on_missing is true
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
         "422":
           description: Safety ceiling exceeded (max_prefixes, max objects, range cardinality, or max ASNs)
           content:
@@ -367,6 +373,11 @@ components:
       required: [objects]
       additionalProperties: false
       properties:
+        compat:
+          type: string
+          enum: [native, bgpq3, bgpq4]
+          default: native
+          description: Optional compatibility mode affecting formatting and validation rules.
         backend:
           type: string
         sources:
@@ -376,9 +387,16 @@ components:
         vendor:
           type: string
           default: cisco
+          description: >-
+            Output vendor token (cisco, cisco-xr, arista, juniper, json, bird,
+            openbgpd, nokia, nokia-md, nokia-srl, huawei, huawei-xpl, mikrotik6,
+            mikrotik7, format, or template:<name>).
         generation:
           type: string
           default: prefix-list
+          description: >-
+            Policy construct (prefix-list, eacl, route-filter-list, as-path,
+            oas-path, as-set, or as-list).
         address_family:
           type: string
           enum: [ipv4, ipv6, mixed]
@@ -443,6 +461,12 @@ components:
           type: boolean
         sequential:
           type: boolean
+        fail_on_missing:
+          type: boolean
+          description: Return 404 when any requested IRR object is missing or expands empty.
+        no_delete:
+          type: boolean
+          description: Omit leading vendor deletion or replace statements.
 
     GenerateResponse:
       type: object

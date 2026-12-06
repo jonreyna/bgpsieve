@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+ARG VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build \
+    -trimpath \
+    -buildvcs=false \
+    -ldflags="-s -w -X main.version=${VERSION}" \
+    -o /out/bgpsieve \
+    ./cmd/bgpsieve && \
+    mkdir -p /out/compat && \
+    ln -s /usr/local/bin/bgpsieve /out/compat/bgpq3 && \
+    ln -s /usr/local/bin/bgpsieve /out/compat/bgpq4
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=builder /out/bgpsieve /usr/local/bin/bgpsieve
+COPY --from=builder /out/compat /usr/lib/bgpsieve/compat
+
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/bgpsieve"]

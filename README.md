@@ -3,35 +3,35 @@
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-BSD--2--Clause-blue.svg)](LICENSE)
 
-**bgpsieve** is a Go rewrite of [`bgpq3`](https://github.com/snar/bgpq3), the tool that builds BGP router filters from Internet Routing Registry (IRR) data, and it extends `bgpq3` with things it never had. It comes in three parts: a core library with no third-party dependencies, a drop-in `bgpq3` command (`bgpsieve`), and an HTTP service (`bgpsieved`).
+**bgpsieve** is a Go rewrite of [`bgpq3`](https://github.com/snar/bgpq3) and [`bgpq4`](https://github.com/bgp/bgpq4), the tools that build BGP router filters from Internet Routing Registry (IRR) data, plus safety and automation features neither one ships. It comes in three parts: a core library with no third-party dependencies, a drop-in `bgpq3`/`bgpq4` command (`bgpsieve`), and an HTTP service (`bgpsieved`).
 
-> **Attribution**: Derived from and drop-in compatible with **`bgpq3`**, originally created and maintained by **Alexandre Snarskii** (`snar@snar.spb.ru`, 2007–2026). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+> **Attribution**: Derived from and drop-in compatible with **`bgpq3`**, originally created and maintained by **Alexandre Snarskii** (`snar@snar.spb.ru`, 2007-2026), with full **`bgpq4`** compatibility. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 ## How bgpsieve compares with bgpq3 and bgpq4
 
-bgpsieve keeps `bgpq3`'s design: the same IRR queries, AS-set expansion, aggregation and output for every vendor, and all 39 of its short flags. A differential suite checks this against the C `bgpq3` (`v0.1.38`) on every change (see [Migration Notes](#migration-notes-from-c-bgpq3)). [`bgpq4`](https://github.com/bgp/bgpq4) is `bgpq3`'s maintained successor, forked in 2019. bgpsieve takes one feature from it and doesn't follow it anywhere else.
+bgpsieve runs in three personalities selected by `--compat` (`native`, `bgpq3`, `bgpq4`), then `BGPSIEVE_COMPAT`, then `argv[0]` (invoking via a symlink named `bgpq3` or `bgpq4`). Differential suites check output byte-for-byte against C `bgpq3` (`v0.1.38`), C `bgpq4` (`1.17`), and Debian stable's `bgpq4` (`1.12`) on every change (see [docs/DEVIATIONS.md](docs/DEVIATIONS.md)).
 
 | | `bgpq3` | `bgpq4` | bgpsieve |
 | --- | --- | --- | --- |
 | Language | C | C | Go |
-| Output formats | Cisco IOS and IOS XR, JunOS, Nokia SR OS, Huawei VRP, BIRD, OpenBGPD, JSON, `-F` | `bgpq3`'s, plus Arista EOS, MikroTik RouterOS 6 and 7, Nokia SR Linux and Huawei XPL | `bgpq3`'s, plus your own Go templates (`--template-dir`) |
+| Output formats | Cisco IOS and IOS XR, JunOS, Nokia SR OS, Huawei VRP, BIRD, OpenBGPD, JSON, `-F` | `bgpq3`'s, plus Arista EOS, MikroTik RouterOS 6 and 7, Nokia SR Linux, Huawei XPL | All 15 `bgpq3` and `bgpq4` formats, plus your own Go templates (`--template-dir`) |
 | `SOURCE::OBJECT` registry pinning | No | Yes (1.7) | Yes |
-| IRRd 4's faster `A` query | No | Yes | No |
-| JunOS as-path-origins | No | Yes (`-H`) | No (`-H` keeps `bgpq3`'s hyper-aggregation) |
-| Go library | No | No | Yes |
-| HTTP service | No | No | Yes |
+| IRRd 4 `!a` query & 4.4 `!e` exclusion | No | Yes | Yes (with automatic fallback) |
+| JunOS origin `as-list-group` (`-H`) | No | Yes (`-H <asn>`) | Yes (`-H <asn>` in `bgpq4` mode; hyper-aggregation stays on `--hyper` and native `-H`) |
+| Go library | No | No | Yes (zero third-party deps) |
+| HTTP service | No | No | Yes (`bgpsieved`) |
 | Bogon filtering | No | No | Yes (`--strip-bogons`) |
-| Prefix-count cap | No | No | Yes (`--max-prefixes`) |
-| Default IRR server | `whois.radb.net` | `rr.ntt.net` | `whois.radb.net` |
+| Safety caps & diffing | No | No | Yes (`--fail-on-missing`, `--max-prefixes`, `--max-asns`, `--timeout`, `--no-delete`, `--previous`) |
+| Default IRR server | `whois.radb.net` | `rr.ntt.net` | `rr.ntt.net` (`whois.radb.net` in `bgpq3` mode) |
 
 What bgpsieve adds, in more detail:
 
-- **A library.** The same expansion, aggregation and rendering the command uses, behind one-method interfaces, so a Go program can generate filters without running a separate process.
-- **An HTTP service.** `bgpsieved` serves JSON or plain text, generates several filters in one batch request, caches raw IRR expansions, publishes an OpenAPI spec, exports Prometheus metrics and OpenTelemetry traces, and can serve a small web UI. See [cmd/bgpsieved/README.md](cmd/bgpsieved/README.md).
-- **Bogon filtering.** `--strip-bogons` (`strip_bogons` in the API) removes RFC 1918, RFC 6598, documentation and default prefixes before refinement and aggregation, so a bad IRR entry can't put them in a filter.
-- **A prefix-count cap.** `--max-prefixes N` fails instead of emitting a filter larger than you expect, which catches an AS-set that suddenly grows.
+- **One binary for `bgpq3` and `bgpq4`.** Packages install optional symlinks under `/usr/lib/bgpsieve/compat/bgpq3` and `/usr/lib/bgpsieve/compat/bgpq4` rather than taking over `PATH`, so you can opt in per tool (ARouteServer, Peering Manager, IXP Manager) or pass `--compat bgpq4`.
+- **A library.** The same expansion, aggregation, and rendering the command uses, behind one-method interfaces, so a Go program can generate filters without spawning a subprocess.
+- **An HTTP service.** `bgpsieved` serves JSON or streaming `text/plain`, generates several filters in one batch request, caches raw IRR expansions, publishes an OpenAPI spec, exports Prometheus metrics and OpenTelemetry traces, and can serve a small web UI. See [cmd/bgpsieved/README.md](cmd/bgpsieved/README.md).
+- **Opt-in safety and automation flags.** `--fail-on-missing`, `--strip-bogons`, `--max-prefixes N`, `--max-asns N`, `--timeout D`, `--no-delete`, and `--previous FILE` work in every personality and stay off by default so existing scripts don't break. Native mode returns distinct exit codes (`0` ok/unchanged, `1` error, `2` IRR unreachable/timeout, `3` output changed vs `--previous`, `4` missing/empty object, `5` cap exceeded).
 - **Output templates.** `--template-dir` loads extra vendor formats from Go templates at startup, selected with `--vendor template:<name>`, without rebuilding.
-- **Safety under concurrency.** All state is per request, connections to IRR servers are pooled, and expansion of large prefix ranges and IRR replies is bounded. The fixes over the C code are listed under [Migration Notes](#migration-notes-from-c-bgpq3).
+- **Safety under concurrency.** All state is per request, connections to IRR servers are pooled, and expansion of large prefix ranges and IRR replies is bounded. Intentional fixes over the C implementations are listed in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
 
 The comparison reflects `bgpq4` 1.17 (November 2026), from its [README](https://github.com/bgp/bgpq4) and [CHANGES](https://github.com/bgp/bgpq4/blob/main/CHANGES).
 
@@ -174,23 +174,28 @@ curl -sS -X POST http://localhost:8080/v1/generate \
 
 ## Vendor & Feature Support Matrix
 
-| Vendor | CLI Flag | API Token | `prefix-list` | `eacl` (`-E`) | `route-filter-list` (`-z`) | `as-path` (`-f`) | `oas-path` (`-G`) | `as-set` (`-t`) | Mixed AF (`-x`) |
-| --- | :---: | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Cisco IOS | *(default)* | `cisco` | Yes | Yes (IPv4) | — | Yes | Yes | — | — |
-| Cisco IOS XR | `-X` | `cisco-xr` | Yes | — | — | Yes | Yes | — | — |
-| Juniper JunOS | `-J` | `juniper` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| JSON | `-j` | `json` | Yes | — | — | Yes | — | Yes | Yes |
-| BIRD | `-b` | `bird` | Yes | — | — | Yes | — | Yes | — |
-| OpenBGPD | `-B` | `openbgpd` | Yes | Yes | — | Yes | Yes | Yes | — |
-| Nokia SR OS (Classic) | `-N` | `nokia` | Yes | Yes | — | Yes | Yes | — | — |
-| Nokia SR OS (MD-CLI) | `-n` | `nokia-md` | Yes | Yes | — | Yes | Yes | — | — |
-| Huawei VRP | `-U` | `huawei` | Yes | — | — | Yes | Yes | — | — |
-| Custom Format | `-F <fmt>` | `format` | Yes | — | — | — | — | — | Yes |
-| Startup Templates | `--template-dir` | `template:<name>` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Vendor | CLI Flag | API Token | `prefix-list` | `eacl` (`-E`) | `route-filter-list` (`-z`) | `as-path` (`-f`) | `oas-path` (`-G`) | `as-set` (`-t`) | `as-list` (`-H`) | Mixed AF (`-x`) |
+| --- | :---: | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Cisco IOS | *(default)* | `cisco` | Yes | Yes (IPv4) | - | Yes | Yes | - | - | - |
+| Cisco IOS XR | `-X` | `cisco-xr` | Yes | - | - | Yes | Yes | - | - | - |
+| Arista EOS | `-e` | `arista` | Yes | Yes (IPv4) | - | - | - | - | - | - |
+| Juniper JunOS | `-J` | `juniper` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| JSON | `-j` | `json` | Yes | - | - | Yes | - | Yes | - | Yes |
+| BIRD | `-b` | `bird` | Yes | - | - | Yes | - | Yes | - | - |
+| OpenBGPD | `-B` | `openbgpd` | Yes | Yes | - | Yes | Yes | Yes | - | - |
+| Nokia SR OS (Classic) | `-N` | `nokia` | Yes | Yes | - | Yes | Yes | - | - | - |
+| Nokia SR OS (MD-CLI) | `-n` | `nokia-md` | Yes | Yes | - | Yes | Yes | - | - | - |
+| Nokia SR Linux | `-n2` (`bgpq4`) / `--vendor nokia-srl` | `nokia-srl` | Yes | Yes | - | - | - | - | - | - |
+| Huawei VRP | `-U` | `huawei` | Yes | - | - | Yes | Yes | - | - | - |
+| Huawei XPL | `-u` | `huawei-xpl` | Yes | - | - | Yes | Yes | - | - | - |
+| MikroTik RouterOS v6 | `-K` | `mikrotik6` | Yes | - | - | - | - | - | - | - |
+| MikroTik RouterOS v7 | `-K7` (`bgpq4`) / `--vendor mikrotik7` | `mikrotik7` | Yes | - | - | - | - | - | - | - |
+| Custom Format | `-F <fmt>` | `format` | Yes | - | - | - | - | - | - | Yes |
+| Startup Templates | `--template-dir` | `template:<name>` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 
-## Migration Notes from C `bgpq3`
+## Migration Notes from C `bgpq3` and `bgpq4`
 
-`bgpsieve` is verified byte-for-byte against upstream C `bgpq3` (`v0.1.38`) across a 200-case C-oracle differential suite (`internal/oracle`). A small set of intentional safety and correctness fixes over C `bgpq3` are documented and tested:
+`bgpsieve` is verified byte-for-byte against upstream C `bgpq3` (`v0.1.38`), C `bgpq4` (`1.17`), and Debian stable's `bgpq4` (`1.12`) across differential, pairwise, and consumer suites in `internal/oracle`. Every intentional safety and correctness deviation is documented and test-checked in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
 
 1. **Zero global mutable state**: All expansion, radix tree, and formatter state is request-scoped and race-free.
 2. **Safe `-F` format validation**: Malformed trailing `%` or unknown format specifiers fail cleanly during validation without out-of-bounds reads.
@@ -204,11 +209,11 @@ curl -sS -X POST http://localhost:8080/v1/generate \
 make test              # Run unit tests across all packages
 make race              # Run race detector (-race -count=3)
 make test-integration  # Run Tier-1 hermetic integration tests (CLI + HTTP + OTLP)
-make test-diff         # Build reference C bgpq3 and run C-oracle differential suite
+make test-diff         # Build reference C bgpq3, bgpq4 1.17, and bgpq4 1.12 and run oracle suites
 make test-live         # Run Tier-2 polite live IRRd smoke tests (<= 10 small queries)
 make test-e2e          # Run Tier-3 Docker Compose E2E (bgpsieved + Prometheus + Jaeger)
 make bench             # Run all Go benchmarks with -benchmem
-make fuzz              # Run smoke fuzzing (FUZZTIME=10s) across all 7 Fuzz* targets
+make fuzz              # Run smoke fuzzing (FUZZTIME=10s) across all Fuzz* targets
 make lint              # Run golangci-lint v2 across all build tags
 make vet               # Run go vet
 make vuln              # Run govulncheck vulnerability scan
@@ -217,5 +222,6 @@ make doc               # Verify go doc renders cleanly for every package
 
 ## Credits & License
 
-- Original `bgpq3` design, algorithms, and stewardship: **Alexandre Snarskii** (`snar@snar.spb.ru`, 2007–2026).
-- Licensed under the **BSD 2-Clause License** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+- Original `bgpq3` design, algorithms, and stewardship: **Alexandre Snarskii** (`snar@snar.spb.ru`, 2007-2026).
+- `bgpq4` compatibility reference: [bgp/bgpq4](https://github.com/bgp/bgpq4).
+- Licensed under the **BSD 2-Clause License**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

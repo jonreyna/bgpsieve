@@ -1,0 +1,67 @@
+.TH BGPSIEVED 1 "2026-12-05" "bgpsieve" "User Commands"
+.SH NAME
+bgpsieved \- HTTP service and Web UI for generating BGP routing policy filters from IRR data
+.SH SYNOPSIS
+.B bgpsieved
+[\fB\-config\fR \fIPATH\fR]
+[\fB\-listen\fR \fIADDR\fR]
+[\fB\-backend\fR \fINAME=HOST[:PORT]\fR]...
+[\fB\-default\-backend\fR \fINAME\fR]
+[\fIoptions\fR]
+.SH DESCRIPTION
+.B bgpsieved
+serves BGP routing policy filter generation over HTTP (JSON and streaming
+\fBtext/plain\fR), caches raw IRR expansions with stale-if-error fallback and
+singleflight deduplication, publishes OpenAPI documentation at \fI/docs\fR,
+exports Prometheus metrics and OpenTelemetry traces, and optionally mounts an
+embedded Web UI.
+.SH OPTIONS
+.TP
+.B \-config \fIPATH\fR
+Path to YAML or JSON configuration file.
+.TP
+.B \-validate\-config
+Validate the merged configuration (file, environment variables, and flags) and exit.
+.TP
+.B \-print\-config
+Print the redacted effective YAML configuration and exit.
+.TP
+.B \-version
+Print version and attribution and exit.
+.TP
+.B \-listen \fIADDR\fR
+Primary HTTP listen address (default \fB:8080\fR).
+.TP
+.B \-metrics\-listen \fIADDR\fR
+Optional separate internal listen address for \fI/metrics\fR and \fIpprof\fR.
+.TP
+.B \-log\-level \fILEVEL\fR
+Log severity: \fBdebug\fR, \fBinfo\fR, \fBwarn\fR, or \fBerror\fR.
+.TP
+.B \-log\-format \fIFORMAT\fR
+Log format: \fBjson\fR, \fBgcp_json\fR, or \fBtext\fR.
+.TP
+.B \-enable\-ui
+Mount embedded Web UI and \fI/docs\fR routes (default \fBtrue\fR).
+.TP
+.B \-template\-dir \fIDIR\fR
+Startup directory of \fI*.tmpl\fR custom vendor templates.
+.TP
+.B \-backend \fINAME=HOST[:PORT]\fR
+Allowlisted IRRd backend definition (repeatable).
+.TP
+.B \-default\-backend \fINAME\fR
+Default allowlisted IRRd backend name.
+.TP
+.B \-public\-polite\-mode
+Enable outbound IRRd politeness throttling and circuit breaking (default \fBtrue\fR).
+.SH EXAMPLES
+.nf
+bgpsieved \-listen :8080 \-backend ntt=rr.ntt.net:43 \-default\-backend ntt
+bgpsieved \-config /etc/bgpsieved/bgpsieved.example.yaml \-validate\-config
+.fi
+.SH ATTRIBUTION
+Derived from \fBbgpq3\fR by Alexandre Snarskii (<snar@snar.spb.ru>, 2007\-2026), with \fBbgpq4\fR compatibility.
+Licensed under the BSD 2-Clause License.
+.SH SEE ALSO
+.BR bgpsieve (1)
