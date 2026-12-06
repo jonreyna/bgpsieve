@@ -24,13 +24,15 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 		path        string
 		wantCode    int
 		wantType    string
+		wantCache   string
 		wantContain []string
 	}{
 		{
-			name:     "playground_index",
-			path:     "/",
-			wantCode: http.StatusOK,
-			wantType: "text/html",
+			name:      "playground_index",
+			path:      "/",
+			wantCode:  http.StatusOK,
+			wantType:  "text/html",
+			wantCache: "no-cache, no-transform",
 			wantContain: []string{
 				"Alexandre Snarskii",
 				"/static/app.js",
@@ -42,10 +44,11 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 			},
 		},
 		{
-			name:     "interactive_docs",
-			path:     "/docs",
-			wantCode: http.StatusOK,
-			wantType: "text/html",
+			name:      "interactive_docs",
+			path:      "/docs",
+			wantCode:  http.StatusOK,
+			wantType:  "text/html",
+			wantCache: "no-cache, no-transform",
 			wantContain: []string{
 				"OpenAPI 3.1",
 				"/static/docs.js",
@@ -53,10 +56,11 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 			},
 		},
 		{
-			name:     "openapi_yaml",
-			path:     "/openapi.yaml",
-			wantCode: http.StatusOK,
-			wantType: "application/yaml",
+			name:      "openapi_yaml",
+			path:      "/openapi.yaml",
+			wantCode:  http.StatusOK,
+			wantType:  "application/yaml",
+			wantCache: "public, max-age=3600",
 			wantContain: []string{
 				"openapi: 3.1.0",
 				"/v1/generate:",
@@ -64,10 +68,11 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 			},
 		},
 		{
-			name:     "static_app_js",
-			path:     "/static/app.js",
-			wantCode: http.StatusOK,
-			wantType: "javascript",
+			name:      "static_app_js",
+			path:      "/static/app.js",
+			wantCode:  http.StatusOK,
+			wantType:  "javascript",
+			wantCache: "public, max-age=3600",
 			wantContain: []string{
 				"/v1/info",
 				"/v1/status",
@@ -75,10 +80,11 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 			},
 		},
 		{
-			name:     "static_styles_css",
-			path:     "/static/styles.css",
-			wantCode: http.StatusOK,
-			wantType: "text/css",
+			name:      "static_styles_css",
+			path:      "/static/styles.css",
+			wantCode:  http.StatusOK,
+			wantType:  "text/css",
+			wantCache: "public, max-age=3600",
 			wantContain: []string{
 				"--accent",
 			},
@@ -108,6 +114,10 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 
 			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, tc.wantType) {
 				t.Errorf("Content-Type = %q, want substring %q", ct, tc.wantType)
+			}
+
+			if got := rec.Header().Get("Cache-Control"); got != tc.wantCache {
+				t.Errorf("Cache-Control = %q, want %q", got, tc.wantCache)
 			}
 
 			csp := rec.Header().Get("Content-Security-Policy")

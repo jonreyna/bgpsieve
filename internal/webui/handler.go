@@ -10,6 +10,12 @@ const (
 	uiContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 )
 
+// htmlCacheControl revalidates the pages on every load and tells proxies not
+// to rewrite them. Proxies that inject scripts, such as Cloudflare's bot
+// detection and email obfuscation, add inline code the strict CSP blocks, so
+// the injection only leaves an error in the browser console.
+const htmlCacheControl = "no-cache, no-transform"
+
 //go:embed assets/*
 var embeddedAssets embed.FS
 
@@ -38,11 +44,11 @@ func NewHandler(openAPISpec []byte) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		writeAsset(w, "text/html; charset=utf-8", "no-cache", indexHTML)
+		writeAsset(w, "text/html; charset=utf-8", htmlCacheControl, indexHTML)
 	})
 
 	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, _ *http.Request) {
-		writeAsset(w, "text/html; charset=utf-8", "no-cache", docsHTML)
+		writeAsset(w, "text/html; charset=utf-8", htmlCacheControl, docsHTML)
 	})
 
 	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
