@@ -126,7 +126,7 @@ func buildRegistry(templateDir string) (*format.Registry, error) {
 }
 
 func writeVersion(w io.Writer) {
-	_, _ = fmt.Fprintf(w, "bgpsieve version %s\nBased on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026)\n", version)
+	_, _ = fmt.Fprintf(w, "bgpsieve version %s\nBased on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)\n", version)
 }
 
 func writeUsage(w io.Writer) {
@@ -150,40 +150,45 @@ bgpq3-compatible flags:
   -f number   generate input as-path access-list (0 for unanchored first AS)
   -G number   generate output as-path access-list
   -H          hyper-aggregation (supernets only)
-  -h host     IRRd host[:port] (default: whois.radb.net:43)
-  -I laddr    bind outbound IRRd socket to local address
+  -h host     IRRd host[:port] (default: rr.ntt.net:43; whois.radb.net:43 in bgpq3 mode)
+  -I laddr    bind outbound IRRd socket to local address (bgpq3/native)
   -J          generate Juniper JunOS output
   -j          generate JSON output
+  -K          generate MikroTik RouterOS v6 output (-K7 for v7 in bgpq4 mode)
   -L depth    limit AS-SET recursion depth (default: unlimited)
   -l name     label for generated list/stanza (default: NN)
   -m len      maximum prefix length (default: 32 IPv4, 128 IPv6)
   -M match    extra match conditions for JunOS route-filters
   -N          generate Nokia SR OS classic CLI output
-  -n          generate Nokia SR OS MD-CLI output
-  -P          generate prefix-list (default)
-  -p          allow private, documentation, and reserved ASNs
+  -n          generate Nokia SR OS MD-CLI output (-n2 for SR Linux in bgpq4 mode)
+  -P          generate prefix-list (default in bgpq3/native)
+  -p          allow private, documentation, and reserved ASNs (and AS23456 in bgpq4 mode)
   -r len      allow more-specific routes from masklen
   -R len      allow more-specific routes up to masklen
-  -s          generate sequence numbers in prefix-lists (Cisco IOS only)
+  -s          generate sequence numbers in prefix-lists (Cisco IOS / Arista EOS)
   -S sources  comma-separated IRR sources (fallback: IRRD_SOURCES)
-  -t          generate as-sets (OpenBGPD/BIRD/JSON) or as-list-groups (JunOS)
+  -t          generate as-sets (OpenBGPD/BIRD/JSON; also JunOS in bgpq3/native)
   -T          disable IRRd request pipelining
   -U          generate Huawei VRP output
+  -u          generate Huawei XPL output (bgpq4/native)
+  -e          generate Arista EOS output (bgpq4/native)
   -W len      max ASNs per line (0 for unlimited)
   -w          validate ASNs against registered routes
   -X          generate Cisco IOS XR output
-  -x          generate mixed IPv4/IPv6 prefix filters
+  -x          generate mixed IPv4/IPv6 prefix filters (bgpq3/native)
   -z          generate Juniper route-filter-list
 
 bgpsieve extensions:
+  --compat MODE        select CLI personality: native, bgpq3, or bgpq4 (env: BGPSIEVE_COMPAT)
+  --hyper              hyper-aggregation (supernets only, available in all modes)
   --strip-bogons       strip bogon/martian prefixes
   --max-prefixes N     fail if emitted prefix count exceeds N
   --template-dir DIR   load startup *.tmpl vendor plugins from DIR
-  --vendor NAME        select vendor by name (for example, template:arista)
+  --vendor NAME        select vendor by name (for example, arista, mikrotik7, template:custom)
   --help               display this usage summary
   --version            display version and attribution
 
 bgpsieve version %s
-Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026)
+Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)
 `, version)
 }

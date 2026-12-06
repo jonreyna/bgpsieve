@@ -11,6 +11,9 @@ import (
 // Request specifies an end-to-end BGP routing policy generation request.
 // Zero values select bgpq3 defaults (Cisco IOS, prefix-list, IPv4, name "NN").
 type Request struct {
+	// Compat selects the compatibility personality (empty or [CompatNative],
+	// [CompatBgpq3], or [CompatBgpq4]).
+	Compat Compat
 	// Backend is the logical IRRd backend name for politeness isolation and telemetry.
 	Backend string
 	// Addr is the target IRRd server address ("host", "host:port", or "[::1]:port").
@@ -102,6 +105,10 @@ func (r *Request) Validate(reg *format.Registry) error {
 
 	if reg == nil {
 		reg = format.DefaultRegistry()
+	}
+
+	if !r.Compat.IsValid() {
+		return &ValidationError{Field: "compat", Reason: fmt.Sprintf("unknown compat mode %q", r.Compat)}
 	}
 
 	vendor := r.effectiveVendor()
@@ -243,7 +250,8 @@ func (r *Request) validatePrefixOptions(spec *format.VendorSpec, vendor Vendor, 
 	}
 
 	if r.Aggregate {
-		if !gen.IsPrefixMode() || !spec.SupportsAggregationFor(gen) {
+		allowFormatAgg := vendor == VendorFormat && r.Compat == CompatBgpq4 && gen == GenPrefixList
+		if !gen.IsPrefixMode() || (!spec.SupportsAggregationFor(gen) && !allowFormatAgg) {
 			return &ValidationError{Field: "aggregate", Reason: fmt.Sprintf("aggregation (-A) is not supported for %s %s", vendor, gen)}
 		}
 	}
@@ -338,7 +346,11 @@ func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen
 func (r *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
 
 	if r.Sequence && (!spec.SupportsSequence || !gen.IsPrefixMode()) {
-		return &ValidationError{Field: "sequence", Reason: "sequence numbers (-s) are supported only for Cisco IOS prefix modes"}
+		return &ValidationError{Field: "sequence", Reason: "sequence numbers (-s) are supported only for Cisco IOS and Arista EOS prefix modes"}
+	}
+
+	if r.Compat == CompatBgpq4 && gen == GenASSet && vendor == VendorJuniper {
+		return &ValidationError{Field: "generation", Reason: "as-sets (-t) in bgpq4 mode are supported for JSON, OpenBGPD, and BIRD only"}
 	}
 
 	if r.ASDot && !spec.SupportsASDot {
@@ -401,7 +413,7 @@ func (r *Request) ExpandRequest() *ExpandRequest {
 		af = IPv4
 	}
 
-	asn32 := r.ASN32 || r.effectiveVendor() == VendorOpenBGPD
+	asn32 := r.ASN32 || r.Compat == CompatBgpq4 || r.effectiveVendor() == VendorOpenBGPD
 	return &ExpandRequest{
 		Backend:                  r.Backend,
 		Addr:                     r.Addr,
@@ -450,7 +462,7 @@ func (r *Request) FormatOptions() *format.Options {
 	}
 
 	asNum := r.ASNumber
-	asn32 := r.ASN32 || vendor == VendorOpenBGPD
+	asn32 := r.ASN32 || r.Compat == CompatBgpq4 || vendor == VendorOpenBGPD
 	if !asn32 && asNum.Is32Bit() {
 		asNum = asn.TransitionASN
 	}

@@ -76,6 +76,26 @@ func TestRequestValidateMatrix(t *testing.T) {
 				Objects:      []string{"192.0.2.0/24"},
 			},
 		},
+		{
+			name: "bgpq4_custom_format_aggregate",
+			req: bgpsieve.Request{
+				Compat:       bgpsieve.CompatBgpq4,
+				Vendor:       bgpsieve.VendorFormat,
+				CustomFormat: `%n/%l\n`,
+				Aggregate:    true,
+				Objects:      []string{"192.0.2.0/24"},
+			},
+		},
+		{
+			name: "juniper_origin_as_list",
+			req: bgpsieve.Request{
+				Compat:     bgpsieve.CompatBgpq4,
+				Vendor:     bgpsieve.VendorJuniper,
+				Generation: bgpsieve.GenASList,
+				ASNumber:   100,
+				Objects:    []string{"AS-A"},
+			},
+		},
 	}
 
 	for _, tc := range validCases {
@@ -97,6 +117,26 @@ func TestRequestValidateMatrix(t *testing.T) {
 			name:      "unknown_af",
 			req:       bgpsieve.Request{AddressFamily: "ipx", Objects: []string{"192.0.2.0/24"}},
 			wantField: "address_family",
+		},
+		{
+			name:      "unknown_compat",
+			req:       bgpsieve.Request{Compat: "bgpq5", Objects: []string{"192.0.2.0/24"}},
+			wantField: "compat",
+		},
+		{
+			name:      "bgpq4_juniper_asset_rejected",
+			req:       bgpsieve.Request{Compat: bgpsieve.CompatBgpq4, Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenASSet, Objects: []string{"AS-A"}},
+			wantField: "generation",
+		},
+		{
+			name:      "arista_eacl_v6_rejected",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorArista, Generation: bgpsieve.GenEACL, AddressFamily: bgpsieve.IPv6, Objects: []string{"2001:db8::/32"}},
+			wantField: "address_family",
+		},
+		{
+			name:      "juniper_aslist_zero_asn",
+			req:       bgpsieve.Request{Vendor: bgpsieve.VendorJuniper, Generation: bgpsieve.GenASList, ASNumber: 0, Objects: []string{"AS-A"}},
+			wantField: "as_number",
 		},
 		{
 			name:      "unknown_vendor",
