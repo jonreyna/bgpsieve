@@ -27,6 +27,7 @@
         <span id="status-health" class="pill pill-muted">Status: loading…</span>
         <span id="status-cache" class="pill pill-muted">Cache: —</span>
         <span id="status-limits" class="pill pill-muted">Limits: —</span>
+        <span id="status-rpki" class="pill pill-muted" hidden>RPKI: —</span>
       </div>
       <button type="button" id="refresh-status-btn" class="btn btn-ghost btn-sm">Refresh Status</button>
     </div>
@@ -59,6 +60,7 @@
         <div class="field">
           <label for="generation">Generation Mode</label>
           <select id="generation" name="generation"></select>
+          <span id="generation-hint" class="hint" hidden>as-list is a bgpq4 mode, so this request uses bgpq4 compatibility.</span>
         </div>
 
         <div class="field">
@@ -93,6 +95,21 @@
           <label class="check"><input id="asn32" type="checkbox"> 32-bit ASNs (-3)</label>
           <label class="check"><input id="validate_asns" type="checkbox"> Validate ASNs (-w)</label>
           <label class="check"><input id="sequence" type="checkbox"> Sequence (-s)</label>
+          <label class="check"><input id="fail_on_missing" type="checkbox"> Fail on Missing Objects</label>
+        </fieldset>
+
+        <fieldset id="rpki-options" class="field field-full toggles" hidden>
+          <legend>RPKI Origin Validation</legend>
+          <label class="check"><input id="rpki_drop_invalid" type="checkbox"> Drop RPKI-Invalid</label>
+          <div class="field">
+            <label for="unknown_origin_policy">Unknown Origins</label>
+            <select id="unknown_origin_policy" disabled>
+              <option value="keep">keep</option>
+              <option value="drop">drop</option>
+              <option value="lookup">lookup</option>
+            </select>
+          </div>
+          <span class="hint field-full">Checked against this server's VRP table. The CLI command expects your validator's VRP export in vrps.json.</span>
         </fieldset>
 
         <div class="field">
@@ -121,7 +138,7 @@
         </div>
 
         <div class="field">
-          <label for="as_number">Peer / Replacement ASN (-f/-G/-a)</label>
+          <label for="as_number">Peer / Replacement ASN (-f/-G/-H/-a)</label>
           <input id="as_number" type="number" min="0" placeholder="0">
         </div>
 
@@ -150,7 +167,7 @@
 
       <div class="command-block">
         <div class="command-header">
-          <h3>Equivalent CLI Command (<code>bgpsieve</code> / <code>bgpq3</code>)</h3>
+          <h3>Equivalent CLI Command (<code>bgpsieve</code>)</h3>
           <button type="button" id="copy-cli-btn" class="btn btn-ghost btn-sm">Copy CLI</button>
         </div>
         <pre id="cli-preview" class="code-box code-cmd"></pre>

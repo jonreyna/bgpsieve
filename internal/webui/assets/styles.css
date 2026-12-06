@@ -18,6 +18,12 @@
   box-sizing: border-box;
 }
 
+/* Elements such as .pill and .toggles set display, which would otherwise
+   override the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   background: var(--bg);

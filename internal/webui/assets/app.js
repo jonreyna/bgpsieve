@@ -3,7 +3,8 @@
 (function () {
   var state = {
     vendors: [],
-    lastConfig: ""
+    lastConfig: "",
+    rpkiEnabled: false
   };
 
   function el(id) {
@@ -16,6 +17,10 @@
       .map(function (s) { return s.trim(); })
       .filter(function (s) { return s.length > 0; });
   }
+
+  // prefixModes are the generations the server can aggregate; the rest build
+  // AS-path or AS-set filters, where -A and -H are rejected.
+  var prefixModes = ["prefix-list", "eacl", "route-filter-list"];
 
   function parseOptionalInt(id) {
     var val = el(id).value.trim();
@@ -35,6 +40,12 @@
       objects: splitTokens(el("objects").value)
     };
 
+    // The CLI offers origin as-lists only in bgpq4 mode, so the request uses
+    // the same mode to keep the UI, curl, and CLI outputs identical.
+    if (payload.generation === "as-list") {
+      payload.compat = "bgpq4";
+    }
+
     var backend = el("backend").value;
     if (backend) {
       payload.backend = backend;
@@ -50,10 +61,11 @@
       payload.except = except;
     }
 
-    if (el("aggregate").checked) {
+    var prefixMode = prefixModes.indexOf(payload.generation) >= 0;
+    if (prefixMode && el("aggregate").checked) {
       payload.aggregate = true;
     }
-    if (el("hyperaggregate").checked) {
+    if (prefixMode && el("hyperaggregate").checked) {
       payload.hyperaggregate = true;
     }
     if (el("strip_bogons").checked) {
@@ -67,6 +79,16 @@
     }
     if (el("sequence").checked) {
       payload.sequence = true;
+    }
+    if (el("fail_on_missing").checked) {
+      payload.fail_on_missing = true;
+    }
+    if (state.rpkiEnabled && el("rpki_drop_invalid").checked) {
+      payload.rpki_drop_invalid = true;
+      var policy = el("unknown_origin_policy").value;
+      if (policy && policy !== "keep") {
+        payload.unknown_origin_policy = policy;
+      }
     }
 
     var intFields = [
@@ -95,29 +117,71 @@
     return "'" + token.replace(/'/g, "'\\''") + "'";
   }
 
-  function vendorFlag(vendor) {
-    var map = {
-      "cisco": "",
-      "cisco-xr": "-X",
-      "juniper": "-J",
-      "json": "-j",
-      "bird": "-b",
-      "openbgpd": "-B",
-      "nokia": "-N",
-      "nokia-md": "-n",
-      "huawei": "-U"
-    };
-    return map[vendor] || "";
+  // shortVendorFlags maps vendors to the short flags that select them in both
+  // native and bgpq4 modes. Cisco is the default and needs none. Any other
+  // vendor, such as mikrotik7, nokia-srl, or a template, is selected with
+  // --vendor, which both modes accept.
+  var shortVendorFlags = {
+    "cisco": [],
+    "cisco-xr": ["-X"],
+    "arista": ["-e"],
+    "juniper": ["-J"],
+    "json": ["-j"],
+    "bird": ["-b"],
+    "openbgpd": ["-B"],
+    "nokia": ["-N"],
+    "nokia-md": ["-n"],
+    "huawei": ["-U"],
+    "huawei-xpl": ["-u"],
+    "mikrotik6": ["-K"]
+  };
+
+  function vendorFlags(vendor) {
+    if (Object.prototype.hasOwnProperty.call(shortVendorFlags, vendor)) {
+      return shortVendorFlags[vendor];
+    }
+    return ["--vendor", shellQuote(vendor)];
+  }
+
+  // generationFlags returns the flags for the generation mode. In the modes
+  // without an ASN of their own, as_number is the replacement ASN (-a).
+  function generationFlags(p) {
+    var asn = String(p.as_number || 0);
+    switch (p.generation) {
+      case "eacl":
+        return withReplacementASN(["-E"], p);
+      case "route-filter-list":
+        return withReplacementASN(["-z"], p);
+      case "as-set":
+        return withReplacementASN(["-t"], p);
+      case "as-path":
+        return ["-f", asn];
+      case "oas-path":
+        return ["-G", asn];
+      case "as-list":
+        return ["-H", asn];
+      default:
+        return withReplacementASN([], p);
+    }
+  }
+
+  function withReplacementASN(flags, p) {
+    if (p.as_number) {
+      flags.push("-a", String(p.as_number));
+    }
+    return flags;
   }
 
   function updateCommandPreviews() {
     var p = buildPayload();
+    var bgpq4 = p.compat === "bgpq4";
     var flags = ["bgpsieve"];
 
-    var vf = vendorFlag(p.vendor);
-    if (vf) {
-      flags.push(vf);
+    if (bgpq4) {
+      flags.push("--compat", "bgpq4");
     }
+
+    flags = flags.concat(vendorFlags(p.vendor));
 
     if (p.address_family === "ipv6") {
       flags.push("-6");
@@ -125,25 +189,17 @@
       flags.push("-x");
     }
 
-    if (p.generation === "eacl") {
-      flags.push("-E");
-    } else if (p.generation === "route-filter-list") {
-      flags.push("-z");
-    } else if (p.generation === "as-path") {
-      flags.push("-f", String(p.as_number || 0));
-    } else if (p.generation === "oas-path") {
-      flags.push("-G", String(p.as_number || 0));
-    } else if (p.generation === "as-set") {
-      flags.push("-t");
-    }
+    flags = flags.concat(generationFlags(p));
 
     if (p.aggregate) {
       flags.push("-A");
     }
     if (p.hyperaggregate) {
-      flags.push("-H");
+      // In bgpq4 mode -H selects origin as-lists, so hyper-aggregation is --hyper.
+      flags.push(bgpq4 ? "--hyper" : "-H");
     }
-    if (p.asn32) {
+    if (p.asn32 && !bgpq4) {
+      // bgpq4 mode always assumes 32-bit ASNs.
       flags.push("-3");
     }
     if (p.validate_asns) {
@@ -170,6 +226,21 @@
     if (p.name && p.name !== "NN") {
       flags.push("-l", shellQuote(p.name));
     }
+    if (p.strip_bogons) {
+      flags.push("--strip-bogons");
+    }
+    if (p.max_prefixes) {
+      flags.push("--max-prefixes", String(p.max_prefixes));
+    }
+    if (p.fail_on_missing) {
+      flags.push("--fail-on-missing");
+    }
+    if (p.rpki_drop_invalid) {
+      flags.push("--rpki-vrps", "vrps.json", "--rpki-drop-invalid");
+      if (p.unknown_origin_policy) {
+        flags.push("--unknown-origin", p.unknown_origin_policy);
+      }
+    }
 
     (p.objects || []).forEach(function (obj) {
       flags.push(shellQuote(obj));
@@ -188,8 +259,21 @@
     var curlCmd = "curl -sS -X POST " + origin + "/v1/generate \\\n" +
       "  -H 'Content-Type: application/json' \\\n" +
       "  -H 'Accept: text/plain' \\\n" +
-      "  -d '" + JSON.stringify(p) + "'";
+      "  -d " + shellQuote(JSON.stringify(p));
     el("curl-preview").textContent = curlCmd;
+    syncGenerationControls(p);
+  }
+
+  function syncGenerationControls(p) {
+    var prefixMode = prefixModes.indexOf(p.generation) >= 0;
+    el("aggregate").disabled = !prefixMode;
+    el("hyperaggregate").disabled = !prefixMode;
+    el("generation-hint").hidden = p.compat !== "bgpq4";
+  }
+
+  function syncRPKIControls() {
+    el("unknown_origin_policy").disabled = !el("rpki_drop_invalid").checked;
+    updateCommandPreviews();
   }
 
   function syncVendorCapabilities() {
@@ -247,6 +331,41 @@
     limitsEl.textContent = "Limits: max " + (limits.max_asns_unauth || 0) + " ASNs/req · " +
       (limits.rate_limit_rpm_per_ip || 0) + " req/min";
     limitsEl.className = "pill pill-muted";
+
+    renderRPKIStatus(data.rpki || {});
+  }
+
+  // renderRPKIStatus shows the server's VRP table state and, when the server
+  // has one, the RPKI request options.
+  function renderRPKIStatus(rpki) {
+    state.rpkiEnabled = !!rpki.enabled;
+    el("rpki-options").hidden = !state.rpkiEnabled;
+
+    var rpkiEl = el("status-rpki");
+    rpkiEl.hidden = !state.rpkiEnabled;
+    if (state.rpkiEnabled) {
+      if (!rpki.loaded) {
+        rpkiEl.textContent = "RPKI: VRPs not loaded";
+        rpkiEl.className = "pill pill-warn";
+      } else {
+        var text = "RPKI: " + (rpki.vrp_count || 0).toLocaleString() + " VRPs";
+        if (typeof rpki.age_seconds === "number") {
+          text += " · " + formatAge(rpki.age_seconds) + " old";
+        }
+        rpkiEl.textContent = rpki.stale ? text + " (stale)" : text;
+        rpkiEl.className = "pill " + (rpki.stale ? "pill-warn" : "pill-ok");
+      }
+    }
+
+    updateCommandPreviews();
+  }
+
+  function formatAge(seconds) {
+    var minutes = Math.round(seconds / 60);
+    if (minutes < 120) {
+      return minutes + "m";
+    }
+    return Math.round(minutes / 60) + "h";
   }
 
   function fetchStatusOnce() {
@@ -268,7 +387,9 @@
     fetch("/v1/info", { headers: { "Accept": "application/json" } })
       .then(function (r) { return r.json(); })
       .then(function (info) {
-        state.vendors = info.vendors || [];
+        // The format vendor needs a format string (-F) that this form doesn't
+        // collect, so it's left out rather than offered and always rejected.
+        state.vendors = (info.vendors || []).filter(function (v) { return v.name !== "format"; });
         var vendorSel = el("vendor");
         vendorSel.innerHTML = "";
         state.vendors.forEach(function (v) {
@@ -277,6 +398,11 @@
           opt.textContent = v.name;
           vendorSel.appendChild(opt);
         });
+
+        // Cisco is the CLI's default vendor, so the preview starts without a flag.
+        if (state.vendors.some(function (v) { return v.name === "cisco"; })) {
+          vendorSel.value = "cisco";
+        }
 
         var backendSel = el("backend");
         backendSel.innerHTML = "";
@@ -298,7 +424,7 @@
       });
   }
 
-  function renderStats(stats, cacheHeader, latencyMs) {
+  function renderStats(stats, cacheHeader, latencyMs, rpkiRequested) {
     var bar = el("stats-bar");
     bar.innerHTML = "";
     var chips = [
@@ -311,6 +437,14 @@
       "Cache: " + (cacheHeader || (stats.cache_hit ? "HIT" : "MISS")),
       "Latency: " + latencyMs + " ms"
     ];
+
+    if (rpkiRequested) {
+      chips.push(
+        "RPKI valid: " + (stats.rpki_valid || 0),
+        "RPKI not found: " + (stats.rpki_not_found || 0),
+        "RPKI-Invalid dropped: " + (stats.rpki_dropped_invalid || 0)
+      );
+    }
 
     chips.forEach(function (text) {
       var span = document.createElement("span");
@@ -358,7 +492,7 @@
 
         state.lastConfig = res.body.config || "";
         el("config-output").textContent = state.lastConfig || "(empty output)";
-        renderStats(res.body.stats || {}, res.cacheHdr, elapsed);
+        renderStats(res.body.stats || {}, res.cacheHdr, elapsed, !!payload.rpki_drop_invalid);
         fetchStatusOnce();
       })
       .catch(function (err) {
@@ -399,6 +533,7 @@
     el("generate-form").addEventListener("input", updateCommandPreviews);
     el("generate-form").addEventListener("change", updateCommandPreviews);
     el("vendor").addEventListener("change", syncVendorCapabilities);
+    el("rpki_drop_invalid").addEventListener("change", syncRPKIControls);
     el("refresh-status-btn").addEventListener("click", fetchStatusOnce);
 
     el("copy-config-btn").addEventListener("click", function () {
