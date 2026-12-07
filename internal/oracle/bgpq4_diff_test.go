@@ -90,6 +90,7 @@ func bgpq4CoreCases() []oracleCase {
 		// Huawei VRP (-U) and Huawei XPL (-u).
 		{name: "huawei_prefix_agg", args: []string{"-UA", "-l", "HW", "AS-BASIC"}, useServer: true},
 		{name: "huaweixpl_prefix_basic", args: []string{"-u", "-l", "XPL", "AS-BASIC"}, useServer: true},
+		{name: "huaweixpl_aspath_peer_absent", args: []string{"-u", "-f", "999", "-W", "2", "AS-BASIC"}, useServer: true},
 		{name: "huaweixpl_prefix_agg", args: []string{"-Au", "-l", "XPL", "AS-BASIC"}, useServer: true},
 		{name: "huaweixpl_prefix_v6_agg", args: []string{"-6Au", "-l", "XPL6", "AS-BASIC"}, useServer: true},
 		{name: "huaweixpl_aspath", args: []string{"-uf", "100", "-l", "XPLAS", "AS-BASIC"}, useServer: true},

@@ -1,14 +1,17 @@
 package rpki
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jonreyna/bgpsieve/internal/ctxfile"
 )
 
 type rawVRPDocument struct {
@@ -32,26 +35,15 @@ type rawROAEntry struct {
 // LoadFile opens path, parses validator VRP JSON (rpki-client -j, Routinator
 // json/jsonext, or RIPE validator format), uses the file's modification time
 // as a fallback timestamp when the JSON omits metadata timestamps, and checks
-// freshness against opts.MaxAge.
-func LoadFile(path string, opts *LoadOptions) (tbl *Table, err error) {
-
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("stat VRP file %q: %w", path, err)
-	}
-
-	f, err := os.Open(path) //nolint:gosec // User-specified VRP file path.
-	if err != nil {
-		return nil, fmt.Errorf("open VRP file %q: %w", path, err)
-	}
-
-	defer func() {
-		if closeErr := f.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("close VRP file %q: %w", path, closeErr)
-		}
-	}()
+// freshness against opts.MaxAge. Reading stops with ctx's error when ctx ends.
+func LoadFile(ctx context.Context, path string, opts *LoadOptions) (*Table, error) {
 
 	o := normalizeLoadOptions(opts)
+	data, info, err := ctxfile.ReadFile(ctx, path, o.MaxBytes, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read VRP file %q: %w", path, err)
+	}
+
 	if o.Source == "" {
 		o.Source = path
 	}
@@ -60,7 +52,7 @@ func LoadFile(path string, opts *LoadOptions) (tbl *Table, err error) {
 		o.FallbackTimestamp = info.ModTime().UTC()
 	}
 
-	return LoadJSON(f, &o)
+	return LoadJSON(bytes.NewReader(data), &o)
 }
 
 // LoadJSON parses validator VRP JSON from r into an immutable [*Table].

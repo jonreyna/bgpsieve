@@ -709,13 +709,14 @@ func TestPR8ReviewRegressions(t *testing.T) {
 
 	t.Parallel()
 
-	// 1. ETag must reflect resolved formatter ASN when asn32 is toggled on Cisco with 32-bit as_number.
+	// 1. ETag must reflect resolved formatter ASN when asn32 is toggled on Cisco with 32-bit as_number
+	// in bgpq3 mode, the only mode where asn32 matters.
 	st := newTestStack(t, func(c *config.Config) {
 		c.Server.CORSAllowedOrigins = []string{"https://netbox.example.net"}
 	})
 
 	req16 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
-		strings.NewReader(`{"vendor":"cisco","generation":"as-path","as_number":65536,"asn32":false,"objects":["AS100"]}`))
+		strings.NewReader(`{"compat":"bgpq3","vendor":"cisco","generation":"as-path","as_number":65536,"asn32":false,"objects":["AS100"]}`))
 	rec16 := httptest.NewRecorder()
 	st.handler.ServeHTTP(rec16, req16)
 	if rec16.Code != http.StatusOK || !strings.Contains(rec16.Body.String(), "23456") {
@@ -724,7 +725,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 
 	etag16 := rec16.Header().Get("ETag")
 	req32 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
-		strings.NewReader(`{"vendor":"cisco","generation":"as-path","as_number":65536,"asn32":true,"objects":["AS100"]}`))
+		strings.NewReader(`{"compat":"bgpq3","vendor":"cisco","generation":"as-path","as_number":65536,"asn32":true,"objects":["AS100"]}`))
 	req32.Header.Set("If-None-Match", etag16)
 	rec32 := httptest.NewRecorder()
 	st.handler.ServeHTTP(rec32, req32)

@@ -14,6 +14,10 @@ var (
 	// ErrInvalidMatchEscape indicates that a Juniper -M match string contains an
 	// unsupported backslash escape sequence.
 	ErrInvalidMatchEscape = errors.New("format: invalid match escape sequence")
+	// ErrInvalidName indicates an [Options.Name] that [ValidateName] refuses.
+	ErrInvalidName = errors.New("format: invalid name")
+	// ErrInvalidMatch indicates an [Options.Match] that [ValidateMatch] refuses.
+	ErrInvalidMatch = errors.New("format: invalid match")
 	// ErrNilResult indicates that a nil [*Result] was passed to [Interface.Format].
 	ErrNilResult = errors.New("format: nil result")
 	// ErrDuplicateVendor indicates an attempt to register a [Vendor] that already

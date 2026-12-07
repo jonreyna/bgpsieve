@@ -39,7 +39,11 @@ func formatHuaweiXPL(w io.Writer, res *Result, opts *Options) error {
 		return ErrNilResult
 	}
 
-	o := normalizeOptions(opts)
+	o, err := normalizeOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	ew := newErrWriter(w)
 
 	switch o.Generation {
@@ -111,11 +115,21 @@ func writeHuaweiXPLASPath(ew *errWriter, res *Result, o *Options) {
 
 	ew.printf("xpl as-path-list %s", o.Name)
 	width := effectiveASWidth(o, huaweiXPLDefaultASPathWidth)
-	// Match bgpq4 1.17's initial comma=1 behavior in bgpq4_print_huawei_xpl_aspath.
-	comma := true
+	// bgpq4 1.17 starts with comma set (bgpq4_print_huawei_xpl_aspath), which
+	// leaves a stray comma after the list name when the peer ASN isn't in the
+	// set. Only bgpq4 mode keeps it.
+	comma := o.Bgpq4Format
 
 	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
 		ew.printf("\n  regular ^%d(_%d)*$", o.ASNumber, o.ASNumber)
+		comma = true
+	}
+
+	// With -f 0 there is no peer, so a line matches any path whose origin is
+	// in the set, as Huawei VRP's -f 0 does.
+	linePrefix := fmt.Sprintf("\n  regular ^%d(_[0-9]+)*_(", o.ASNumber)
+	if o.ASNumber == 0 {
+		linePrefix = "\n  regular ^.*_("
 	}
 
 	nc := 0
@@ -129,7 +143,7 @@ func writeHuaweiXPLASPath(ew *errWriter, res *Result, o *Options) {
 				ew.writeByte(',')
 			}
 
-			ew.printf("\n  regular ^%d(_[0-9]+)*_(%d", o.ASNumber, a)
+			ew.printf("%s%d", linePrefix, a)
 			comma = true
 		} else {
 			ew.printf("|%d", a)

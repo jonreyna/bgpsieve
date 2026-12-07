@@ -1,0 +1,1 @@
+/routing filter rule add chain="MT7-V6" rule="if (dst in 2001:db8::/32 && dst-len in 32-33) {accept}"

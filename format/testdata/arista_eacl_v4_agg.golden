@@ -1,0 +1,5 @@
+no ip access-list extended AR_ACL
+ip access-list extended AR_ACL
+ permit ip host 10.0.0.0 host 255.255.252.0
+ permit ip 10.0.0.0 0.0.1.0 host 255.255.255.0
+ permit ip 192.0.2.0 0.0.0.128 255.255.255.0 0.0.0.128

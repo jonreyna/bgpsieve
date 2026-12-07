@@ -45,7 +45,11 @@ func formatMikroTik(w io.Writer, res *Result, opts *Options, v7 bool) error {
 		return ErrNilResult
 	}
 
-	o := normalizeOptions(opts)
+	o, err := normalizeOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	if o.Generation != GenPrefixList {
 		return fmt.Errorf("%w: MikroTik RouterOS does not support %q", ErrUnsupportedGeneration, o.Generation)
 	}

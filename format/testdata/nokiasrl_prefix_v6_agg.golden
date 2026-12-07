@@ -1,0 +1,5 @@
+/routing-policy
+delete prefix-set "SRL6"
+prefix-set "SRL6" {
+    prefix 2001:db8::/32 mask-length-range 32..33 { }
+}

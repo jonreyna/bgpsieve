@@ -674,14 +674,28 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 		t.Fatalf("unknown Render vendor err = %v, want ErrUnsupportedVendor", err)
 	}
 
-	// 32-bit peer ASN maps to AS23456 when ASN32 is false on Cisco, but stays 32-bit on OpenBGPD.
-	ciscoOpts := (&bgpsieve.Request{Vendor: bgpsieve.VendorCisco, Generation: bgpsieve.GenASPath, ASNumber: 196618}).FormatOptions()
-	if ciscoOpts.ASNumber != asn.TransitionASN {
-		t.Fatalf("Cisco !ASN32 mapped ASNumber = %d, want 23456", ciscoOpts.ASNumber)
-	}
+	// A 32-bit peer ASN maps to AS23456 only in bgpq3 mode without ASN32, and
+	// never for OpenBGPD.
+	for _, tc := range []struct {
+		name string
+		req  bgpsieve.Request
+		want asn.ASN
+	}{
+		{"native_cisco", bgpsieve.Request{Vendor: bgpsieve.VendorCisco}, 196618},
+		{"bgpq4_cisco", bgpsieve.Request{Compat: bgpsieve.CompatBgpq4, Vendor: bgpsieve.VendorCisco}, 196618},
+		{"bgpq3_cisco", bgpsieve.Request{Compat: bgpsieve.CompatBgpq3, Vendor: bgpsieve.VendorCisco}, asn.TransitionASN},
+		{"bgpq3_cisco_asn32", bgpsieve.Request{Compat: bgpsieve.CompatBgpq3, Vendor: bgpsieve.VendorCisco, ASN32: true}, 196618},
+		{"bgpq3_openbgpd", bgpsieve.Request{Compat: bgpsieve.CompatBgpq3, Vendor: bgpsieve.VendorOpenBGPD}, 196618},
+	} {
+		req := tc.req
+		req.Generation = bgpsieve.GenASPath
+		req.ASNumber = 196618
+		if got := req.FormatOptions().ASNumber; got != tc.want {
+			t.Errorf("%s: FormatOptions ASNumber = %d, want %d", tc.name, got, tc.want)
+		}
 
-	openBGPOpts := (&bgpsieve.Request{Vendor: bgpsieve.VendorOpenBGPD, Generation: bgpsieve.GenASPath, ASNumber: 196618}).FormatOptions()
-	if openBGPOpts.ASNumber != 196618 {
-		t.Fatalf("OpenBGPD auto-ASN32 ASNumber = %d, want 196618", openBGPOpts.ASNumber)
+		if got, want := req.ExpandRequest().ASN32, tc.want != asn.TransitionASN; got != want {
+			t.Errorf("%s: ExpandRequest ASN32 = %v, want %v", tc.name, got, want)
+		}
 	}
 }

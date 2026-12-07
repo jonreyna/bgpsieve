@@ -1,0 +1,4 @@
+no xpl ipv6-prefix-list XPL6
+xpl ipv6-prefix-list XPL6
+  2001:db8:: 32 le 33
+end-list

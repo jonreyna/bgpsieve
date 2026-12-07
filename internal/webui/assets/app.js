@@ -71,9 +71,6 @@
     if (el("strip_bogons").checked) {
       payload.strip_bogons = true;
     }
-    if (el("asn32").checked) {
-      payload.asn32 = true;
-    }
     if (el("validate_asns").checked) {
       payload.validate_asns = true;
     }
@@ -197,10 +194,6 @@
     if (p.hyperaggregate) {
       // In bgpq4 mode -H selects origin as-lists, so hyper-aggregation is --hyper.
       flags.push(bgpq4 ? "--hyper" : "-H");
-    }
-    if (p.asn32 && !bgpq4) {
-      // bgpq4 mode always assumes 32-bit ASNs.
-      flags.push("-3");
     }
     if (p.validate_asns) {
       flags.push("-w");

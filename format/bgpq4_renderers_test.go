@@ -159,6 +159,37 @@ func TestBgpq4Renderers(t *testing.T) {
 				"  regular ^100(_[0-9]+)*_(200|300)$,\n  regular ^100(_[0-9]+)*_(400)$\nend-list\n",
 		},
 		{
+			name:   "huawei_xpl_aspath_peer_absent",
+			vendor: format.VendorHuaweiXPL,
+			res:    asnRes,
+			opts:   &format.Options{Generation: format.GenASPath, Name: "ASP", ASNumber: 999, ASWidth: 2},
+			want: "xpl as-path-list ASP\n  regular ^999(_[0-9]+)*_(100|200)$,\n" +
+				"  regular ^999(_[0-9]+)*_(300|400)$\nend-list\n",
+		},
+		{
+			// bgpq4 1.17 leaves a comma after the list name.
+			name:   "huawei_xpl_aspath_peer_absent_bgpq4",
+			vendor: format.VendorHuaweiXPL,
+			res:    asnRes,
+			opts:   &format.Options{Generation: format.GenASPath, Name: "ASP", ASNumber: 999, ASWidth: 2, Bgpq4Format: true},
+			want: "xpl as-path-list ASP,\n  regular ^999(_[0-9]+)*_(100|200)$,\n" +
+				"  regular ^999(_[0-9]+)*_(300|400)$\nend-list\n",
+		},
+		{
+			name:   "huawei_xpl_aspath_zero",
+			vendor: format.VendorHuaweiXPL,
+			res:    asnRes,
+			opts:   &format.Options{Generation: format.GenASPath, Name: "ASP", ASWidth: 2},
+			want:   "xpl as-path-list ASP\n  regular ^.*_(100|200)$,\n  regular ^.*_(300|400)$\nend-list\n",
+		},
+		{
+			name:   "arista_aspath_zero",
+			vendor: format.VendorArista,
+			res:    asnRes,
+			opts:   &format.Options{Generation: format.GenASPath, Name: "AP"},
+			want:   "no ip as-path access-list AP\nip as-path access-list AP permit ^([0-9]+_)*(100|200|300|400)$\n",
+		},
+		{
 			name:   "huawei_xpl_oaspath",
 			vendor: format.VendorHuaweiXPL,
 			res:    asnRes,

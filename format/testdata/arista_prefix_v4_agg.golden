@@ -1,0 +1,5 @@
+no ip prefix-list AR_PL
+ip prefix-list AR_PL
+   seq 1 permit 10.0.0.0/22
+   seq 2 permit 10.0.0.0/23 ge 24 le 24
+   seq 3 permit 192.0.2.0/24 le 25

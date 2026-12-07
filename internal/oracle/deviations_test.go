@@ -47,6 +47,109 @@ func TestIntentionalBgpq4Deviations(t *testing.T) {
 	})
 }
 
+// TestNativeModeDeviations verifies where bgpsieve's native mode differs on
+// purpose from C bgpq3 and bgpq4, while bgpq3 and bgpq4 modes keep the C
+// output.
+func TestNativeModeDeviations(t *testing.T) {
+
+	t.Parallel()
+
+	goBin := buildGoCLI(t)
+	goBgpq3 := buildGoCLISymlink(t, goBin, "bgpq3")
+	goBgpq4 := buildGoCLISymlink(t, goBin, "bgpq4")
+	srv := setupOracleServer(t)
+
+	run := func(t *testing.T, bin string, args ...string) (string, string, int) {
+		t.Helper()
+		return runCLI(t, bin, append([]string{"-h", srv.Addr()}, args...), nil)
+	}
+
+	// NATIVE-1: C bgpq3's -f 0 regex "^.*(100)$" also matches AS1100.
+	t.Run("cisco_arista_f0_matches_whole_asns", func(t *testing.T) {
+
+		t.Parallel()
+
+		for _, args := range [][]string{{"-f", "0", "AS-BASIC"}, {"-e", "-f", "0", "AS-BASIC"}} {
+			out, errOut, code := run(t, goBin, args...)
+			if code != 0 || !strings.Contains(out, "permit ^([0-9]+_)*(100|200|300|400)$") {
+				t.Errorf("native %v: code=%d err=%q out=%q", args, code, errOut, out)
+			}
+		}
+
+		out, errOut, code := run(t, goBgpq3, "-f", "0", "AS-BASIC")
+		if code != 0 || !strings.Contains(out, "permit ^.*(100|200|300|400)$") {
+			t.Errorf("bgpq3 -f 0: code=%d err=%q out=%q", code, errOut, out)
+		}
+	})
+
+	// NATIVE-2: bgpq4 1.17 prints a comma after the Huawei XPL as-path-list
+	// name when the peer ASN isn't in the set.
+	t.Run("huawei_xpl_as_path_list_without_stray_comma", func(t *testing.T) {
+
+		t.Parallel()
+
+		out, errOut, code := run(t, goBin, "-u", "-f", "999", "AS-BASIC")
+		if code != 0 || !strings.HasPrefix(out, "xpl as-path-list NN\n  regular ^999(") {
+			t.Errorf("native -u -f 999: code=%d err=%q out=%q", code, errOut, out)
+		}
+
+		out, errOut, code = run(t, goBgpq4, "-u", "-f", "999", "AS-BASIC")
+		if code != 0 || !strings.HasPrefix(out, "xpl as-path-list NN,\n") {
+			t.Errorf("bgpq4 -u -f 999: code=%d err=%q out=%q", code, errOut, out)
+		}
+	})
+
+	// NATIVE-3: C bgpq3 folds 32-bit ASNs into AS23456 unless -3 is given.
+	t.Run("asn32_by_default", func(t *testing.T) {
+
+		t.Parallel()
+
+		out, errOut, code := run(t, goBin, "-f", "100", "AS-32BIT")
+		if code != 0 || !strings.Contains(out, "196618") {
+			t.Errorf("native -f 100 AS-32BIT: code=%d err=%q out=%q", code, errOut, out)
+		}
+
+		out, errOut, code = run(t, goBgpq3, "-f", "100", "AS-32BIT")
+		if code != 0 || strings.Contains(out, "196618") {
+			t.Errorf("bgpq3 -f 100 AS-32BIT: code=%d err=%q out=%q", code, errOut, out)
+		}
+	})
+
+	// NATIVE-4: -n2 and -H <asn> are bgpq4 flags that native mode would read
+	// as -n -2 and as hyper-aggregation of an object.
+	t.Run("bgpq4_only_flag_forms_rejected", func(t *testing.T) {
+
+		t.Parallel()
+
+		for _, tc := range []struct {
+			args []string
+			hint string
+		}{
+			{[]string{"-n2", "AS-BASIC"}, "--vendor nokia-srl"},
+			{[]string{"-H", "65000", "AS-BASIC"}, "--compat bgpq4"},
+		} {
+			_, errOut, code := run(t, goBin, tc.args...)
+			if code != 1 || !strings.Contains(errOut, tc.hint) {
+				t.Errorf("native %v: code=%d err=%q, want exit 1 naming %s", tc.args, code, errOut, tc.hint)
+			}
+		}
+	})
+
+	// NATIVE-5: glibc's getopt moves flags written after the objects to the
+	// front; bgpsieve stops at the first object in every mode.
+	t.Run("arguments_after_first_object_not_permuted", func(t *testing.T) {
+
+		t.Parallel()
+
+		for _, bin := range []string{goBin, goBgpq3, goBgpq4} {
+			_, errOut, code := run(t, bin, "AS-BASIC", "-J")
+			if code == 0 || !strings.Contains(errOut, `"-J"`) {
+				t.Errorf("%s AS-BASIC -J: code=%d err=%q, want -J rejected as an object", filepath.Base(bin), code, errOut)
+			}
+		}
+	})
+}
+
 // TestDocumentedDeviationsHaveTests parses docs/DEVIATIONS.md and verifies that
 // every listed deviation references an existing test and subtest in internal/oracle.
 func TestDocumentedDeviationsHaveTests(t *testing.T) {

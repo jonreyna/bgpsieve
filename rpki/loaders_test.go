@@ -1,6 +1,7 @@
 package rpki_test
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"os"
@@ -101,7 +102,7 @@ func TestLoadJSONFormatsAndBounds(t *testing.T) {
 			t.Fatalf("chtimes: %v", err)
 		}
 
-		if _, err := rpki.LoadFile(p, &rpki.LoadOptions{Now: nowFn, MaxAge: 24 * time.Hour}); !errors.Is(err, rpki.ErrStaleData) {
+		if _, err := rpki.LoadFile(context.Background(), p, &rpki.LoadOptions{Now: nowFn, MaxAge: 24 * time.Hour}); !errors.Is(err, rpki.ErrStaleData) {
 			t.Fatalf("expected ErrStaleData for old file mtime, got %v", err)
 		}
 	})
@@ -350,6 +351,65 @@ func TestApplySLURMCountsOnlyNewAssertions(t *testing.T) {
 
 			if got := merged.Len(); got != tc.wantLen {
 				t.Errorf("Len = %d, want %d", got, tc.wantLen)
+			}
+		})
+	}
+}
+
+func TestLoadFilesHonorContext(t *testing.T) {
+
+	t.Parallel()
+
+	dir := t.TempDir()
+	vrpPath := filepath.Join(dir, "vrps.json")
+	slurmPath := filepath.Join(dir, "slurm.json")
+	vrps := `{"metadata": {"buildtime": "2026-12-06T00:00:00Z"}, "roas": [{"asn": "AS100", "prefix": "192.0.2.0/24", "maxLength": 24, "ta": "arin"}]}`
+	slurm := `{"slurmVersion": 1, "validationOutputFilters": {"prefixFilters": [], "bgpsecFilters": []},
+		"locallyAddedAssertions": {"prefixAssertions": [{"asn": 200, "prefix": "198.51.100.0/24"}], "bgpsecAssertions": []}}`
+
+	for path, body := range map[string]string{vrpPath: vrps, slurmPath: slurm} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	load := map[string]func(ctx context.Context) error{
+		"vrp_file": func(ctx context.Context) error {
+			_, err := rpki.LoadFile(ctx, vrpPath, &rpki.LoadOptions{MaxAge: -1})
+			return err
+		},
+		"slurm_file": func(ctx context.Context) error {
+			_, err := rpki.LoadSLURMFile(ctx, slurmPath, 0)
+			return err
+		},
+	}
+
+	cases := []struct {
+		name    string
+		loader  string
+		cancel  bool
+		wantErr error
+	}{
+		{name: "vrp_file_loads", loader: "vrp_file"},
+		{name: "vrp_file_stops_when_context_ends", loader: "vrp_file", cancel: true, wantErr: context.Canceled},
+		{name: "slurm_file_loads", loader: "slurm_file"},
+		{name: "slurm_file_stops_when_context_ends", loader: "slurm_file", cancel: true, wantErr: context.Canceled},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			if tc.cancel {
+				cancel()
+			}
+
+			if err := load[tc.loader](ctx); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("%s error = %v, want %v", tc.loader, err, tc.wantErr)
 			}
 		})
 	}

@@ -47,6 +47,10 @@ type Request struct {
 	Sequence bool
 	// Match supplies extra match conditions for Juniper route-filters (-M).
 	Match string
+	// AllowMatchDelimiters lets Match hold newlines, carriage returns, braces,
+	// semicolons, and comment starts (see [format.Options.AllowMatchDelimiters]). The CLI sets
+	// it, since its user writes their own config; the HTTP API doesn't.
+	AllowMatchDelimiters bool
 	// CustomFormat supplies the user-defined format string for [VendorFormat] (-F).
 	CustomFormat string
 	// Aggregate performs exact mathematical prefix aggregation (-A).
@@ -63,8 +67,9 @@ type Request struct {
 	MaxLen uint8
 	// MaxDepth limits client-side AS-SET recursion depth (-L). Zero is unlimited.
 	MaxDepth int
-	// ASN32 indicates the target router supports 32-bit ASNs (-3).
-	// OpenBGPD ([VendorOpenBGPD]) enables ASN32 automatically.
+	// ASN32 keeps 32-bit ASNs in [CompatBgpq3] mode, which otherwise folds
+	// them into AS23456 as C bgpq3 does without -3. Native and bgpq4 modes,
+	// and OpenBGPD ([VendorOpenBGPD]) output, always keep them.
 	ASN32 bool
 	// AllowAS23456 accepts transition AS23456 (-2).
 	AllowAS23456 bool
@@ -199,72 +204,12 @@ func (r *Request) validateBounds() error {
 		return &ValidationError{Field: "max_expanded_range_prefixes", Reason: "must be >= 0"}
 	}
 
-	if err := validateRequestName(r.Name); err != nil {
-		return err
+	if err := format.ValidateName(r.Name); err != nil {
+		return &ValidationError{Field: "name", Err: err}
 	}
 
-	if err := validateRequestMatch(r.Match); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-const (
-	maxRequestNameLen  = 256
-	maxRequestMatchLen = 1024
-)
-
-func validateRequestName(name string) error {
-
-	if name == "" {
-		return nil
-	}
-
-	if len(name) > maxRequestNameLen {
-		return &ValidationError{
-			Field:  "name",
-			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxRequestNameLen),
-		}
-	}
-
-	for i := range len(name) {
-		b := name[i]
-		isAlpha := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
-		isDigit := b >= '0' && b <= '9'
-		isAllowedPunct := b == '.' || b == '_' || b == ':' || b == '/' || b == '-'
-		if !isAlpha && !isDigit && !isAllowedPunct {
-			return &ValidationError{
-				Field:  "name",
-				Reason: "contains disallowed whitespace, control, or delimiter characters",
-			}
-		}
-	}
-
-	return nil
-}
-
-func validateRequestMatch(match string) error {
-
-	if match == "" {
-		return nil
-	}
-
-	if len(match) > maxRequestMatchLen {
-		return &ValidationError{
-			Field:  "match",
-			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxRequestMatchLen),
-		}
-	}
-
-	for i := range len(match) {
-		b := match[i]
-		if (b < 0x20 && b != '\t' && b != '\n' && b != '\r') || b == 0x7f {
-			return &ValidationError{
-				Field:  "match",
-				Reason: "contains disallowed control characters",
-			}
-		}
+	if err := format.ValidateMatch(r.Match, r.AllowMatchDelimiters); err != nil {
+		return &ValidationError{Field: "match", Err: err}
 	}
 
 	return nil
@@ -440,7 +385,6 @@ func (r *Request) ExpandRequest() *ExpandRequest {
 		af = IPv4
 	}
 
-	asn32 := r.ASN32 || r.Compat == CompatBgpq4 || r.effectiveVendor() == VendorOpenBGPD
 	return &ExpandRequest{
 		Backend:                  r.Backend,
 		Addr:                     r.Addr,
@@ -450,7 +394,7 @@ func (r *Request) ExpandRequest() *ExpandRequest {
 		AddressFamily:            af,
 		ExpandPrefixes:           gen.IsPrefixMode(),
 		ValidateASNs:             r.ValidateASNs,
-		ASN32:                    asn32,
+		ASN32:                    r.asn32(),
 		AllowAS23456:             r.AllowAS23456,
 		AllowSpecialASNs:         r.AllowSpecialASNs,
 		MaxLen:                   r.MaxLen,
@@ -486,7 +430,6 @@ func (r *Request) TransformOptions() *TransformOptions {
 // FormatOptions converts r into [format.Options] for [Renderer.Render].
 func (r *Request) FormatOptions() *format.Options {
 
-	vendor := r.effectiveVendor()
 	gen := r.effectiveGeneration()
 	af := r.AddressFamily
 	if af == "" {
@@ -494,8 +437,7 @@ func (r *Request) FormatOptions() *format.Options {
 	}
 
 	asNum := r.ASNumber
-	asn32 := r.ASN32 || r.Compat == CompatBgpq4 || vendor == VendorOpenBGPD
-	if !asn32 && asNum.Is32Bit() {
+	if !r.asn32() && asNum.Is32Bit() {
 		asNum = asn.TransitionASN
 	}
 
@@ -510,12 +452,20 @@ func (r *Request) FormatOptions() *format.Options {
 		ASDot:                  r.ASDot,
 		Sequence:               r.Sequence,
 		Match:                  r.Match,
+		AllowMatchDelimiters:   r.AllowMatchDelimiters,
 		CustomFormat:           r.CustomFormat,
 		EscapeJSONSlash:        r.EscapeJSONSlash,
 		NokiaOASPathOmitCommit: r.NokiaOASPathOmitCommit,
 		NoDelete:               r.NoDelete,
 		Bgpq4Format:            r.Compat == CompatBgpq4,
+		Bgpq3Format:            r.Compat == CompatBgpq3,
 	}
+}
+
+// asn32 reports whether 32-bit ASNs pass through unchanged. Only bgpq3 mode
+// folds them into AS23456, and only without -3, as C bgpq3 does.
+func (r *Request) asn32() bool {
+	return r.ASN32 || r.Compat != CompatBgpq3 || r.effectiveVendor() == VendorOpenBGPD
 }
 
 func (r *Request) effectiveVendor() Vendor {

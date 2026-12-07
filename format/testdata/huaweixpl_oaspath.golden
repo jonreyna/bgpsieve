@@ -1,0 +1,4 @@
+xpl as-path-list XPL_OUT
+  regular ^(_100)*$,
+  regular ^(_[0-9]+)*_(200|300|400|500|65535|196618)$
+end-list

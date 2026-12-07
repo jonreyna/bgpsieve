@@ -68,9 +68,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return code
 	}
 
-	var prevBytes []byte
+	var prev *previousOutput
 	if cfg.previousFile != "" {
-		prevBytes, err = os.ReadFile(cfg.previousFile)
+		prev, err = readPreviousOutput(ctx, cfg.previousFile)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "bgpsieve: read --previous %q: %v\n", cfg.previousFile, err)
 			return exitCodeError
@@ -97,7 +97,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 
 	gen := buildGenerator(cfg, exp, reg, pool, stderr)
-	return executeGenerate(ctx, cfg, gen, prevBytes, stdout, stderr)
+	return executeGenerate(ctx, cfg, gen, prev, stdout, stderr)
 }
 
 func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, stderr io.Writer) (int, bool) {
@@ -143,13 +143,13 @@ func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry,
 	return bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
 }
 
-func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prevBytes []byte, stdout, stderr io.Writer) int {
+func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) int {
 
-	if cfg.previousFile == "" {
+	if prev == nil {
 		return executeStreaming(ctx, cfg, gen, stdout, stderr)
 	}
 
-	return executeWithPrevious(ctx, cfg, gen, prevBytes, stdout, stderr)
+	return executeWithPrevious(ctx, cfg, gen, prev, stdout, stderr)
 }
 
 func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) int {
@@ -179,7 +179,7 @@ func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generato
 	return exitCodeOK
 }
 
-func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prevBytes []byte, stdout, stderr io.Writer) int {
+func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) int {
 
 	var buf bytes.Buffer
 	res, err := gen.Generate(ctx, &cfg.request, &buf)
@@ -199,9 +199,7 @@ func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Gener
 		return exitCodeError
 	}
 
-	changed, added, removed := diffOutput(prevBytes, buf.Bytes())
-	_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +%d -%d lines\n", cfg.previousFile, added, removed)
-	if changed {
+	if prev.report(stderr, buf.Bytes()) {
 		return exitCodeChanged
 	}
 
@@ -257,13 +255,13 @@ func writeUsage(w io.Writer) {
 
 bgpq3-compatible flags:
   -2          allow routes belonging to AS23456 (transition-as)
-  -3          assume target device is 32-bit ASN safe
+  -3          keep 32-bit ASNs in bgpq3 mode (always on in native and bgpq4 modes)
   -4          generate IPv4 filters (default)
   -6          generate IPv6 filters
   -a asn      replacement ASN for empty as-lists (JunOS) / prefix-lists (OpenBGPD)
   -A          aggregate prefix-lists / route-filters
   -b          generate BIRD output
-  -B          generate OpenBGPD output (implicitly enables -3)
+  -B          generate OpenBGPD output (implies -3)
   -D          use asdot notation in as-path (Cisco IOS only)
   -d          increase debugging verbosity (-d, -dd)
   -E          generate extended ACL (Cisco), route-filter (Juniper),
@@ -271,7 +269,7 @@ bgpq3-compatible flags:
   -F fmt      generate output in user-defined format
   -f number   generate input as-path access-list (0 for unanchored first AS)
   -G number   generate output as-path access-list
-  -H          hyper-aggregation (supernets only)
+  -H          hyper-aggregation (supernets only; -H asn is an origin as-list in bgpq4 mode)
   -h host     IRRd host[:port] (default: rr.ntt.net:43; whois.radb.net:43 in bgpq3 mode)
   -I laddr    bind outbound IRRd socket to local address (bgpq3/native)
   -J          generate Juniper JunOS output
@@ -282,7 +280,8 @@ bgpq3-compatible flags:
   -m len      maximum prefix length (default: 32 IPv4, 128 IPv6)
   -M match    extra match conditions for JunOS route-filters
   -N          generate Nokia SR OS classic CLI output
-  -n          generate Nokia SR OS MD-CLI output (-n2 for SR Linux in bgpq4 mode)
+  -n          generate Nokia SR OS MD-CLI output (-n2 for SR Linux in bgpq4 mode;
+              native mode rejects -2 after -n, so use --vendor nokia-srl)
   -P          generate prefix-list (default in bgpq3/native)
   -p          allow private, documentation, and reserved ASNs (and AS23456 in bgpq4 mode)
   -r len      allow more-specific routes from masklen

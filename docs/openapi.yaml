@@ -477,6 +477,9 @@ components:
           minimum: 0
         asn32:
           type: boolean
+          description: >-
+            Keeps 32-bit ASNs in bgpq3 compat mode (-3) instead of folding them
+            into AS23456. Native and bgpq4 modes always keep them.
         allow_as23456:
           type: boolean
         allow_special_asns:

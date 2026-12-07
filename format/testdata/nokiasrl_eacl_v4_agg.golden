@@ -1,0 +1,13 @@
+/acl 
+delete ipv4-filter "SRL_ACL"
+ipv4-filter "SRL_ACL" {
+ entry 10 {
+  action { accept { } }
+  match { source-ip { prefix 10.0.0.0/22 } } }
+ entry 20 {
+  action { accept { } }
+  match { source-ip { prefix 10.0.0.0/23 } } }
+ entry 30 {
+  action { accept { } }
+  match { source-ip { prefix 192.0.2.0/24 } } }
+}

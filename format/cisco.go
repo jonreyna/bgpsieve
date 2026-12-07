@@ -45,7 +45,11 @@ func formatCisco(w io.Writer, res *Result, opts *Options) error {
 		return ErrNilResult
 	}
 
-	o := normalizeOptions(opts)
+	o, err := normalizeOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	ew := newErrWriter(w)
 
 	switch o.Generation {
@@ -230,7 +234,7 @@ func writeCiscoASPath(ew *errWriter, res *Result, o *Options) {
 		empty = false
 	}
 
-	linePrefix := fmt.Sprintf("ip as-path access-list %s permit ^.*(", o.Name)
+	linePrefix := ciscoAnyOriginLinePrefix(o)
 	if o.ASNumber > 0 {
 		linePrefix = fmt.Sprintf("ip as-path access-list %s permit ^%s(_[0-9]+)*_(", o.Name, peerStr)
 	}
@@ -252,6 +256,25 @@ func writeCiscoASPath(ew *errWriter, res *Result, o *Options) {
 	if empty {
 		ew.printf("ip as-path access-list %s deny .*\n", o.Name)
 	}
+}
+
+// ciscoAnyOriginLinePrefix returns the start of a -f 0 line, which matches
+// any path whose origin is in the list. Each ASN before the origin must be
+// whole, so AS1100 doesn't match a list holding AS100. Bgpq3Format keeps C
+// bgpq3's "^.*(" form, which does match it.
+func ciscoAnyOriginLinePrefix(o *Options) string {
+
+	if o.Bgpq3Format {
+		return fmt.Sprintf("ip as-path access-list %s permit ^.*(", o.Name)
+	}
+
+	// Asdot paths hold dotted ASNs such as 3.10.
+	digits := "[0-9]+"
+	if o.ASDot {
+		digits = "[0-9.]+"
+	}
+
+	return fmt.Sprintf("ip as-path access-list %s permit ^(%s_)*(", o.Name, digits)
 }
 
 func writeCiscoOASPath(ew *errWriter, res *Result, o *Options) {
