@@ -120,7 +120,11 @@ func TransformerMiddlewareTrace(tracer trace.Tracer) bgpsieve.TransformerMiddlew
 			return next
 		}
 
-		return bgpsieve.TransformerFunc(func(ctx context.Context, raw *bgpsieve.RawResult, opts *bgpsieve.TransformOptions) (*bgpsieve.Result, error) {
+		return bgpsieve.TransformerFunc(func(
+			ctx context.Context,
+			raw *bgpsieve.RawResult,
+			opts *bgpsieve.TransformOptions,
+		) (*bgpsieve.Result, error) {
 
 			var options bgpsieve.TransformOptions
 			if opts != nil {
@@ -179,9 +183,10 @@ func recordTransformEvents(span trace.Span, options *bgpsieve.TransformOptions, 
 	if options.Aggregate || options.HyperAggregate {
 		before := res.Stats.BeforeAggregateV4 + res.Stats.BeforeAggregateV6
 		after := res.Stats.IPv4Prefixes + res.Stats.IPv6Prefixes
+		const percentScale = 100.0
 		reductionPct := 0.0
 		if before > 0 {
-			reductionPct = float64(before-after) * 100.0 / float64(before)
+			reductionPct = float64(before-after) * percentScale / float64(before)
 		}
 
 		span.AddEvent("radix.aggregate.completed", trace.WithAttributes(
@@ -206,7 +211,13 @@ func RendererMiddlewareTrace(tracer trace.Tracer) bgpsieve.RendererMiddleware {
 			return next
 		}
 
-		return bgpsieve.RendererFunc(func(ctx context.Context, writer io.Writer, res *bgpsieve.Result, vendor bgpsieve.Vendor, opts *format.Options) error {
+		return bgpsieve.RendererFunc(func(
+			ctx context.Context,
+			writer io.Writer,
+			res *bgpsieve.Result,
+			vendor bgpsieve.Vendor,
+			opts *format.Options,
+		) error {
 
 			genName := ""
 			listName := ""

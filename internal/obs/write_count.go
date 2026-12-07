@@ -1,6 +1,9 @@
 package obs
 
-import "io"
+import (
+	"fmt"
+	"io"
+)
 
 type writeCount struct {
 	w io.Writer
@@ -9,7 +12,12 @@ type writeCount struct {
 
 // Write forwards data to the underlying writer and adds the written byte count.
 func (counter *writeCount) Write(data []byte) (int, error) {
+
 	written, err := counter.w.Write(data)
 	counter.n += int64(written)
-	return written, err
+	if err != nil {
+		return written, fmt.Errorf("write counted output: %w", err)
+	}
+
+	return written, nil
 }

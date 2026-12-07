@@ -1,6 +1,6 @@
 # bgpsieve
 
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-BSD--2--Clause-blue.svg)](LICENSE)
 
 **bgpsieve** is a Go rewrite of [`bgpq3`](https://github.com/snar/bgpq3) and [`bgpq4`](https://github.com/bgp/bgpq4), the tools that build BGP router filters from Internet Routing Registry (IRR) data, plus safety and automation features neither one ships. It comes in three parts: a core library with no third-party dependencies, a drop-in `bgpq3`/`bgpq4` command (`bgpsieve`), and an HTTP service (`bgpsieved`).

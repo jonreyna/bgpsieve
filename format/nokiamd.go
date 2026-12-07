@@ -114,9 +114,9 @@ func writeNokiaMDPrefixEntry(writer *writeState, entry radix.Entry) {
 
 func writeNokiaMDIPPrefixList(writer *writeState, res *Result, options *Options) {
 
-	afProto := "ip"
+	afProto := protoIPv4
 	if options.IPv6 {
-		afProto = "ipv6"
+		afProto = protoIPv6
 	}
 
 	writer.writeString("/configure filter match-list\n")
@@ -148,30 +148,7 @@ func writeNokiaMDASPath(writer *writeState, res *Result, options *Options) {
 	writer.printf("as-path-group %q {\n", options.Name)
 
 	width := effectiveASWidth(options, nokiaMDDefaultASPathWidth)
-	lineNo := 1
-
-	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
-		writer.printf("  entry %d {\n    expression \"%d+\"\n  }\n", lineNo, options.ASNumber)
-		lineNo++
-	}
-
-	exprPrefix := ".*["
-	if options.ASNumber != 0 {
-		exprPrefix = fmt.Sprintf("%d.*[", options.ASNumber)
-	}
-
-	lineCount := 0
-	for a := range res.ASNs.All() {
-		if options.ASNumber != 0 && a == options.ASNumber {
-			continue
-		}
-
-		writeNokiaMDASPathToken(writer, exprPrefix, uint64(a), &lineCount, &lineNo, width)
-	}
-
-	if lineCount > 0 {
-		writer.writeString("]\"\n  }\n")
-	}
+	writeNokiaASPathEntries(writer, res, options, width, true)
 
 	writer.writeString("}\n")
 }
@@ -209,7 +186,13 @@ func writeNokiaMDOASPath(writer *writeState, res *Result, options *Options) {
 	writer.writeString("}\n")
 }
 
-func writeNokiaMDASPathToken(writer *writeState, exprPrefix string, asnNumber uint64, lineCount, lineNo *int, width int) {
+func writeNokiaMDASPathToken(
+	writer *writeState,
+	exprPrefix string,
+	asnNumber uint64,
+	lineCount, lineNo *int,
+	width int,
+) {
 
 	if *lineCount == 0 {
 		writer.printf("  entry %d {\n    expression \"%s%d", *lineNo, exprPrefix, asnNumber)

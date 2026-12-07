@@ -82,11 +82,11 @@ func formatArista(ctx context.Context, writer io.Writer, res *Result, opts *Opti
 
 func writeAristaPrefixList(writer *writeState, res *Result, options *Options) {
 
-	afProto := "ip"
-	emptyPrefix := "0.0.0.0/0"
+	afProto := protoIPv4
+	emptyPrefix := emptyPrefixV4
 	if options.IPv6 {
-		afProto = "ipv6"
-		emptyPrefix = "::/0"
+		afProto = protoIPv6
+		emptyPrefix = emptyPrefixV6
 	}
 
 	if !options.NoDelete {

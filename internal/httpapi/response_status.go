@@ -1,6 +1,9 @@
 package httpapi
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+)
 
 type responseStatus struct {
 	http.ResponseWriter
@@ -24,7 +27,12 @@ func (recorder *responseStatus) Write(data []byte) (int, error) {
 		recorder.status = http.StatusOK
 	}
 
-	return recorder.ResponseWriter.Write(data)
+	n, err := recorder.ResponseWriter.Write(data)
+	if err != nil {
+		return n, fmt.Errorf("write HTTP response: %w", err)
+	}
+
+	return n, nil
 }
 
 func (recorder *responseStatus) statusCode() int {

@@ -7,10 +7,12 @@ import (
 )
 
 const (
-	wordsPerBlock = 1024
-	wordShift     = 6
-	wordMask      = 63
-	low16Mask     = 0xFFFF
+	wordsPerBlock      = 1024
+	wordShift          = 6
+	wordMask           = 63
+	low16Mask          = 0xFFFF
+	high16Shift        = 16
+	initialBlockMapCap = 4
 )
 
 // Set is a memory-compact, ordered set of 32-bit [ASN] values.
@@ -29,18 +31,18 @@ type Set struct {
 // NewSet returns an initialized, empty [Set].
 func NewSet() *Set {
 	return &Set{
-		blocks: make(map[uint16]*[wordsPerBlock]uint64, 4),
+		blocks: make(map[uint16]*[wordsPerBlock]uint64, initialBlockMapCap),
 	}
 }
 
 // Add inserts a into s. It returns true if a was not previously present.
 func (set *Set) Add(a ASN) bool {
 
-	high := uint16(a >> 16)
+	high := uint16(a >> high16Shift)
 	low := uint16(a & low16Mask)
 
 	if set.blocks == nil {
-		set.blocks = make(map[uint16]*[wordsPerBlock]uint64, 4)
+		set.blocks = make(map[uint16]*[wordsPerBlock]uint64, initialBlockMapCap)
 	}
 
 	blk, ok := set.blocks[high]
@@ -67,7 +69,7 @@ func (set *Set) Delete(value ASN) bool {
 		return false
 	}
 
-	hi := uint16(value >> 16)
+	hi := uint16(value >> high16Shift)
 	blk, ok := set.blocks[hi]
 	if !ok {
 		return false
@@ -92,7 +94,7 @@ func (set *Set) Contains(value ASN) bool {
 		return false
 	}
 
-	hi := uint16(value >> 16)
+	hi := uint16(value >> high16Shift)
 	blk, ok := set.blocks[hi]
 	if !ok {
 		return false
@@ -157,7 +159,7 @@ func (set *Set) All() iter.Seq[ASN] {
 
 		for _, hi := range keys {
 			blk := set.blocks[hi]
-			base := uint32(hi) << 16
+			base := uint32(hi) << high16Shift
 			for wordIdx, word := range blk {
 				for word != 0 {
 					bit := uint32(bits.TrailingZeros64(word)) //nolint:gosec // TrailingZeros64 returns 0..64; non-zero word is 0..63.

@@ -180,7 +180,7 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 	body := `{"vendor":"cisco","generation":"prefix_list","name":"ELTEL","objects":["AS-ELTEL"],"aggregate":true,"strip_bogons":true}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	req.Header.Set("Traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 	rec := httptest.NewRecorder()
 	state.handler.ServeHTTP(rec, req)
 
@@ -408,7 +408,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	// Untrusted RemoteAddr ignores spoofed proxy headers.
 	r1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 	r1.RemoteAddr = "198.51.100.7:1234"
-	r1.Header.Set("CF-Connecting-IP", "203.0.113.9")
+	r1.Header.Set("Cf-Connecting-Ip", "203.0.113.9")
 	if got := ext.Extract(r1); got != "198.51.100.7" {
 		t.Fatalf("untrusted proxy extract = %q, want 198.51.100.7", got)
 	}
@@ -416,7 +416,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	// Trusted proxy honors CF-Connecting-IP.
 	r2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 	r2.RemoteAddr = "10.1.2.3:443"
-	r2.Header.Set("CF-Connecting-IP", "203.0.113.9")
+	r2.Header.Set("Cf-Connecting-Ip", "203.0.113.9")
 	if got := ext.Extract(r2); got != "203.0.113.9" {
 		t.Fatalf("CF-Connecting-IP extract = %q, want 203.0.113.9", got)
 	}
@@ -988,8 +988,8 @@ func TestRetryAfterSeconds(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
-			if got := httpapi.RetryAfterSeconds(test.err); got != test.want {
-				t.Fatalf("RetryAfterSeconds(%v) = %d, want %d", test.err, got, test.want)
+			if got := httpapi.ExportRetryAfterSeconds(test.err); got != test.want {
+				t.Fatalf("ExportRetryAfterSeconds(%v) = %d, want %d", test.err, got, test.want)
 			}
 		})
 	}

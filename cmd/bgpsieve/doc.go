@@ -3,7 +3,8 @@
 //
 // Usage:
 //
-//	bgpsieve [-h host[:port]] [-S sources] [-P|E|G <num>|f <num>|t|z] [-2346ABbDdHJjNnpTUXxsw] [-R len] <OBJECTS>... [EXCEPT <OBJECTS>...]
+//	bgpsieve [-h host[:port]] [-S sources] [-P|E|G <num>|f <num>|t|z]
+//	         [-2346ABbDdHJjNnpTUXxsw] [-R len] <OBJECTS>... [EXCEPT <OBJECTS>...]
 //
 // Personalities are selected by --compat (native, bgpq3, bgpq4), then the
 // BGPSIEVE_COMPAT environment variable, then argv[0] basename (bgpq3 or bgpq4).

@@ -6,7 +6,8 @@ import (
 )
 
 var (
-	errNativeNokiaSRL = errors.New("-n followed by -2 means Nokia SR OS MD-CLI and allow AS23456 in native mode, not bgpq4's -n2 (Nokia SR Linux): " +
+	errNativeNokiaSRL = errors.New("-n followed by -2 means Nokia SR OS MD-CLI and allow AS23456 in native mode, " +
+		"not bgpq4's -n2 (Nokia SR Linux): " +
 		"use --vendor nokia-srl, or put -2 before -n")
 	errNativeHyperASN = errors.New("-H takes no value in native mode, where it means hyper-aggregation: " +
 		"use --compat bgpq4 for bgpq4's -H <asn> origin as-list")

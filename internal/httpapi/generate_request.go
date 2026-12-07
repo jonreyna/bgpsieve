@@ -97,30 +97,33 @@ func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request
 		limited := io.LimitReader(request.Body, maxJSONRequestBodyBytes+1)
 		rawBody, err := io.ReadAll(limited)
 		if err != nil {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "failed to read request body"}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "failed to read request body"}
 		}
 
 		if len(rawBody) > maxJSONRequestBodyBytes {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "request body exceeds 1 MiB limit"}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "request body exceeds 1 MiB limit"}
 		}
 
 		var dto GenerateRequest
 		dec := json.NewDecoder(bytes.NewReader(rawBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&dto); err != nil {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: fmt.Sprintf("invalid JSON: %v", err)}
 		}
 
 		var trailing any
 		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "unexpected trailing data after JSON payload"}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "unexpected trailing data after JSON payload"}
 		}
 
 		return buildEndpointRequest(deps, &dto, request)
 	}
 }
 
-func decodeConvenienceRequest(deps *ServerDeps, gen bgpsieve.Generation) func(context.Context, *http.Request) (any, error) {
+func decodeConvenienceRequest(
+	deps *ServerDeps,
+	gen bgpsieve.Generation,
+) func(context.Context, *http.Request) (any, error) {
 
 	return func(_ context.Context, request *http.Request) (any, error) {
 
@@ -140,7 +143,7 @@ func decodeConvenienceRequest(deps *ServerDeps, gen bgpsieve.Generation) func(co
 			StripBogons:         parseQueryBool(query.Get("strip_bogons")),
 			ASN32:               parseQueryBool(query.Get("asn32")),
 			ValidateASNs:        parseQueryBool(query.Get("validate_asns")),
-			Match:               query.Get("match"),
+			Match:               query.Get(fieldMatch),
 			RPKIDropInvalid:     parseQueryBool(query.Get("rpki_drop_invalid")),
 			UnknownOriginPolicy: query.Get("unknown_origin"),
 		}
@@ -185,10 +188,10 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 		dto.ASNumber = uint32(a)
 	}
 
-	if raw := get("max_prefixes"); raw != "" {
+	if raw := get(fieldMaxPrefixes); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil {
-			return &bgpsieve.ErrorValidation{Field: "max_prefixes", Reason: "must be an integer"}
+			return &bgpsieve.ErrorValidation{Field: fieldMaxPrefixes, Reason: "must be an integer"}
 		}
 
 		dto.MaxPrefixes = v
@@ -197,7 +200,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("refine_low"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 8)
 		if err != nil {
-			return &bgpsieve.ErrorValidation{Field: "refine_low", Reason: "must be 0..255"}
+			return &bgpsieve.ErrorValidation{Field: "refine_low", Reason: reasonByteRange}
 		}
 
 		dto.RefineLow = uint8(v)
@@ -206,7 +209,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("refine_high"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 8)
 		if err != nil {
-			return &bgpsieve.ErrorValidation{Field: "refine_high", Reason: "must be 0..255"}
+			return &bgpsieve.ErrorValidation{Field: "refine_high", Reason: reasonByteRange}
 		}
 
 		dto.RefineHigh = uint8(v)
@@ -215,7 +218,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("max_length"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 8)
 		if err != nil {
-			return &bgpsieve.ErrorValidation{Field: "max_length", Reason: "must be 0..255"}
+			return &bgpsieve.ErrorValidation{Field: "max_length", Reason: reasonByteRange}
 		}
 
 		dto.MaxLength = uint8(v)
@@ -233,56 +236,99 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	return nil
 }
 
-func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, request *http.Request) (*endpointGenerateRequest, error) {
-
-	backendName, backendAddr, err := resolveAllowlistedBackend(deps.Config.IRRd.Backends, deps.Config.IRRd.DefaultBackend, dto.Backend)
-	if err != nil {
-		return nil, err
-	}
+func validateGenerateDTO(deps *ServerDeps, dto *GenerateRequest) (string, error) {
 
 	if len(dto.Objects)+len(dto.Except) > deps.Config.Limits.MaxObjectsPerRequest {
-		return nil, fmt.Errorf("%w: object count %d exceeds limit %d",
+		return "", fmt.Errorf("%w: object count %d exceeds limit %d",
 			ErrLimitExceeded, len(dto.Objects)+len(dto.Except), deps.Config.Limits.MaxObjectsPerRequest)
 	}
 
 	if err := validateSafeTokens("objects", dto.Objects); err != nil {
-		return nil, err
+		return "", err
 	}
 
 	if err := validateSafeTokens("except", dto.Except); err != nil {
-		return nil, err
+		return "", err
 	}
 
 	if err := validateSourcesLimit(dto.Sources); err != nil {
-		return nil, err
+		return "", err
 	}
 
 	if err := validateSafeHTTPName(dto.Name); err != nil {
-		return nil, err
+		return "", err
 	}
 
 	if len(dto.CustomFormat) > maxHTTPCustomFormatLen {
-		return nil, &bgpsieve.ErrorValidation{
+		return "", &bgpsieve.ErrorValidation{
 			Field:  "custom_format",
 			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPCustomFormatLen),
 		}
 	}
 
 	match := dto.Match
-	if match != "" {
-		unescaped, mErr := format.UnescapeMatch(match)
-		if mErr != nil {
-			return nil, &bgpsieve.ErrorValidation{Field: "match", Err: mErr}
-		}
+	if match == "" {
+		return "", nil
+	}
 
-		if err := validateSafeHTTPMatch(unescaped); err != nil {
-			return nil, err
-		}
+	unescaped, mErr := format.UnescapeMatch(match)
+	if mErr != nil {
+		return "", &bgpsieve.ErrorValidation{Field: fieldMatch, Err: mErr}
+	}
 
-		match = unescaped
+	if err := validateSafeHTTPMatch(unescaped); err != nil {
+		return "", err
+	}
+
+	return unescaped, nil
+}
+
+func buildEndpointRequest(
+	deps *ServerDeps,
+	dto *GenerateRequest,
+	request *http.Request,
+) (*endpointGenerateRequest, error) {
+
+	backendName, backendAddr, err := resolveAllowlistedBackend(
+		deps.Config.IRRd.Backends, deps.Config.IRRd.DefaultBackend, dto.Backend,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	match, err := validateGenerateDTO(deps, dto)
+	if err != nil {
+		return nil, err
 	}
 
 	isAdmin := isAdminAuthorized(request, deps.Config.Security.AdminToken)
+	req := buildBGPSieveRequest(deps, dto, backendName, backendAddr, match, isAdmin)
+
+	rpkiRev, rpkiErr := attachServerRPKITable(deps, &req)
+	if rpkiErr != nil {
+		return nil, rpkiErr
+	}
+
+	if valErr := req.Validate(deps.Registry); valErr != nil {
+		return nil, valErr
+	}
+
+	return &endpointGenerateRequest{
+		request:         req,
+		rpkiRevision:    rpkiRev,
+		accept:          request.Header.Get("Accept"),
+		ifNoneMatch:     request.Header.Get("If-None-Match"),
+		publicCacheable: request.Method == http.MethodGet,
+	}, nil
+}
+
+func buildBGPSieveRequest(
+	deps *ServerDeps,
+	dto *GenerateRequest,
+	backendName, backendAddr, match string,
+	isAdmin bool,
+) bgpsieve.Request {
+
 	maxASNs := deps.Config.Limits.MaxASNsUnauth
 	if isAdmin {
 		maxASNs = 0
@@ -330,22 +376,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, request *http.
 		req.ASWidthSet = true
 	}
 
-	rpkiRev, rpkiErr := attachServerRPKITable(deps, &req)
-	if rpkiErr != nil {
-		return nil, rpkiErr
-	}
-
-	if valErr := req.Validate(deps.Registry); valErr != nil {
-		return nil, valErr
-	}
-
-	return &endpointGenerateRequest{
-		request:         req,
-		rpkiRevision:    rpkiRev,
-		accept:          request.Header.Get("Accept"),
-		ifNoneMatch:     request.Header.Get("If-None-Match"),
-		publicCacheable: request.Method == http.MethodGet,
-	}, nil
+	return req
 }
 
 func attachServerRPKITable(deps *ServerDeps, req *bgpsieve.Request) (uint64, error) {
@@ -446,7 +477,11 @@ func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.R
 
 	fmtOpts := req.FormatOptions()
 	handler := sha256.New()
-	_, _ = fmt.Fprintf(handler, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t|rd=%t|uo=%s|rr=%d",
+	//nolint:errcheck // sha256 hash.Write never fails
+	_, _ = fmt.Fprintf(
+		handler,
+		"rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|"+
+			"a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t|rd=%t|uo=%s|rr=%d",
 		rawRevision,
 		req.Compat,
 		resolvedVendor(req),

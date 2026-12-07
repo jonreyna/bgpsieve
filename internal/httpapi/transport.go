@@ -38,13 +38,11 @@ const (
 	statusWarmupMinCount = 10
 )
 
-var bufioWriterPool = sync.Pool{
-	New: func() any { return bufio.NewWriterSize(io.Discard, 32*1024) },
+var bufioWriterPool = sync.Pool{ //nolint:gochecknoglobals // shared bufio.Writer pool across streaming requests
+	New: func() any { return bufio.NewWriterSize(io.Discard, streamBufSize) },
 }
 
-// NewHandler wires the complete Go kit HTTP transport, middleware chains,
-// operational endpoints, and outer otelhttp + optional CORS middleware.
-func NewHandler(deps *ServerDeps) http.Handler {
+func applyServerDefaults(deps *ServerDeps) {
 
 	if deps.Registry == nil {
 		deps.Registry = format.DefaultRegistry()
@@ -57,6 +55,13 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	if deps.Renderer == nil {
 		deps.Renderer = bgpsieve.NewRenderer(deps.Registry)
 	}
+}
+
+// NewHandler wires the complete Go kit HTTP transport, middleware chains,
+// operational endpoints, and outer otelhttp + optional CORS middleware.
+func NewHandler(deps *ServerDeps) http.Handler {
+
+	applyServerDefaults(deps)
 
 	ipExtractor := NewClientIPPolicy(
 		deps.Config.Server.TrustedProxies.Header,
@@ -96,9 +101,17 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/generate", mountGen("generate", decodeGenerateRequest(deps)))
-	mux.Handle("POST /v1/generate/batch", wrapGenerateTransport("generate_batch", sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, batchSrv))
-	mux.Handle("GET /v1/prefix-lists/{vendor}/{object}", mountGen("prefix_lists", decodeConvenienceRequest(deps, bgpsieve.GenPrefixList)))
-	mux.Handle("GET /v1/as-paths/{vendor}/{object}", mountGen("as_paths", decodeConvenienceRequest(deps, bgpsieve.GenASPath)))
+	mux.Handle("POST /v1/generate/batch", wrapGenerateTransport(
+		"generate_batch", sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, batchSrv,
+	))
+	mux.Handle(
+		"GET /v1/prefix-lists/{vendor}/{object}",
+		mountGen("prefix_lists", decodeConvenienceRequest(deps, bgpsieve.GenPrefixList)),
+	)
+	mux.Handle(
+		"GET /v1/as-paths/{vendor}/{object}",
+		mountGen("as_paths", decodeConvenienceRequest(deps, bgpsieve.GenASPath)),
+	)
 	mux.Handle("GET /v1/as-sets/{vendor}/{object}", mountGen("as_sets", decodeConvenienceRequest(deps, bgpsieve.GenASSet)))
 
 	mux.HandleFunc("GET /v1/info", makeInfoHandler(deps))
@@ -106,7 +119,10 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	mux.HandleFunc("GET /v1/rpki", makeRPKIHandler(deps))
 	mux.Handle("GET /v1/cache/stats", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeCacheStatsHandler(deps)))
 	mux.Handle("DELETE /v1/cache", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeCacheInvalidateHandler(deps)))
-	mux.Handle("PUT /admin/log-level", wrapAdminRateLimit(ipExtractor, deps.Limiter, makeAdminLogLevelHandler(deps.Config.Security.AdminToken, deps.LevelVar, deps.Logger)))
+	mux.Handle("PUT /admin/log-level", wrapAdminRateLimit(
+		ipExtractor, deps.Limiter,
+		makeAdminLogLevelHandler(deps.Config.Security.AdminToken, deps.LevelVar, deps.Logger),
+	))
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("GET /readyz", makeReadyzHandler(deps))
 	mux.HandleFunc("GET /robots.txt", handleRobotsTxt)
@@ -124,7 +140,12 @@ func NewHandler(deps *ServerDeps) http.Handler {
 // NewAdminMetricsHandler builds the HTTP handler for the optional internal
 // --metrics-listen bind, exposing /metrics, PUT /admin/log-level, and opt-in
 // /debug/pprof/* handlers.
-func NewAdminMetricsHandler(reg *stdprometheus.Registry, levelVar *slog.LevelVar, enablePprof bool, logger *slog.Logger) http.Handler {
+func NewAdminMetricsHandler(
+	reg *stdprometheus.Registry,
+	levelVar *slog.LevelVar,
+	enablePprof bool,
+	logger *slog.Logger,
+) http.Handler {
 
 	mux := http.NewServeMux()
 	if reg != nil {
@@ -166,7 +187,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 
 		resp, ok := response.(*endpointGenerateResponse)
 		if !ok || resp == nil {
-			return errors.New("unexpected response type")
+			return fmt.Errorf("%w: unexpected generate response type %T", errUnexpectedResponse, response)
 		}
 
 		span := trace.SpanFromContext(ctx)
@@ -198,7 +219,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 		setCacheResponseHeaders(writer, resp.etag, resp.cacheStatus, resp.publicCacheable)
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 		writer.WriteHeader(http.StatusOK)
-		buffered := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), 32*1024)
+		buffered := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), streamBufSize)
 		err = body.writeTo(buffered)
 		if err == nil {
 			err = buffered.WriteByte('\n')
@@ -291,11 +312,15 @@ func finalizeTransportTelemetry(
 
 	if metrics != nil {
 		if metrics.RequestDuration != nil {
-			metrics.RequestDuration.With("method", method, "vendor", tel.vendor, "generation", tel.generation).Observe(elapsed.Seconds())
+			metrics.RequestDuration.With(
+				"method", method, "vendor", tel.vendor, "generation", tel.generation,
+			).Observe(elapsed.Seconds())
 		}
 
 		if metrics.RequestsTotal != nil {
-			metrics.RequestsTotal.With("method", method, "vendor", tel.vendor, "generation", tel.generation, "status", status).Add(1)
+			metrics.RequestsTotal.With(
+				"method", method, "vendor", tel.vendor, "generation", tel.generation, fieldStatus, status,
+			).Add(1)
 		}
 	}
 
@@ -313,7 +338,7 @@ func finalizeTransportTelemetry(
 		slog.String("method", method),
 		slog.String("vendor", tel.vendor),
 		slog.String("generation", tel.generation),
-		slog.String("status", status),
+		slog.String(fieldStatus, status),
 		slog.Int("prefixes_v4", tel.prefixesV4),
 		slog.Int("prefixes_v6", tel.prefixesV6),
 		slog.Int("asns", tel.asns),
@@ -343,7 +368,7 @@ func streamPlainText(
 
 	bufWriter, ok := bufioWriterPool.Get().(*bufio.Writer)
 	if !ok || bufWriter == nil {
-		bufWriter = bufio.NewWriterSize(lazy, 32*1024)
+		bufWriter = bufio.NewWriterSize(lazy, streamBufSize)
 	} else {
 		bufWriter.Reset(lazy)
 	}
@@ -422,10 +447,10 @@ func writeProblem(w http.ResponseWriter, status int, problemType, detail string)
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(map[string]any{
-		"type":   problemTypeURI(problemType),
-		"title":  http.StatusText(status),
-		"status": status,
-		"detail": detail,
+		"type":      problemTypeURI(problemType),
+		"title":     http.StatusText(status),
+		fieldStatus: status,
+		"detail":    detail,
 	}); err != nil {
 		return
 	}
@@ -475,7 +500,7 @@ func makeInfoHandler(deps *ServerDeps) http.HandlerFunc {
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
 				"max_batch_unauth":        deps.Config.Limits.MaxBatchUnauth,
-				"max_prefixes":            deps.Config.Limits.MaxPrefixes,
+				fieldMaxPrefixes:          deps.Config.Limits.MaxPrefixes,
 				"rate_limit_rpm_per_ip":   deps.Config.Limits.RateLimitRPMPerIP,
 			},
 		})
@@ -502,7 +527,7 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 		}
 
 		writeJSON(writer, http.StatusOK, map[string]any{
-			"status":             overall,
+			fieldStatus:          overall,
 			"public_polite_mode": deps.Config.IRRd.Polite.Enabled,
 			"backends":           backendStates,
 			"cache": map[string]any{
@@ -516,7 +541,7 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
 				"max_batch_unauth":        deps.Config.Limits.MaxBatchUnauth,
-				"max_prefixes":            deps.Config.Limits.MaxPrefixes,
+				fieldMaxPrefixes:          deps.Config.Limits.MaxPrefixes,
 				"rate_limit_rpm_per_ip":   deps.Config.Limits.RateLimitRPMPerIP,
 			},
 		})
@@ -536,7 +561,7 @@ func currentRPKIStatus(deps *ServerDeps) RPKIStatus {
 		return deps.RPKIStore.Status()
 	}
 
-	return RPKIStatus{SourceType: "none"}
+	return RPKIStatus{SourceType: sourceTypeNone}
 }
 
 func makeCacheStatsHandler(deps *ServerDeps) http.HandlerFunc {
@@ -614,7 +639,7 @@ func makeInternalLogLevelHandler(levelVar *slog.LevelVar, logger *slog.Logger) h
 			Level string `json:"level"`
 		}
 
-		if err := json.NewDecoder(io.LimitReader(request.Body, 4096)).Decode(&payload); err != nil {
+		if err := json.NewDecoder(io.LimitReader(request.Body, maxAdminLogLevelBodyBytes)).Decode(&payload); err != nil {
 			writeProblem(writer, http.StatusBadRequest, "validation_error", "invalid JSON payload")
 			return
 		}
@@ -635,7 +660,7 @@ func makeInternalLogLevelHandler(levelVar *slog.LevelVar, logger *slog.Logger) h
 }
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{fieldStatus: "ok"})
 }
 
 func handleRobotsTxt(w http.ResponseWriter, _ *http.Request) {
@@ -653,11 +678,11 @@ func makeReadyzHandler(deps *ServerDeps) http.HandlerFunc {
 	return func(writer http.ResponseWriter, _ *http.Request) {
 
 		if deps.Ready != nil && !deps.Ready.Load() {
-			writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+			writeJSON(writer, http.StatusServiceUnavailable, map[string]string{fieldStatus: "draining"})
 			return
 		}
 
-		writeJSON(writer, http.StatusOK, map[string]string{"status": "ready"})
+		writeJSON(writer, http.StatusOK, map[string]string{fieldStatus: "ready"})
 	}
 }
 

@@ -105,7 +105,7 @@ func TestStaticPrefixesZeroDial(t *testing.T) {
 		}
 
 		if res.V6 != nil {
-			t.Fatalf("expected nil V6 tree in IPv4-only mode")
+			t.Fatal("expected nil V6 tree in IPv4-only mode")
 		}
 
 		got := collectPrefixes(t, res.V4)
@@ -182,7 +182,7 @@ func TestStaticPrefixesZeroDial(t *testing.T) {
 		}
 
 		if called || res.IRRdQueries != 0 {
-			t.Fatalf("expected zero IRRd calls")
+			t.Fatal("expected zero IRRd calls")
 		}
 
 		want := []asn.ASN{20597, 196618}
@@ -220,7 +220,7 @@ func TestValidationAndClassificationErrors(t *testing.T) {
 		}
 
 		if res.ASNs.Len() != 0 || res.V4.Len() != 0 {
-			t.Fatalf("expected empty result for empty query")
+			t.Fatal("expected empty result for empty query")
 		}
 	})
 

@@ -39,26 +39,28 @@ func (status *BackendStatus) SetState(backend string, state irrd.CircuitState) {
 	status.mu.Unlock()
 }
 
+const backendStatusHealthy = "healthy"
+
 // Snapshot returns a map of backend name to public status string
 // ("healthy" for closed/half-open, "degraded_stale" for open).
-func (status *BackendStatus) Snapshot() (overall string, backends map[string]string) {
+func (status *BackendStatus) Snapshot() (string, map[string]string) {
 
 	if status == nil {
-		return "healthy", map[string]string{}
+		return backendStatusHealthy, map[string]string{}
 	}
 
 	status.mu.RLock()
 	cp := maps.Clone(status.states)
 	status.mu.RUnlock()
 
-	overall = "healthy"
-	backends = make(map[string]string, len(cp))
+	overall := backendStatusHealthy
+	backends := make(map[string]string, len(cp))
 	for name, st := range cp {
 		if st == irrd.CircuitOpen {
 			backends[name] = "degraded_stale"
 			overall = "degraded_stale"
 		} else {
-			backends[name] = "healthy"
+			backends[name] = backendStatusHealthy
 		}
 	}
 

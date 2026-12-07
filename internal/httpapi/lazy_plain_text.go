@@ -28,9 +28,13 @@ func (writer *lazyPlainText) Write(data []byte) (int, error) {
 	}
 
 	writer.commitHeaders()
-	n, err := writer.w.Write(data)
-	writer.written += n
-	return n, err
+	written, err := writer.w.Write(data)
+	writer.written += written
+	if err != nil {
+		return written, fmt.Errorf("write plain text response: %w", err)
+	}
+
+	return written, nil
 }
 
 func (writer *lazyPlainText) commitHeaders() {
@@ -52,7 +56,7 @@ func (writer *lazyPlainText) flush(bw *bufio.Writer) (int, error) {
 
 	buffered := bw.Buffered()
 	if err := bw.Flush(); err != nil {
-		return buffered, err
+		return buffered, fmt.Errorf("flush plain text response: %w", err)
 	}
 
 	writer.commitHeaders()

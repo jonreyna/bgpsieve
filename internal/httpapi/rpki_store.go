@@ -171,7 +171,7 @@ func (store *RPKIStore) Table() (*rpki.Table, uint64, error) {
 func (store *RPKIStore) Status() RPKIStatus {
 
 	if store == nil {
-		return RPKIStatus{SourceType: "none"}
+		return RPKIStatus{SourceType: sourceTypeNone}
 	}
 
 	state := RPKIStatus{
@@ -263,11 +263,15 @@ func (store *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
 	return tbl, nil
 }
 
-func (store *RPKIStore) fetchURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
+func (store *RPKIStore) fetchURL(
+	ctx context.Context,
+	rawURL string,
+	opts *rpki.LoadOptions,
+) (*rpki.Table, error) {
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("invalid configured rpki.vrps_url %q", rawURL)
+		return nil, fmt.Errorf("%w: configured rpki.vrps_url %q", errInvalidVRPURL, rawURL)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody)
@@ -282,21 +286,26 @@ func (store *RPKIStore) fetchURL(ctx context.Context, rawURL string, opts *rpki.
 		return nil, fmt.Errorf("fetch configured RPKI VRPs: %w", err)
 	}
 
-	defer func() {
-		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("close RPKI VRP response: %w", closeErr)
-		}
-	}()
-
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch configured RPKI VRPs: unexpected HTTP status %d", resp.StatusCode)
+		_ = resp.Body.Close() //nolint:errcheck,gosec // G104: returning HTTP status error.
+		return nil, fmt.Errorf("%w: fetch configured RPKI VRPs returned HTTP %d", errUnexpectedStatus, resp.StatusCode)
 	}
 
 	if lastModified, parseErr := http.ParseTime(resp.Header.Get("Last-Modified")); parseErr == nil {
 		opts.FallbackTimestamp = lastModified
 	}
 
-	return rpki.LoadJSON(resp.Body, opts)
+	tbl, loadErr := rpki.LoadJSON(resp.Body, opts)
+	closeErr := resp.Body.Close()
+	if loadErr != nil {
+		return nil, loadErr
+	}
+
+	if closeErr != nil {
+		return nil, fmt.Errorf("close RPKI VRP response: %w", closeErr)
+	}
+
+	return tbl, nil
 }
 
 func (store *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Table, rev uint64) {
@@ -376,5 +385,5 @@ func (store *RPKIStore) sourceType() string {
 		return "file"
 	}
 
-	return "none"
+	return sourceTypeNone
 }

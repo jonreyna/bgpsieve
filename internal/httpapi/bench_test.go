@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +72,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 			Renderer:      bgpsieve.NewRenderer(format.DefaultRegistry()),
 			Cache:         cache,
 			BackendStatus: httpapi.NewBackendStatus([]string{"mock"}),
-			Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Logger:        slog.New(slog.DiscardHandler),
 			Ready:         ready,
 		})
 	}

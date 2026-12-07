@@ -12,6 +12,10 @@ import (
 // and [InsertRange] when maxExpanded <= 0.
 const DefaultMaxExpandedPrefixes = 1 << 20 // 1,048,576 prefixes
 
+const highBitMask = 0x80
+
+var errInvalidRangeBound = errors.New("invalid range bound")
+
 // ExpandRange parses an RPSL prefix-range expression ("<prefix>^+",
 // "<prefix>^-", "<prefix>^n", or "<prefix>^n-m") and returns the expanded
 // prefixes in deterministic pre-order.
@@ -45,6 +49,7 @@ func ExpandRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) ([]
 // number of expanded prefixes it produces without inserting them into a tree.
 func CountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) (int, error) {
 
+	//nolint:dogsled // CountRange only needs the count from the shared parser
 	_, _, _, count, err := parseAndCountRange(s, opts, maxLen, maxExpanded)
 	if err != nil {
 		return 0, err
@@ -88,7 +93,12 @@ func InsertRange(tree *Tree, raw string, opts ParseOptions, maxLen uint8, maxExp
 	return inserted, nil
 }
 
-func parseAndCountRange(raw string, opts ParseOptions, maxLen uint8, maxExpanded int) (netip.Prefix, uint8, uint8, int, error) {
+func parseAndCountRange(
+	raw string,
+	opts ParseOptions,
+	maxLen uint8,
+	maxExpanded int,
+) (netip.Prefix, uint8, uint8, int, error) {
 
 	prefixPart, rangePart, hasCaret := strings.Cut(raw, "^")
 	if !hasCaret || prefixPart == "" || rangePart == "" {
@@ -171,15 +181,15 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 	}
 
 	if minVal < baseBits {
-		return 0, 0, fmt.Errorf("min %d < prefix length %d", minVal, baseBits)
+		return 0, 0, fmt.Errorf("%w: min %d < prefix length %d", errInvalidRangeBound, minVal, baseBits)
 	}
 
 	if maxVal > afMaxBits {
-		return 0, 0, fmt.Errorf("max %d > %d", maxVal, afMaxBits)
+		return 0, 0, fmt.Errorf("%w: max %d > %d", errInvalidRangeBound, maxVal, afMaxBits)
 	}
 
 	if minVal > maxVal {
-		return 0, 0, fmt.Errorf("min %d > max %d", minVal, maxVal)
+		return 0, 0, fmt.Errorf("%w: min %d > max %d", errInvalidRangeBound, minVal, maxVal)
 	}
 
 	return minVal, maxVal, nil
@@ -188,18 +198,18 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 func parseRangeLength(raw string) (uint8, error) {
 
 	if raw == "" {
-		return 0, errors.New("empty range bound")
+		return 0, fmt.Errorf("%w: empty", errInvalidRangeBound)
 	}
 
 	for i := range len(raw) {
 		if raw[i] < '0' || raw[i] > '9' {
-			return 0, fmt.Errorf("non-numeric range bound %q", raw)
+			return 0, fmt.Errorf("%w: non-numeric %q", errInvalidRangeBound, raw)
 		}
 	}
 
 	v, err := strconv.ParseUint(raw, 10, 8)
 	if err != nil {
-		return 0, fmt.Errorf("range bound %q out of bounds", raw)
+		return 0, fmt.Errorf("%w: %q out of bounds", errInvalidRangeBound, raw)
 	}
 
 	return uint8(v), nil
@@ -251,8 +261,8 @@ func emitSpecifics(prefix netip.Prefix, minLen, maxRangeLen uint8, emit func(net
 
 func setBit(addr netip.Addr, bit1Based uint8) netip.Addr {
 
-	byteIdx := (bit1Based - 1) / 8
-	mask := byte(0x80 >> ((bit1Based - 1) % 8))
+	byteIdx := (bit1Based - 1) / bitsPerByte
+	mask := byte(highBitMask >> ((bit1Based - 1) % bitsPerByte))
 	if addr.Is4() {
 		b := addr.As4()
 		b[byteIdx] |= mask

@@ -26,7 +26,8 @@ func ValidateMatch(match string, allowDelimiters bool) error {
 		}
 	}
 
-	if !allowDelimiters && (strings.ContainsAny(match, "\n\r{};#") || strings.Contains(match, "/*") || strings.Contains(match, "*/")) {
+	if !allowDelimiters &&
+		(strings.ContainsAny(match, "\n\r{};#") || strings.Contains(match, "/*") || strings.Contains(match, "*/")) {
 		return fmt.Errorf("%w: contains a newline, brace, semicolon, or comment", ErrInvalidMatch)
 	}
 

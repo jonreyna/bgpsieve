@@ -176,7 +176,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		}
 
 		if sameOut.String() != firstOut.String() {
-			t.Fatalf("unchanged --previous stdout mismatch")
+			t.Fatal("unchanged --previous stdout mismatch")
 		}
 
 		if !strings.Contains(sameErr.String(), "+0 -0 lines") {

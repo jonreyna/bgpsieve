@@ -131,7 +131,10 @@ func writeJuniperRouteFilter(writer *writeState, res *Result, options *Options) 
 
 	pol, term, hasSlash := strings.Cut(options.Name, "/")
 	if hasSlash {
-		writer.printf("policy-options {\n policy-statement %s {\n  term %s {\n%s   from {\n", pol, term, juniperReplaceTag(options))
+		writer.printf(
+			"policy-options {\n policy-statement %s {\n  term %s {\n%s   from {\n",
+			pol, term, juniperReplaceTag(options),
+		)
 	} else {
 		writer.printf("policy-options {\n policy-statement %s { \n%s  from {\n", options.Name, juniperReplaceTag(options))
 	}
@@ -272,7 +275,13 @@ func writeJuniperOASPath(writer *writeState, res *Result, options *Options) {
 	finishJuniperASPath(writer, lineCount, lineNo)
 }
 
-func writeJuniperASPathToken(writer *writeState, regexPrefix string, asnNumber uint64, lineCount, lineNo *int, width int) {
+func writeJuniperASPathToken(
+	writer *writeState,
+	regexPrefix string,
+	asnNumber uint64,
+	lineCount, lineNo *int,
+	width int,
+) {
 
 	if *lineCount == 0 {
 		writer.printf("  as-path a%d \"%s%d", *lineNo, regexPrefix, asnNumber)

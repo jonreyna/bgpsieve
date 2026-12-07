@@ -96,8 +96,8 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		refineLimit = rpkiRefineLimit(origins, options.RPKITable)
 	}
 
-	applyRefine(ipv4, 32, options.RefineLow, options.RefineHigh, refineLimit)
-	applyRefine(ipv6, 128, options.RefineLow, options.RefineHigh, refineLimit)
+	applyRefine(ipv4, ipv4MaxPrefixBits, options.RefineLow, options.RefineHigh, refineLimit)
+	applyRefine(ipv6, ipv6MaxPrefixBits, options.RefineLow, options.RefineHigh, refineLimit)
 
 	stats.BeforeAggregateV4 = countActiveEntries(ipv4)
 	stats.BeforeAggregateV6 = countActiveEntries(ipv6)
@@ -155,15 +155,18 @@ func applyAggregation(ipv4, ipv6 *radix.Tree, aggregate, hyper bool) {
 func validateTransformOptions(ipv4, ipv6 *radix.Tree, options *TransformOptions) error {
 
 	if options.MaxPrefixes < 0 {
-		return &ErrorValidation{Field: "max_prefixes", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: fieldMaxPrefixes, Reason: reasonNonNegative}
 	}
 
 	if !options.UnknownOriginPolicy.IsValid() {
-		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q", options.UnknownOriginPolicy)}
+		return &ErrorValidation{
+			Field:  "unknown_origin_policy",
+			Reason: fmt.Sprintf("unknown policy %q", options.UnknownOriginPolicy),
+		}
 	}
 
 	if options.RPKIDropInvalid && options.RPKITable == nil {
-		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
+		return &ErrorValidation{Field: fieldRPKIDropInvalid, Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
 	if options.RefineLow == 0 && options.RefineHigh == 0 {
@@ -171,20 +174,20 @@ func validateTransformOptions(ipv4, ipv6 *radix.Tree, options *TransformOptions)
 	}
 
 	if ipv4 != nil {
-		if err := validateRefineBoundsForAF("ipv4", 32, options.RefineLow, options.RefineHigh); err != nil {
+		if err := validateRefineBoundsForAF("ipv4", ipv4MaxPrefixBits, options.RefineLow, options.RefineHigh); err != nil {
 			return err
 		}
 	}
 
 	if ipv6 != nil {
-		if err := validateRefineBoundsForAF("ipv6", 128, options.RefineLow, options.RefineHigh); err != nil {
+		if err := validateRefineBoundsForAF("ipv6", ipv6MaxPrefixBits, options.RefineLow, options.RefineHigh); err != nil {
 			return err
 		}
 	}
 
 	if ipv4 == nil && ipv6 == nil && options.RefineHigh > 0 && options.RefineLow > options.RefineHigh {
 		return &ErrorValidation{
-			Field:  "refine_low",
+			Field:  fieldRefineLow,
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", options.RefineLow, options.RefineHigh),
 		}
 	}
@@ -201,14 +204,14 @@ func validateRefineBoundsForAF(family string, maxBits, refineLow, refineHigh uin
 
 	if refineLow > maxBits || high > maxBits {
 		return &ErrorValidation{
-			Field:  "refine",
+			Field:  fieldRefine,
 			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", refineLow, high, maxBits, family),
 		}
 	}
 
 	if refineLow > high {
 		return &ErrorValidation{
-			Field:  "refine_low",
+			Field:  fieldRefineLow,
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", refineLow, high),
 		}
 	}
@@ -234,7 +237,13 @@ func stripTreeBogons(tree *radix.Tree, origins *expand.OriginIndex) int {
 	return removed
 }
 
-func pruneTreeRPKI(tree *radix.Tree, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy, stats *ExpansionStats) {
+func pruneTreeRPKI(
+	tree *radix.Tree,
+	origins *expand.OriginIndex,
+	table *rpki.Table,
+	unknownPolicy UnknownOriginPolicy,
+	stats *ExpansionStats,
+) {
 
 	if tree == nil || table == nil {
 		return
@@ -266,7 +275,12 @@ func pruneTreeRPKI(tree *radix.Tree, origins *expand.OriginIndex, table *rpki.Ta
 	}
 }
 
-func evaluatePrefixForPruning(prefix netip.Prefix, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy) (keep, hasValid bool) {
+func evaluatePrefixForPruning(
+	prefix netip.Prefix,
+	origins *expand.OriginIndex,
+	table *rpki.Table,
+	unknownPolicy UnknownOriginPolicy,
+) (bool, bool) {
 
 	info, found := origins.Lookup(prefix)
 	if !found || len(info.ASNs) == 0 {
@@ -278,6 +292,7 @@ func evaluatePrefixForPruning(prefix netip.Prefix, origins *expand.OriginIndex, 
 	}
 
 	var surviving []asn.ASN
+	hasValid := false
 	hasNotFound := false
 	for _, origin := range info.ASNs {
 		switch table.Validate(prefix, uint32(origin)) {

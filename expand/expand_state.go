@@ -383,7 +383,8 @@ func (state *expandState) expandASSets(ctx context.Context) error {
 
 func (state *expandState) canUseAQuery() bool {
 
-	if !state.q.UseAQuery || state.q.RequireOrigins || !state.q.ExpandPrefixes || state.q.ValidateASNs || state.q.MaxDepth != 0 || state.q.MaxASNs > 0 {
+	if !state.q.UseAQuery || state.q.RequireOrigins || !state.q.ExpandPrefixes ||
+		state.q.ValidateASNs || state.q.MaxDepth != 0 || state.q.MaxASNs > 0 {
 		return false
 	}
 
@@ -625,7 +626,13 @@ func (state *expandState) collectBFSRootItems(visited map[string]struct{}) []sou
 	return rootItems
 }
 
-func (state *expandState) queryBFSWave(ctx context.Context, sources, names []string, depth int, visited map[string]struct{}, nextWave *[]string) error {
+func (state *expandState) queryBFSWave(
+	ctx context.Context,
+	sources, names []string,
+	depth int,
+	visited map[string]struct{},
+	nextWave *[]string,
+) error {
 
 	cmds := make([]string, len(names))
 	for i, name := range names {
@@ -650,7 +657,13 @@ func (state *expandState) queryBFSWave(ctx context.Context, sources, names []str
 	return nil
 }
 
-func (state *expandState) processBFSResponse(cmd string, resp irrd.Response, depth int, visited map[string]struct{}, nextWave *[]string) error {
+func (state *expandState) processBFSResponse(
+	cmd string,
+	resp irrd.Response,
+	depth int,
+	visited map[string]struct{},
+	nextWave *[]string,
+) error {
 
 	switch resp.Code {
 	case 'A':
@@ -670,7 +683,12 @@ func (state *expandState) processBFSResponse(cmd string, resp irrd.Response, dep
 	}
 }
 
-func (state *expandState) processBFSToken(tok string, depth int, visited map[string]struct{}, nextWave *[]string) error {
+func (state *expandState) processBFSToken(
+	tok string,
+	depth int,
+	visited map[string]struct{},
+	nextWave *[]string,
+) error {
 
 	if hasDisallowedChars(tok) || strings.EqualFold(tok, "ANY") {
 		return nil
@@ -812,7 +830,12 @@ func (state *expandState) expandASNRoutes(ctx context.Context) error {
 	return nil
 }
 
-func (state *expandState) queryASNRouteBucket(ctx context.Context, sources []string, set *asn.Set, validated map[asn.ASN]bool) error {
+func (state *expandState) queryASNRouteBucket(
+	ctx context.Context,
+	sources []string,
+	set *asn.Set,
+	validated map[asn.ASN]bool,
+) error {
 
 	cmds, cmdASNs := state.buildASNRouteCommands(set)
 	resps, err := state.queryBatch(ctx, sources, cmds)
@@ -864,7 +887,13 @@ func (state *expandState) buildASNRouteCommands(set *asn.Set) ([]string, []asn.A
 	return cmds, cmdASNs
 }
 
-func (state *expandState) processASNRouteResponse(cmd string, value asn.ASN, sourceLabel string, resp irrd.Response, validated map[asn.ASN]bool) error {
+func (state *expandState) processASNRouteResponse(
+	cmd string,
+	value asn.ASN,
+	sourceLabel string,
+	resp irrd.Response,
+	validated map[asn.ASN]bool,
+) error {
 
 	switch resp.Code {
 	case 'A':
@@ -947,7 +976,10 @@ func (state *expandState) queryBatch(ctx context.Context, sources, cmds []string
 	return state.queryBatchWithExcludes(ctx, sources, nil, cmds)
 }
 
-func (state *expandState) queryBatchWithExcludes(ctx context.Context, sources, excludes, cmds []string) ([]irrd.Response, error) {
+func (state *expandState) queryBatchWithExcludes(
+	ctx context.Context,
+	sources, excludes, cmds []string,
+) ([]irrd.Response, error) {
 
 	if len(cmds) == 0 {
 		return nil, nil

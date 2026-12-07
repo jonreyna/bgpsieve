@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+//nolint:tagliatelle // bgpq3/bgpq4 JSON format mandates kebab-case greater-equal and less-equal keys.
 type consumerPrefixEntry struct {
 	Prefix       string `json:"prefix"`
 	Exact        bool   `json:"exact"`

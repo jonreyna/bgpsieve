@@ -16,8 +16,12 @@ import (
 )
 
 var (
-	errShowHelp    = errors.New("show help")
-	errShowVersion = errors.New("show version")
+	errShowHelp            = errors.New("show help")
+	errShowVersion         = errors.New("show version")
+	errInvalidFlag         = errors.New("invalid flag")
+	errInvalidPreviousFile = errors.New("invalid previous file")
+	errInvalidVRPSource    = errors.New("invalid vrp source")
+	errUnexpectedStatus    = errors.New("unexpected status")
 )
 
 type cliConfig struct {
@@ -47,17 +51,30 @@ func registerLongFlags(set *getopt.Set, compat bgpsieve.Compat) *longFlags {
 		previousFile:  set.StringLong("previous", 0, "", "compare output with previous file and exit 3 if changed"),
 		templateDir:   set.StringLong("template-dir", 0, "", "directory of startup *.tmpl vendor plugins"),
 		vendor:        set.StringLong("vendor", 0, "", "vendor name (for example, arista or template:custom)"),
-		rpkiVRPs:      set.StringLong("rpki-vrps", 0, "", "path or URL to validator VRP JSON (rpki-client, Routinator, RIPE)"),
-		rpkiSLURM:     set.StringLong("rpki-slurm", 0, "", "path to RFC 8416 SLURM JSON file"),
-		rpkiIRRSource: set.BoolLong("rpki-irr-source", 0, "load covering RPKI pseudo-objects (including max-length) from IRRd source RPKI"),
+		rpkiVRPs: set.StringLong(
+			"rpki-vrps", 0, "", "path or URL to validator VRP JSON (rpki-client, Routinator, RIPE)",
+		),
+		rpkiSLURM: set.StringLong("rpki-slurm", 0, "", "path to RFC 8416 SLURM JSON file"),
+		rpkiIRRSource: set.BoolLong(
+			"rpki-irr-source", 0, "load covering RPKI pseudo-objects (including max-length) from IRRd source RPKI",
+		),
 		rpkiMaxAgeRaw: set.StringLong("rpki-max-age", 0, "", "maximum allowed age of VRP dataset (default 24h)"),
-		rpkiMaxBytes:  set.StringLong("rpki-max-bytes", 0, "", "maximum size in bytes of the VRP and SLURM inputs (default 134217728)"),
-		rpkiDropInv:   set.BoolLong("rpki-drop-invalid", 0, "prune RPKI-Invalid prefixes before refinement and aggregation"),
-		unknownOrigin: set.StringLong("unknown-origin", 0, "", "policy for origin-unknown prefixes during RPKI pruning: keep, drop, or lookup"),
+		rpkiMaxBytes: set.StringLong(
+			"rpki-max-bytes", 0, "", "maximum size in bytes of the VRP and SLURM inputs (default 134217728)",
+		),
+		rpkiDropInv: set.BoolLong("rpki-drop-invalid", 0, "prune RPKI-Invalid prefixes before refinement and aggregation"),
+		unknownOrigin: set.StringLong(
+			"unknown-origin", 0, "", "policy for origin-unknown prefixes during RPKI pruning: keep, drop, or lookup",
+		),
 	}
 }
 
-func resolveCommonTail(set *getopt.Set, longFlag *longFlags, matchRaw, sourcesRaw, serverHost string, getenv func(string) string) (parsedCommonTail, error) {
+func resolveCommonTail(
+	set *getopt.Set,
+	longFlag *longFlags,
+	matchRaw, sourcesRaw, serverHost string,
+	getenv func(string) string,
+) (parsedCommonTail, error) {
 
 	match, err := resolveMatchFlag(set, matchRaw)
 	if err != nil {
@@ -81,7 +98,7 @@ func resolveCommonTail(set *getopt.Set, longFlag *longFlags, matchRaw, sourcesRa
 
 	objects, stoplist := splitObjectsAndExcept(set.Args())
 	if len(objects) == 0 {
-		return parsedCommonTail{}, errors.New("at least one IRR object or prefix is required")
+		return parsedCommonTail{}, fmt.Errorf("%w: at least one IRR object or prefix is required", errInvalidFlag)
 	}
 
 	addr, err := irrd.NormalizeAddr(serverHost)
@@ -117,42 +134,58 @@ func parseRPKIFlags(longFlag *longFlags) (rpkiCLIConfig, error) {
 	}
 
 	if record.vrpsSource != "" && record.useIRRSource {
-		return rpkiCLIConfig{}, errors.New("--rpki-vrps and --rpki-irr-source are mutually exclusive")
+		return rpkiCLIConfig{}, fmt.Errorf("%w: --rpki-vrps and --rpki-irr-source are mutually exclusive", errInvalidFlag)
 	}
 
 	if record.dropInvalid && record.vrpsSource == "" && !record.useIRRSource {
-		return rpkiCLIConfig{}, errors.New("--rpki-drop-invalid requires --rpki-vrps or --rpki-irr-source")
+		return rpkiCLIConfig{}, fmt.Errorf(
+			"%w: --rpki-drop-invalid requires --rpki-vrps or --rpki-irr-source", errInvalidFlag,
+		)
 	}
 
 	if rawAge != "" {
 		if record.useIRRSource {
-			return rpkiCLIConfig{}, errors.New("--rpki-max-age can't check --rpki-irr-source, whose pseudo-objects carry no timestamp")
+			return rpkiCLIConfig{}, fmt.Errorf(
+				"%w: --rpki-max-age can't check --rpki-irr-source, whose pseudo-objects carry no timestamp",
+				errInvalidFlag,
+			)
 		}
 
-		d, err := time.ParseDuration(rawAge)
-		if err != nil || d <= 0 {
-			return rpkiCLIConfig{}, fmt.Errorf("invalid --rpki-max-age duration %q (expected positive Go duration like 24h)", rawAge)
+		dur, err := time.ParseDuration(rawAge)
+		if err != nil || dur <= 0 {
+			return rpkiCLIConfig{}, fmt.Errorf(
+				"%w: invalid --rpki-max-age duration %q (expected positive Go duration like 24h)",
+				errInvalidFlag, rawAge,
+			)
 		}
 
-		record.maxAge = d
+		record.maxAge = dur
 	}
 
 	if rawBytes != "" {
 		if record.vrpsSource == "" && record.slurmPath == "" {
-			return rpkiCLIConfig{}, errors.New("--rpki-max-bytes limits only the --rpki-vrps and --rpki-slurm inputs")
+			return rpkiCLIConfig{}, fmt.Errorf(
+				"%w: --rpki-max-bytes limits only the --rpki-vrps and --rpki-slurm inputs", errInvalidFlag,
+			)
 		}
 
-		n, err := strconv.ParseInt(rawBytes, 10, 64)
-		if err != nil || n <= 0 {
-			return rpkiCLIConfig{}, fmt.Errorf("invalid --rpki-max-bytes %q (expected a positive number of bytes)", rawBytes)
+		maxBytes, err := strconv.ParseInt(rawBytes, 10, 64)
+		if err != nil || maxBytes <= 0 {
+			return rpkiCLIConfig{}, fmt.Errorf(
+				"%w: invalid --rpki-max-bytes %q (expected a positive number of bytes)",
+				errInvalidFlag, rawBytes,
+			)
 		}
 
-		record.maxBytes = n
+		record.maxBytes = maxBytes
 	}
 
 	record.unknownPolicy = bgpsieve.UnknownOriginPolicy(strings.ToLower(rawPolicy))
 	if !record.unknownPolicy.IsValid() {
-		return rpkiCLIConfig{}, fmt.Errorf("invalid --unknown-origin policy %q (expected keep, drop, or lookup)", *longFlag.unknownOrigin)
+		return rpkiCLIConfig{}, fmt.Errorf(
+			"%w: invalid --unknown-origin policy %q (expected keep, drop, or lookup)",
+			errInvalidFlag, *longFlag.unknownOrigin,
+		)
 	}
 
 	return record, nil
@@ -179,7 +212,7 @@ func checkRPKIFlagsNeedDropInvalid(record *rpkiCLIConfig, rawAge, rawBytes, rawP
 		{"--unknown-origin", rawPolicy != ""},
 	} {
 		if file.set {
-			return fmt.Errorf("%s has no effect without --rpki-drop-invalid", file.name)
+			return fmt.Errorf("%w: %s has no effect without --rpki-drop-invalid", errInvalidFlag, file.name)
 		}
 	}
 
@@ -193,12 +226,14 @@ func parseTimeoutFlag(raw string) (time.Duration, error) {
 		return 0, nil
 	}
 
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("invalid --timeout duration %q (expected positive Go duration like 30s)", raw)
+	dur, err := time.ParseDuration(raw)
+	if err != nil || dur <= 0 {
+		return 0, fmt.Errorf(
+			"%w: invalid --timeout duration %q (expected positive Go duration like 30s)", errInvalidFlag, raw,
+		)
 	}
 
-	return d, nil
+	return dur, nil
 }
 
 func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error) {
@@ -224,60 +259,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 	set := getopt.New()
 	set.SetUsage(func() {})
 
-	defaultSrv := defaultServerForCompat(compat)
-
-	var (
-		allowAS23456 = set.Bool('2', "allow routes belonging to AS23456")
-		asn32        = set.Bool('3', "assume target router is 32-bit ASN safe")
-		af4          = set.Bool('4', "generate IPv4 filters (default)")
-		af6          = set.Bool('6', "generate IPv6 filters")
-		_            = set.String('a', "", "replacement ASN for empty as-lists/prefix-lists")
-		aggCount     = set.Counter('A', "aggregate prefix-lists/route-filters")
-		vendorBIRD   = set.Bool('b', "generate BIRD output")
-		vendorOBGP   = set.Bool('B', "generate OpenBGPD output (enables -3)")
-		asdot        = set.Bool('D', "use asdot notation in as-path (Cisco only)")
-		debugCount   = set.Counter('d', "increase debug verbosity")
-		genEACL      = set.Bool('E', "generate extended ACL / route-filter / prefix-set")
-		customFmt    = set.String('F', "", "generate output in user-defined format")
-		_            = set.String('f', "", "generate input as-path access-list")
-		_            = set.String('G', "", "generate output as-path access-list")
-		hyperAgg     = set.Bool('H', "hyper-aggregation (supernets only)")
-		serverHost   = set.String('h', defaultSrv, "IRRd host[:port]")
-		localAddr    = set.String('I', "", "local source IP address to bind")
-		vendorJun    = set.Bool('J', "generate Juniper JunOS output")
-		vendorJSON   = set.Bool('j', "generate JSON output")
-		name         = set.String('l', format.DefaultName, "name of generated list")
-		maxDepthStr  = set.String('L', "", "limit AS-SET recursion depth")
-		maxLenStr    = set.String('m', "", "maximum prefix length")
-		matchRaw     = set.String('M', "", "extra match conditions for JunOS route-filters")
-		vendorNokia  = set.Bool('N', "generate Nokia SR OS classic CLI output")
-		vendorNokiaM = set.Bool('n', "generate Nokia SR OS MD-CLI output")
-		genPrefix    = set.Bool('P', "generate prefix-list (default)")
-		allowSpecial = set.Bool('p', "allow private, documentation, and reserved ASNs")
-		refineLowStr = set.String('r', "", "allow more-specific routes from masklen")
-		refineHiStr  = set.String('R', "", "allow more-specific routes up to masklen")
-		sequence     = set.Bool('s', "generate sequence numbers (Cisco IOS / Arista EOS)")
-		sourcesRaw   = set.String('S', "", "comma-separated IRR sources")
-		genASSet     = set.Bool('t', "generate as-set / Juniper as-list-group")
-		sequential   = set.Bool('T', "disable IRRd request pipelining")
-		vendorHuawei = set.Bool('U', "generate Huawei VRP output")
-		asWidthStr   = set.String('W', "", "max ASNs per line (0 for unlimited)")
-		validateASNs = set.Bool('w', "validate ASNs against registered routes")
-		vendorXR     = set.Bool('X', "generate Cisco IOS XR output")
-		afMixed      = set.Bool('x', "generate mixed IPv4/IPv6 filters")
-		genRFList    = set.Bool('z', "generate Juniper route-filter-list")
-
-		vendorArista = new(bool)
-		vendorMK6    = new(bool)
-		vendorHXPL   = new(bool)
-		longFlag     = registerLongFlags(set, compat)
-	)
-
-	if compat == bgpsieve.CompatNative {
-		vendorArista = set.Bool('e', "generate Arista EOS output")
-		vendorMK6 = set.Bool('K', "generate MikroTik RouterOS v6 output")
-		vendorHXPL = set.Bool('u', "generate Huawei XPL output")
-	}
+	flags := registerStandardFlags(set, compat)
 
 	var (
 		asnFlags  []asnFlagEntry
@@ -303,7 +285,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 	})
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse flags: %w", err)
 	}
 
 	if compat == bgpsieve.CompatNative {
@@ -312,38 +294,49 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		}
 	}
 
-	if *longFlag.showHelp {
+	if *flags.longFlag.showHelp {
 		return nil, errShowHelp
 	}
 
-	if *longFlag.showVersion {
+	if *flags.longFlag.showVersion {
 		return nil, errShowVersion
 	}
 
+	return buildStandardCLIConfig(set, flags, asnFlags, compat, getenv)
+}
+
+func buildStandardCLIConfig(
+	set *getopt.Set,
+	flags *standardFlags,
+	asnFlags []asnFlagEntry,
+	compat bgpsieve.Compat,
+	getenv func(string) string,
+) (*cliConfig, error) {
+
 	vendor, err := resolveVendorFlag(set, vendorSelections{
-		vendorLong: *longFlag.vendor,
-		bird:       *vendorBIRD,
-		openbgpd:   *vendorOBGP,
-		juniper:    *vendorJun,
-		json:       *vendorJSON,
-		nokia:      *vendorNokia,
-		nokiaMD:    *vendorNokiaM,
-		huawei:     *vendorHuawei,
-		huaweiXPL:  *vendorHXPL,
-		ciscoXR:    *vendorXR,
-		arista:     *vendorArista,
-		mikrotik6:  *vendorMK6,
+		vendorLong: *flags.longFlag.vendor,
+		bird:       *flags.vendorBIRD,
+		openbgpd:   *flags.vendorOBGP,
+		juniper:    *flags.vendorJun,
+		json:       *flags.vendorJSON,
+		nokia:      *flags.vendorNokia,
+		nokiaMD:    *flags.vendorNokiaM,
+		huawei:     *flags.vendorHuawei,
+		huaweiXPL:  *flags.vendorHXPL,
+		ciscoXR:    *flags.vendorXR,
+		arista:     *flags.vendorArista,
+		mikrotik6:  *flags.vendorMK6,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	gen, err := resolveGenerationFlag(set, *genPrefix, *genEACL, *genASSet, *genRFList, false)
+	gen, err := resolveGenerationFlag(set, *flags.genPrefix, *flags.genEACL, *flags.genASSet, *flags.genRFList, false)
 	if err != nil {
 		return nil, err
 	}
 
-	family, err := resolveAddressFamilyFlag(*af4, *af6, *afMixed)
+	family, err := resolveAddressFamilyFlag(*flags.af4, *flags.af6, *flags.afMixed)
 	if err != nil {
 		return nil, err
 	}
@@ -353,18 +346,45 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		return nil, err
 	}
 
-	tail, err := resolveCommonTail(set, longFlag, *matchRaw, *sourcesRaw, *serverHost, getenv)
+	tail, err := resolveCommonTail(set, flags.longFlag, *flags.matchRaw, *flags.sourcesRaw, *flags.serverHost, getenv)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg := &cliConfig{
+	cfg := assembleStandardCLIConfig(set, flags, compat, vendor, gen, family, asNum, &tail)
+	if err := applyNumericFlags(
+		&cfg.request,
+		set,
+		*flags.maxDepthStr,
+		*flags.maxLenStr,
+		*flags.refineLowStr,
+		*flags.refineHiStr,
+		*flags.asWidthStr,
+	); err != nil {
+		return nil, err
+	}
+
+	return cfg, nil
+}
+
+func assembleStandardCLIConfig(
+	set *getopt.Set,
+	flags *standardFlags,
+	compat bgpsieve.Compat,
+	vendor bgpsieve.Vendor,
+	gen bgpsieve.Generation,
+	family bgpsieve.AddressFamily,
+	asNum asn.ASN,
+	tail *parsedCommonTail,
+) *cliConfig {
+
+	return &cliConfig{
 		compat:       compat,
-		localAddr:    *localAddr,
-		debugLevel:   *debugCount,
-		templateDir:  *longFlag.templateDir,
+		localAddr:    *flags.localAddr,
+		debugLevel:   *flags.debugCount,
+		templateDir:  *flags.longFlag.templateDir,
 		timeout:      tail.timeout,
-		previousFile: *longFlag.previousFile,
+		previousFile: *flags.longFlag.previousFile,
 		rpki:         tail.rpki,
 		request: bgpsieve.Request{
 			Compat:               compat,
@@ -374,39 +394,33 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 			Vendor:               vendor,
 			Generation:           gen,
 			AddressFamily:        family,
-			Name:                 *name,
+			Name:                 *flags.name,
 			Objects:              tail.objects,
 			Stoplist:             tail.stoplist,
 			ASNumber:             asNum,
 			ASWidthSet:           set.IsSet('W'),
-			ASDot:                *asdot,
-			Sequence:             sequenceFor(vendor, gen, *sequence),
+			ASDot:                *flags.asdot,
+			Sequence:             sequenceFor(vendor, gen, *flags.sequence),
 			Match:                tail.match,
 			AllowMatchDelimiters: true,
-			CustomFormat:         *customFmt,
-			Aggregate:            *aggCount > 0,
-			HyperAggregate:       *hyperAgg || *longFlag.hyper,
-			StripBogons:          *longFlag.stripBogons,
-			ASN32:                *asn32 || vendor == bgpsieve.VendorOpenBGPD,
-			AllowAS23456:         *allowAS23456,
-			AllowSpecialASNs:     *allowSpecial,
-			ValidateASNs:         *validateASNs,
-			Sequential:           *sequential,
-			MaxPrefixes:          *longFlag.maxPrefixes,
-			MaxASNs:              *longFlag.maxASNs,
-			FailOnMissing:        *longFlag.failOnMissing,
-			NoDelete:             *longFlag.noDelete,
+			CustomFormat:         *flags.customFmt,
+			Aggregate:            *flags.aggCount > 0,
+			HyperAggregate:       *flags.hyperAgg || *flags.longFlag.hyper,
+			StripBogons:          *flags.longFlag.stripBogons,
+			ASN32:                *flags.asn32 || vendor == bgpsieve.VendorOpenBGPD,
+			AllowAS23456:         *flags.allowAS23456,
+			AllowSpecialASNs:     *flags.allowSpecial,
+			ValidateASNs:         *flags.validateASNs,
+			Sequential:           *flags.sequential,
+			MaxPrefixes:          *flags.longFlag.maxPrefixes,
+			MaxASNs:              *flags.longFlag.maxASNs,
+			FailOnMissing:        *flags.longFlag.failOnMissing,
+			NoDelete:             *flags.longFlag.noDelete,
 			RPKIDropInvalid:      tail.rpki.dropInvalid,
 			UnknownOriginPolicy:  tail.rpki.unknownPolicy,
 			UseServerExclude:     compat == bgpsieve.CompatNative,
 		},
 	}
-
-	if err := applyNumericFlags(&cfg.request, set, *maxDepthStr, *maxLenStr, *refineLowStr, *refineHiStr, *asWidthStr); err != nil {
-		return nil, err
-	}
-
-	return cfg, nil
 }
 
 // sequenceFor reports whether to emit sequence numbers. Arista EOS prefix
@@ -421,50 +435,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 	set := getopt.New()
 	set.SetUsage(func() {})
 
-	var (
-		_            = set.Bool('2', "Nokia SR Linux modifier (only valid after -n)")
-		_            = set.Bool('3', "assume 32-bit ASN support (default no-op in bgpq4)")
-		af4          = set.Bool('4', "generate IPv4 filters (default)")
-		af6          = set.Bool('6', "generate IPv6 filters")
-		_            = set.Bool('7', "MikroTik RouterOS v7 modifier (only valid after -K)")
-		_            = set.String('a', "", "replacement ASN for empty OpenBGPD prefix-lists")
-		aggCount     = set.Counter('A', "aggregate prefix-lists/route-filters")
-		_            = set.Bool('b', "generate BIRD output")
-		_            = set.Bool('B', "generate OpenBGPD output")
-		_            = set.Bool('D', "unsupported in bgpq4")
-		debugCount   = set.Counter('d', "increase debug verbosity")
-		genEACL      = set.Bool('E', "generate extended ACL / route-filter / prefix-set")
-		_            = set.Bool('e', "generate Arista EOS output")
-		customFmt    = set.String('F', "", "generate output in user-defined format")
-		_            = set.String('f', "", "generate input as-path access-list")
-		_            = set.String('G', "", "generate output as-path access-list")
-		_            = set.String('H', "", "generate origin as-lists (JunOS only)")
-		serverHost   = set.String('h', defaultServerBgpq4, "IRRd host[:port]")
-		_            = set.Bool('J', "generate Juniper JunOS output")
-		_            = set.Bool('j', "generate JSON output")
-		_            = set.Bool('K', "generate MikroTik RouterOS v6 output (-K7 for v7)")
-		name         = set.String('l', format.DefaultName, "name of generated list")
-		maxDepthStr  = set.String('L', "", "limit AS-SET recursion depth")
-		maxLenStr    = set.String('m', "", "maximum prefix length")
-		matchRaw     = set.String('M', "", "extra match conditions for JunOS route-filters")
-		_            = set.Bool('N', "generate Nokia SR OS classic CLI output")
-		_            = set.Bool('n', "generate Nokia SR OS MD-CLI output (-n2 for SR Linux)")
-		allowSpecial = set.Bool('p', "allow special ASNs including AS23456 and private ranges")
-		refineLowStr = set.String('r', "", "allow more-specific routes from masklen")
-		refineHiStr  = set.String('R', "", "allow more-specific routes up to masklen")
-		sequence     = set.Bool('s', "generate sequence numbers (Cisco IOS / Arista EOS)")
-		sourcesRaw   = set.String('S', "", "comma-separated IRR sources")
-		genASSet     = set.Bool('t', "generate as-set (OpenBGPD, BIRD, JSON)")
-		sequential   = set.Bool('T', "disable IRRd request pipelining")
-		_            = set.Bool('U', "generate Huawei VRP output")
-		_            = set.Bool('u', "generate Huawei XPL output")
-		showVerShort = set.Bool('v', "print version and exit")
-		asWidthStr   = set.String('W', "", "max ASNs per line (0 for unlimited)")
-		validateASNs = set.Bool('w', "validate ASNs against registered routes")
-		_            = set.Bool('X', "generate Cisco IOS XR output")
-		genRFList    = set.Bool('z', "generate Juniper route-filter-list")
-		longFlag     = registerLongFlags(set, bgpsieve.CompatBgpq4)
-	)
+	flags := registerBgpq4Flags(set)
 
 	var (
 		vendor   bgpsieve.Vendor
@@ -491,28 +462,39 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse flags: %w", err)
 	}
 
-	if *longFlag.showHelp {
+	if *flags.longFlag.showHelp {
 		return nil, errShowHelp
 	}
 
-	if *longFlag.showVersion || *showVerShort {
+	if *flags.longFlag.showVersion || *flags.showVerShort {
 		return nil, errShowVersion
 	}
 
-	vendor, err = finalizeBgpq4Vendor(vendor, *longFlag.vendor)
+	return buildBgpq4CLIConfig(set, flags, vendor, asnFlags, getenv)
+}
+
+func buildBgpq4CLIConfig(
+	set *getopt.Set,
+	flags *bgpq4Flags,
+	shortVendor bgpsieve.Vendor,
+	asnFlags []asnFlagEntry,
+	getenv func(string) string,
+) (*cliConfig, error) {
+
+	vendor, err := finalizeBgpq4Vendor(shortVendor, *flags.longFlag.vendor)
 	if err != nil {
 		return nil, err
 	}
 
-	gen, err := resolveGenerationFlag(set, false, *genEACL, *genASSet, *genRFList, set.IsSet('H'))
+	gen, err := resolveGenerationFlag(set, false, *flags.genEACL, *flags.genASSet, *flags.genRFList, set.IsSet('H'))
 	if err != nil {
 		return nil, err
 	}
 
-	family, err := resolveAddressFamilyFlag(*af4, *af6, false)
+	family, err := resolveAddressFamilyFlag(*flags.af4, *flags.af6, false)
 	if err != nil {
 		return nil, err
 	}
@@ -522,17 +504,43 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		return nil, err
 	}
 
-	tail, err := resolveCommonTail(set, longFlag, *matchRaw, *sourcesRaw, *serverHost, getenv)
+	tail, err := resolveCommonTail(set, flags.longFlag, *flags.matchRaw, *flags.sourcesRaw, *flags.serverHost, getenv)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg := &cliConfig{
+	cfg := assembleBgpq4CLIConfig(set, flags, vendor, gen, family, asNum, &tail)
+	if err := applyNumericFlags(
+		&cfg.request,
+		set,
+		*flags.maxDepthStr,
+		*flags.maxLenStr,
+		*flags.refineLowStr,
+		*flags.refineHiStr,
+		*flags.asWidthStr,
+	); err != nil {
+		return nil, err
+	}
+
+	return cfg, nil
+}
+
+func assembleBgpq4CLIConfig(
+	set *getopt.Set,
+	flags *bgpq4Flags,
+	vendor bgpsieve.Vendor,
+	gen bgpsieve.Generation,
+	family bgpsieve.AddressFamily,
+	asNum asn.ASN,
+	tail *parsedCommonTail,
+) *cliConfig {
+
+	return &cliConfig{
 		compat:       bgpsieve.CompatBgpq4,
-		debugLevel:   *debugCount,
-		templateDir:  *longFlag.templateDir,
+		debugLevel:   *flags.debugCount,
+		templateDir:  *flags.longFlag.templateDir,
 		timeout:      tail.timeout,
-		previousFile: *longFlag.previousFile,
+		previousFile: *flags.longFlag.previousFile,
 		rpki:         tail.rpki,
 		request: bgpsieve.Request{
 			Compat:               bgpsieve.CompatBgpq4,
@@ -542,42 +550,36 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 			Vendor:               vendor,
 			Generation:           gen,
 			AddressFamily:        family,
-			Name:                 *name,
+			Name:                 *flags.name,
 			Objects:              tail.objects,
 			Stoplist:             tail.stoplist,
 			ASNumber:             asNum,
 			ASWidthSet:           set.IsSet('W'),
-			Sequence:             sequenceFor(vendor, gen, *sequence),
+			Sequence:             sequenceFor(vendor, gen, *flags.sequence),
 			Match:                tail.match,
 			AllowMatchDelimiters: true,
-			CustomFormat:         *customFmt,
-			Aggregate:            *aggCount > 0,
-			HyperAggregate:       *longFlag.hyper,
-			StripBogons:          *longFlag.stripBogons,
+			CustomFormat:         *flags.customFmt,
+			Aggregate:            *flags.aggCount > 0,
+			HyperAggregate:       *flags.longFlag.hyper,
+			StripBogons:          *flags.longFlag.stripBogons,
 			ASN32:                true,
-			AllowAS23456:         *allowSpecial,
-			AllowSpecialASNs:     *allowSpecial,
-			ValidateASNs:         *validateASNs,
-			Sequential:           *sequential,
-			MaxPrefixes:          *longFlag.maxPrefixes,
-			MaxASNs:              *longFlag.maxASNs,
-			FailOnMissing:        *longFlag.failOnMissing,
-			NoDelete:             *longFlag.noDelete,
+			AllowAS23456:         *flags.allowSpecial,
+			AllowSpecialASNs:     *flags.allowSpecial,
+			ValidateASNs:         *flags.validateASNs,
+			Sequential:           *flags.sequential,
+			MaxPrefixes:          *flags.longFlag.maxPrefixes,
+			MaxASNs:              *flags.longFlag.maxASNs,
+			FailOnMissing:        *flags.longFlag.failOnMissing,
+			NoDelete:             *flags.longFlag.noDelete,
 			RPKIDropInvalid:      tail.rpki.dropInvalid,
 			UnknownOriginPolicy:  tail.rpki.unknownPolicy,
 			UseAQuery:            !tail.rpki.dropInvalid,
 			UseServerExclude:     true,
 		},
 	}
-
-	if err := applyNumericFlags(&cfg.request, set, *maxDepthStr, *maxLenStr, *refineLowStr, *refineHiStr, *asWidthStr); err != nil {
-		return nil, err
-	}
-
-	return cfg, nil
 }
 
-var bgpq4VendorFlags = map[string]bgpsieve.Vendor{
+var bgpq4VendorFlags = map[string]bgpsieve.Vendor{ //nolint:gochecknoglobals // immutable bgpq4 flag-to-vendor table
 	"b": bgpsieve.VendorBIRD,
 	"B": bgpsieve.VendorOpenBGPD,
 	"e": bgpsieve.VendorArista,
@@ -595,32 +597,35 @@ var bgpq4VendorFlags = map[string]bgpsieve.Vendor{
 func handleBgpq4ShortOpt(opt getopt.Option, vendor *bgpsieve.Vendor, asnFlags *[]asnFlagEntry) error {
 
 	short := opt.ShortName()
-	if v, ok := bgpq4VendorFlags[short]; ok {
+	if vendorFlag, ok := bgpq4VendorFlags[short]; ok {
 		if *vendor != "" {
-			return errors.New("-b, -B, -e, -F, -J, -j, -K[7], -N, -n[2], -U, -u, and -X are mutually exclusive")
+			return fmt.Errorf(
+				"%w: -b, -B, -e, -F, -J, -j, -K[7], -N, -n[2], -U, -u, and -X are mutually exclusive",
+				errInvalidFlag,
+			)
 		}
 
-		*vendor = v
+		*vendor = vendorFlag
 		return nil
 	}
 
 	switch short {
 	case "2":
 		if *vendor != bgpsieve.VendorNokiaMD {
-			return errors.New("'2' can only be used after -n")
+			return fmt.Errorf("%w: '2' can only be used after -n", errInvalidFlag)
 		}
 
 		*vendor = bgpsieve.VendorNokiaSRL
 
 	case "7":
 		if *vendor != bgpsieve.VendorMikroTik6 {
-			return errors.New("'7' can only be used after -K")
+			return fmt.Errorf("%w: '7' can only be used after -K", errInvalidFlag)
 		}
 
 		*vendor = bgpsieve.VendorMikroTik7
 
 	case "D":
-		return errors.New("-D is not supported in bgpq4 mode")
+		return fmt.Errorf("%w: -D is not supported in bgpq4 mode", errInvalidFlag)
 
 	case "a", "f", "G", "H":
 		*asnFlags = append(*asnFlags, asnFlagEntry{
@@ -635,7 +640,7 @@ func handleBgpq4ShortOpt(opt getopt.Option, vendor *bgpsieve.Vendor, asnFlags *[
 func finalizeBgpq4Vendor(shortVendor bgpsieve.Vendor, longVendor string) (bgpsieve.Vendor, error) {
 
 	if shortVendor != "" && longVendor != "" {
-		return "", errors.New("short vendor flags and --vendor are mutually exclusive")
+		return "", fmt.Errorf("%w: short vendor flags and --vendor are mutually exclusive", errInvalidFlag)
 	}
 
 	if longVendor != "" {
@@ -687,7 +692,10 @@ func resolveVendorFlag(set *getopt.Set, sel vendorSelections) (bgpsieve.Vendor, 
 	}
 
 	if count > 1 {
-		return "", errors.New("-b, -B, -e, -F, -J, -j, -K, -N, -n, -U, -u, -X, and --vendor are mutually exclusive")
+		return "", fmt.Errorf(
+			"%w: -b, -B, -e, -F, -J, -j, -K, -N, -n, -U, -u, -X, and --vendor are mutually exclusive",
+			errInvalidFlag,
+		)
 	}
 
 	if chosen == "" {
@@ -697,7 +705,10 @@ func resolveVendorFlag(set *getopt.Set, sel vendorSelections) (bgpsieve.Vendor, 
 	return chosen, nil
 }
 
-func resolveGenerationFlag(set *getopt.Set, genPrefix, genEACL, genASSet, genRFList, genASList bool) (bgpsieve.Generation, error) {
+func resolveGenerationFlag(
+	set *getopt.Set,
+	genPrefix, genEACL, genASSet, genRFList, genASList bool,
+) (bgpsieve.Generation, error) {
 
 	var chosen bgpsieve.Generation
 	count := 0
@@ -735,7 +746,7 @@ func resolveGenerationFlag(set *getopt.Set, genPrefix, genEACL, genASSet, genRFL
 	}
 
 	if count > 1 {
-		return "", errors.New("-E, -f, -G, -H, -P, -t, and -z are mutually exclusive")
+		return "", fmt.Errorf("%w: -E, -f, -G, -H, -P, -t, and -z are mutually exclusive", errInvalidFlag)
 	}
 
 	if chosen == "" {
@@ -761,7 +772,7 @@ func resolveAddressFamilyFlag(af4, af6, afMixed bool) (bgpsieve.AddressFamily, e
 	}
 
 	if count > 1 {
-		return "", errors.New("-4, -6, and -x are mutually exclusive")
+		return "", fmt.Errorf("%w: -4, -6, and -x are mutually exclusive", errInvalidFlag)
 	}
 
 	if af6 {
@@ -814,12 +825,16 @@ func resolveMatchFlag(set *getopt.Set, raw string) (string, error) {
 	return format.UnescapeMatch(raw)
 }
 
-func applyNumericFlags(req *bgpsieve.Request, set *getopt.Set, maxDepthStr, maxLenStr, refineLowStr, refineHiStr, asWidthStr string) error {
+func applyNumericFlags(
+	req *bgpsieve.Request,
+	set *getopt.Set,
+	maxDepthStr, maxLenStr, refineLowStr, refineHiStr, asWidthStr string,
+) error {
 
 	if set.IsSet('L') {
 		v, err := strconv.Atoi(maxDepthStr)
 		if err != nil || v < 1 {
-			return fmt.Errorf("invalid maximum recursion (-L): %q", maxDepthStr)
+			return fmt.Errorf("%w: invalid maximum recursion (-L): %q", errInvalidFlag, maxDepthStr)
 		}
 
 		req.MaxDepth = v
@@ -828,7 +843,7 @@ func applyNumericFlags(req *bgpsieve.Request, set *getopt.Set, maxDepthStr, maxL
 	if set.IsSet('m') {
 		v, err := parsePositiveUint8(maxLenStr)
 		if err != nil {
-			return fmt.Errorf("invalid max prefix length (-m): %q", maxLenStr)
+			return fmt.Errorf("%w: invalid max prefix length (-m): %q", errInvalidFlag, maxLenStr)
 		}
 
 		req.MaxLen = v
@@ -837,7 +852,7 @@ func applyNumericFlags(req *bgpsieve.Request, set *getopt.Set, maxDepthStr, maxL
 	if set.IsSet('r') {
 		v, err := parsePositiveUint8(refineLowStr)
 		if err != nil {
-			return fmt.Errorf("invalid refine low (-r): %q", refineLowStr)
+			return fmt.Errorf("%w: invalid refine low (-r): %q", errInvalidFlag, refineLowStr)
 		}
 
 		req.RefineLow = v
@@ -846,7 +861,7 @@ func applyNumericFlags(req *bgpsieve.Request, set *getopt.Set, maxDepthStr, maxL
 	if set.IsSet('R') {
 		v, err := parsePositiveUint8(refineHiStr)
 		if err != nil {
-			return fmt.Errorf("invalid refine high (-R): %q", refineHiStr)
+			return fmt.Errorf("%w: invalid refine high (-R): %q", errInvalidFlag, refineHiStr)
 		}
 
 		req.RefineHigh = v
@@ -855,7 +870,7 @@ func applyNumericFlags(req *bgpsieve.Request, set *getopt.Set, maxDepthStr, maxL
 	if set.IsSet('W') {
 		v, err := strconv.Atoi(asWidthStr)
 		if err != nil || v < 0 {
-			return fmt.Errorf("invalid AS width (-W): %q", asWidthStr)
+			return fmt.Errorf("%w: invalid AS width (-W): %q", errInvalidFlag, asWidthStr)
 		}
 
 		req.ASWidth = v
@@ -868,7 +883,7 @@ func parsePositiveUint8(raw string) (uint8, error) {
 
 	v, err := strconv.ParseUint(raw, 10, 8)
 	if err != nil || v == 0 {
-		return 0, fmt.Errorf("must be a positive integer: %q", raw)
+		return 0, fmt.Errorf("%w: must be a positive integer: %q", errInvalidFlag, raw)
 	}
 
 	return uint8(v), nil
@@ -901,8 +916,9 @@ func resolveSources(set *getopt.Set, raw string, getenv func(string) string) ([]
 	return sources, nil
 }
 
-func splitObjectsAndExcept(args []string) (objects, stoplist []string) {
+func splitObjectsAndExcept(args []string) ([]string, []string) {
 
+	var objects, stoplist []string
 	exceptMode := false
 	for _, arg := range args {
 		if !exceptMode && arg == "EXCEPT" {

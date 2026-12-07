@@ -90,7 +90,12 @@ func (client *Client) QueryBatch(ctx context.Context, req *BatchRequest) ([]Resp
 	return prefix.ExecuteWithWindow(ctx, req.Commands, window)
 }
 
-func executeWithExcludeSets(ctx context.Context, pipeline *Pipeline, excludeSets, commands []string, window int) ([]Response, error) {
+func executeWithExcludeSets(
+	ctx context.Context,
+	pipeline *Pipeline,
+	excludeSets, commands []string,
+	window int,
+) ([]Response, error) {
 
 	canonExcludes, err := CanonicalExcludeSets(excludeSets)
 	if err != nil {
@@ -178,7 +183,11 @@ func (client *Client) Close() error {
 		prefix.mu.Unlock()
 	}
 
-	return conn.Close()
+	if err := conn.Close(); err != nil {
+		return fmt.Errorf("close irrd connection: %w", err)
+	}
+
+	return nil
 }
 
 func sendQuit(conn net.Conn, buffered *bufio.Writer) {
@@ -244,23 +253,8 @@ func (client *Client) ensureConnected(ctx context.Context, sources []string) (*P
 		defer cancel()
 	}
 
-	dialer := &net.Dialer{
-		Timeout:   client.cfg.dialTimeout,
-		LocalAddr: localTCP,
-	}
-
-	conn, err := dialer.DialContext(dialCtx, "tcp", normAddr)
+	conn, reader, buffered, err := client.dialAndHandshake(dialCtx, normAddr, localTCP, canonSources)
 	if err != nil {
-		return nil, fmt.Errorf("dial irrd %s: %w", normAddr, err)
-	}
-
-	tuneSendBuffer(conn)
-
-	reader := bufio.NewReaderSize(conn, pipelineReadBufSize)
-	buffered := bufio.NewWriterSize(conn, pipelineWriteBufSize)
-
-	if err = performHandshake(dialCtx, conn, reader, buffered, canonSources, client.cfg.identify, client.cfg.disableIdentify); err != nil {
-		closeQuietly(conn)
 		return nil, err
 	}
 
@@ -276,6 +270,39 @@ func (client *Client) ensureConnected(ctx context.Context, sources []string) (*P
 	client.canonSources = canonSources
 	client.created = time.Now()
 	return pipeline, nil
+}
+
+func (client *Client) dialAndHandshake(
+	dialCtx context.Context,
+	normAddr string,
+	localTCP *net.TCPAddr,
+	canonSources string,
+) (net.Conn, *bufio.Reader, *bufio.Writer, error) {
+
+	dialer := &net.Dialer{
+		Timeout:   client.cfg.dialTimeout,
+		LocalAddr: localTCP,
+	}
+
+	conn, err := dialer.DialContext(dialCtx, "tcp", normAddr)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("dial irrd %s: %w", normAddr, err)
+	}
+
+	tuneSendBuffer(conn)
+
+	reader := bufio.NewReaderSize(conn, pipelineReadBufSize)
+	buffered := bufio.NewWriterSize(conn, pipelineWriteBufSize)
+
+	err = performHandshake(
+		dialCtx, conn, reader, buffered, canonSources, client.cfg.identify, client.cfg.disableIdentify,
+	)
+	if err != nil {
+		closeQuietly(conn)
+		return nil, nil, nil, err
+	}
+
+	return conn, reader, buffered, nil
 }
 
 func (client *Client) resetConnLocked() {
@@ -300,11 +327,18 @@ func (client *Client) resetConnLocked() {
 	closeQuietly(oldConn)
 }
 
-func performHandshake(ctx context.Context, conn net.Conn, reader *bufio.Reader, buffered *bufio.Writer, canonSources, identify string, disableIdentify bool) (err error) {
+func performHandshake(
+	ctx context.Context,
+	conn net.Conn,
+	reader *bufio.Reader,
+	buffered *bufio.Writer,
+	canonSources, identify string,
+	disableIdentify bool,
+) (err error) {
 
 	if dl, ok := ctx.Deadline(); ok {
 		if dlErr := conn.SetDeadline(dl); dlErr != nil {
-			return dlErr
+			return fmt.Errorf("set handshake deadline: %w", dlErr)
 		}
 	}
 
@@ -350,10 +384,14 @@ func performHandshake(ctx context.Context, conn net.Conn, reader *bufio.Reader, 
 func writeHandshakeLine(buffered *bufio.Writer, line string) error {
 
 	if _, err := buffered.WriteString(line + "\n"); err != nil {
-		return err
+		return fmt.Errorf("write handshake line: %w", err)
 	}
 
-	return buffered.Flush()
+	if err := buffered.Flush(); err != nil {
+		return fmt.Errorf("flush handshake line: %w", err)
+	}
+
+	return nil
 }
 
 func handshakeSources(reader *bufio.Reader, bw *bufio.Writer, canonSources string) error {

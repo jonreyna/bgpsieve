@@ -28,10 +28,10 @@ func (totals *batchTotals) add(out *BatchItemResult) {
 	totals.asns += out.Result.Stats.ASNs
 	totals.queries += out.Result.Stats.IRRdQueries
 	switch out.CacheStatus {
-	case "HIT":
+	case string(CacheStatusHit):
 		totals.anyHit = true
 
-	case "STALE":
+	case string(CacheStatusStale):
 		totals.anyStale = true
 
 	default:

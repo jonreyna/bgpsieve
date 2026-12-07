@@ -120,7 +120,7 @@ func EndpointMiddlewareMetrics(metrics *obs.ServiceMetrics, method string) endpo
 			}
 
 			if metrics.RequestsTotal != nil {
-				metrics.RequestsTotal.With("method", method, "vendor", vendor, "generation", gen, "status", status).Add(1)
+				metrics.RequestsTotal.With("method", method, "vendor", vendor, "generation", gen, fieldStatus, status).Add(1)
 			}
 
 			return resp, err
@@ -227,11 +227,11 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 	}
 }
 
-func extractVendorGen(req any) (vendor, gen string) {
+func extractVendorGen(req any) (string, string) {
 
 	greq, ok := req.(*endpointGenerateRequest)
 	if !ok || greq == nil {
-		return "unknown", "unknown"
+		return labelUnknown, labelUnknown
 	}
 
 	return string(resolvedVendor(&greq.request)), string(resolvedGeneration(&greq.request))
@@ -281,13 +281,19 @@ func isLimitExceededErr(err error) bool {
 		errors.Is(err, format.ErrOutputLimitExceeded)
 }
 
-func logEndpointError(ctx context.Context, logger *slog.Logger, method, vendor, gen, status string, durMs int64, err error) {
+func logEndpointError(
+	ctx context.Context,
+	logger *slog.Logger,
+	method, vendor, gen, status string,
+	durMs int64,
+	err error,
+) {
 
 	attrs := []slog.Attr{
 		slog.String("method", method),
 		slog.String("vendor", vendor),
 		slog.String("generation", gen),
-		slog.String("status", status),
+		slog.String(fieldStatus, status),
 		slog.Int64("duration_ms", durMs),
 		slog.Any("error", err),
 	}
@@ -300,10 +306,16 @@ func logEndpointError(ctx context.Context, logger *slog.Logger, method, vendor, 
 	logger.LogAttrs(ctx, slog.LevelError, "request failed", attrs...)
 }
 
-func logEndpointSuccess(ctx context.Context, logger *slog.Logger, method, vendor, gen, status string, durMs int64, resp any) {
+func logEndpointSuccess(
+	ctx context.Context,
+	logger *slog.Logger,
+	method, vendor, gen, status string,
+	durMs int64,
+	resp any,
+) {
 
 	ipv4, ipv6, asns, queries := 0, 0, 0, 0
-	cacheStatus := "MISS"
+	cacheStatus := string(CacheStatusMiss)
 	if gresp, ok := resp.(*endpointGenerateResponse); ok && gresp != nil {
 		cacheStatus = gresp.cacheStatus.HeaderValue()
 		if gresp.result != nil {
@@ -318,7 +330,7 @@ func logEndpointSuccess(ctx context.Context, logger *slog.Logger, method, vendor
 		slog.String("method", method),
 		slog.String("vendor", vendor),
 		slog.String("generation", gen),
-		slog.String("status", status),
+		slog.String(fieldStatus, status),
 		slog.Int("prefixes_v4", ipv4),
 		slog.Int("prefixes_v6", ipv6),
 		slog.Int("asns", asns),

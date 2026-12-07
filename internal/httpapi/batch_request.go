@@ -40,23 +40,23 @@ func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 		limited := io.LimitReader(request.Body, maxBatchRequestBodies+1)
 		rawBody, err := io.ReadAll(limited)
 		if err != nil {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "failed to read request body"}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "failed to read request body"}
 		}
 
 		if len(rawBody) > maxBatchRequestBodies {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "request body exceeds 2 MiB limit"}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "request body exceeds 2 MiB limit"}
 		}
 
 		var dto BatchRequest
 		dec := json.NewDecoder(bytes.NewReader(rawBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&dto); err != nil {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: fmt.Sprintf("invalid JSON: %v", err)}
 		}
 
 		var trailing any
 		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "unexpected trailing data after JSON payload"}
+			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "unexpected trailing data after JSON payload"}
 		}
 
 		if len(dto.Requests) == 0 {
@@ -100,7 +100,12 @@ func resolveBatchLimit(deps *ServerDeps, isAdmin bool) int {
 // makeBatchEndpoint runs batch items on up to maxBatchItemWorkers goroutines.
 // The items share two budgets: maxBatchTotalRenderBytes of rendered config,
 // and maxPrefixes emitted prefixes (no shared prefix cap when it is zero).
-func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend bgpsieve.Renderer, maxPrefixes int) endpoint.Endpoint {
+func makeBatchEndpoint(
+	exp bgpsieve.Expander,
+	xform bgpsieve.Transformer,
+	rend bgpsieve.Renderer,
+	maxPrefixes int,
+) endpoint.Endpoint {
 
 	return func(ctx context.Context, request any) (any, error) {
 
@@ -179,6 +184,10 @@ func runBatchWorker(
 	return executeBatchItem(ctx, item, budget, exp, xform, rend)
 }
 
+func batchItemError(index int, err error) BatchItemResult {
+	return BatchItemResult{Index: index, Error: toBatchProblem(err)}
+}
+
 func executeBatchItem(
 	ctx context.Context,
 	item endpointBatchItem,
@@ -189,26 +198,17 @@ func executeBatchItem(
 ) BatchItemResult {
 
 	if item.err != nil {
-		return BatchItemResult{
-			Index: item.index,
-			Error: toBatchProblem(item.err),
-		}
+		return batchItemError(item.index, item.err)
 	}
 
 	if err := ctx.Err(); err != nil {
-		return BatchItemResult{
-			Index: item.index,
-			Error: toBatchProblem(err),
-		}
+		return batchItemError(item.index, err)
 	}
 
 	itemCtx, info := withCacheCallInfo(ctx)
 	raw, err := exp.Expand(itemCtx, item.request.request.ExpandRequest())
 	if err != nil {
-		return BatchItemResult{
-			Index: item.index,
-			Error: toBatchProblem(err),
-		}
+		return batchItemError(item.index, err)
 	}
 
 	rev := info.revision
@@ -227,20 +227,14 @@ func executeBatchItem(
 	}
 
 	if err != nil {
-		return BatchItemResult{
-			Index: item.index,
-			Error: toBatchProblem(err),
-		}
+		return batchItemError(item.index, err)
 	}
 
 	buf := newBufferLimitedShared(maxJSONRenderBytes, &budget.renderBytes)
 	vendor := resolvedVendor(&item.request.request)
 	if err := rend.Render(itemCtx, buf, res, vendor, item.request.request.FormatOptions()); err != nil {
 		budget.returnPrefixes(prefixes)
-		return BatchItemResult{
-			Index: item.index,
-			Error: toBatchProblem(err),
-		}
+		return batchItemError(item.index, err)
 	}
 
 	gresp := &endpointGenerateResponse{
@@ -273,12 +267,12 @@ func encodeBatchResponse(ctx context.Context, writer http.ResponseWriter, respon
 
 	resp, ok := response.(*endpointBatchResponse)
 	if !ok || resp == nil {
-		return errors.New("unexpected batch response type")
+		return fmt.Errorf("%w: unexpected batch response type %T", errUnexpectedResponse, response)
 	}
 
 	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writer.WriteHeader(http.StatusOK)
-	bw := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), 32*1024)
+	bw := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), streamBufSize)
 	if err := writeBatchJSON(bw, resp.results); err != nil {
 		abortResponse(ctx, fmt.Errorf("batch JSON body after headers were sent: %w", err))
 	}
@@ -290,13 +284,13 @@ func encodeBatchResponse(ctx context.Context, writer http.ResponseWriter, respon
 func writeBatchJSON(buffered *bufio.Writer, results []BatchItemResult) error {
 
 	if _, err := buffered.WriteString(`{"results":[`); err != nil {
-		return err
+		return fmt.Errorf("write batch JSON prefix: %w", err)
 	}
 
 	for i := range results {
 		if i > 0 {
 			if err := buffered.WriteByte(','); err != nil {
-				return err
+				return fmt.Errorf("write batch JSON separator: %w", err)
 			}
 		}
 
@@ -306,10 +300,14 @@ func writeBatchJSON(buffered *bufio.Writer, results []BatchItemResult) error {
 	}
 
 	if _, err := buffered.WriteString("]}\n"); err != nil {
-		return err
+		return fmt.Errorf("write batch JSON suffix: %w", err)
 	}
 
-	return buffered.Flush()
+	if err := buffered.Flush(); err != nil {
+		return fmt.Errorf("flush batch JSON: %w", err)
+	}
+
+	return nil
 }
 
 // writeBatchItemJSON writes one item with its fields in encoding/json order:
@@ -319,18 +317,21 @@ func writeBatchItemJSON(buffered *bufio.Writer, item *BatchItemResult) error {
 	if item.Result == nil {
 		b, err := json.Marshal(item)
 		if err != nil {
-			return err
+			return fmt.Errorf("marshal batch item: %w", err)
 		}
 
-		_, err = buffered.Write(b)
-		return err
+		if _, err := buffered.Write(b); err != nil {
+			return fmt.Errorf("write batch item: %w", err)
+		}
+
+		return nil
 	}
 
 	shell := *item
 	shell.Result = nil
 	head, err := json.Marshal(&shell)
 	if err != nil {
-		return err
+		return fmt.Errorf("marshal batch item shell: %w", err)
 	}
 
 	body, err := newGenerateJSON(item.Result, item.filter, item.filter != nil)
@@ -339,18 +340,22 @@ func writeBatchItemJSON(buffered *bufio.Writer, item *BatchItemResult) error {
 	}
 
 	if _, err := buffered.Write(head[:len(head)-1]); err != nil {
-		return err
+		return fmt.Errorf("write batch item shell: %w", err)
 	}
 
 	if _, err := buffered.WriteString(`,"result":`); err != nil {
-		return err
+		return fmt.Errorf("write batch item result key: %w", err)
 	}
 
 	if err := body.writeTo(buffered); err != nil {
 		return err
 	}
 
-	return buffered.WriteByte('}')
+	if err := buffered.WriteByte('}'); err != nil {
+		return fmt.Errorf("write batch item closing brace: %w", err)
+	}
+
+	return nil
 }
 
 func toBatchProblem(err error) *BatchProblem {
@@ -404,12 +409,12 @@ func summarizeBatchCacheStatus(anyHit, anyStale, anyMiss bool) string {
 
 	switch {
 	case anyStale:
-		return "STALE"
+		return string(CacheStatusStale)
 
 	case anyHit && !anyMiss:
-		return "HIT"
+		return string(CacheStatusHit)
 
 	default:
-		return "MISS"
+		return string(CacheStatusMiss)
 	}
 }

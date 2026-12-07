@@ -46,11 +46,17 @@ type ExpansionStats struct {
 	BeforeAggregateV6 int
 }
 
+const (
+	suggestedMaxPrefixNumerator   = 12
+	suggestedMaxPrefixDenominator = 10
+	suggestedMaxPrefixBuffer      = 5
+)
+
 func computeSuggestedMaxPrefix(total int) int {
 
 	if total <= 0 {
 		return 0
 	}
 
-	return (total*12)/10 + 5
+	return (total*suggestedMaxPrefixNumerator)/suggestedMaxPrefixDenominator + suggestedMaxPrefixBuffer
 }

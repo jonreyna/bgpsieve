@@ -31,8 +31,10 @@ func ExpanderMiddlewareCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsi
 		cfg = *opts
 	}
 
+	const defaultUpstreamTimeout = 30 * time.Second
+
 	if cfg.UpstreamTimeout <= 0 {
-		cfg.UpstreamTimeout = 30 * time.Second
+		cfg.UpstreamTimeout = defaultUpstreamTimeout
 	}
 
 	if cfg.StaleTTL < cfg.TTL {
@@ -102,26 +104,28 @@ func expandWithCache(
 		span.AddEvent("cache.miss")
 	}
 
-	res, shared, err := runDetachedSingleflight(ctx, sfGroup, key, cfg.UpstreamTimeout, func(detachedCtx context.Context) (*singleflightOutcome, error) {
+	res, shared, err := runDetachedSingleflight(
+		ctx, sfGroup, key, cfg.UpstreamTimeout,
+		func(detachedCtx context.Context) (*singleflightOutcome, error) {
 
-		hit, stale := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn)
-		if hit != nil {
-			return hit, nil
-		}
+			hit, stale := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn)
+			if hit != nil {
+				return hit, nil
+			}
 
-		raw, expErr := next.Expand(detachedCtx, req)
-		if expErr != nil {
-			//nolint:nilerr // Carry upstream error and stale entry inside singleflightOutcome for leader and waiters.
-			return &singleflightOutcome{stale: stale, upstreamErr: expErr}, nil
-		}
+			raw, expErr := next.Expand(detachedCtx, req)
+			if expErr != nil {
+				//nolint:nilerr // Carry upstream error and stale entry inside singleflightOutcome for leader and waiters.
+				return &singleflightOutcome{stale: stale, upstreamErr: expErr}, nil
+			}
 
-		entry := buildCachedExpansion(req, raw, nowFn(), cfg.TTL, cfg.StaleTTL)
-		if raw != nil && raw.IRRdQueries > 0 {
-			cache.Set(detachedCtx, key, entry)
-		}
+			entry := buildCachedExpansion(req, raw, nowFn(), cfg.TTL, cfg.StaleTTL)
+			if raw != nil && raw.IRRdQueries > 0 {
+				cache.Set(detachedCtx, key, entry)
+			}
 
-		return &singleflightOutcome{entry: entry}, nil
-	})
+			return &singleflightOutcome{entry: entry}, nil
+		})
 
 	if err != nil {
 		return handleUpstreamCacheError(ctx, req, cache, cfg, span, existing, found, nowFn(), err)
@@ -268,14 +272,19 @@ func runDetachedSingleflight(
 
 		out, ok := res.Val.(*singleflightOutcome)
 		if !ok {
-			return nil, res.Shared, fmt.Errorf("unexpected singleflight value type %T", res.Val)
+			return nil, res.Shared, fmt.Errorf("%w: unexpected singleflight value type %T", errUnexpectedValue, res.Val)
 		}
 
 		return out, res.Shared, nil
 	}
 }
 
-func buildCachedExpansion(req *bgpsieve.ExpandRequest, raw *bgpsieve.RawResult, now time.Time, ttl, staleTTL time.Duration) *CachedExpansion {
+func buildCachedExpansion(
+	req *bgpsieve.ExpandRequest,
+	raw *bgpsieve.RawResult,
+	now time.Time,
+	ttl, staleTTL time.Duration,
+) *CachedExpansion {
 
 	objs := make([]string, len(req.Objects))
 	for i, o := range req.Objects {
@@ -313,7 +322,7 @@ func writeTreeRevision(writer io.Writer, tag string, tree *radix.Tree) {
 	}
 
 	for e := range tree.Entries() {
-		_, _ = fmt.Fprintf(writer, "%s:%s\n", tag, e.Prefix)
+		_, _ = fmt.Fprintf(writer, "%s:%s\n", tag, e.Prefix) //nolint:errcheck // sha256 hash.Write never fails
 	}
 }
 
@@ -324,7 +333,7 @@ func writeASNRevision(writer io.Writer, set *asn.Set) {
 	}
 
 	for a := range set.All() {
-		_, _ = fmt.Fprintf(writer, "a:%d\n", a)
+		_, _ = fmt.Fprintf(writer, "a:%d\n", a) //nolint:errcheck // sha256 hash.Write never fails
 	}
 }
 
@@ -335,6 +344,7 @@ func writeOriginRevision(writer io.Writer, origins *expand.OriginIndex) {
 	}
 
 	for p, info := range origins.All() {
+		//nolint:errcheck // sha256 hash.Write never fails
 		_, _ = fmt.Fprintf(writer, "o:%s:%t:%v\n", p, info.Unknown, info.ASNs)
 	}
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-var updateGolden = flag.Bool("update", false, "update golden files in testdata/")
+var updateGolden = flag.Bool("update", false, "update golden files in testdata/") //nolint:gochecknoglobals // golden-file update flag
 
 func buildV4Tree(t *testing.T, aggregate bool, prefixes ...string) *radix.Tree {
 

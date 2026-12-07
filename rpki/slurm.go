@@ -104,7 +104,7 @@ func parseSLURMFilters(raw []rawSLURMPrefixFilter) ([]SLURMPrefixFilter, error) 
 			item.HasPrefix = true
 		}
 
-		if rawASN := strings.TrimSpace(string(file.ASN)); rawASN != "" && rawASN != "null" {
+		if rawASN := strings.TrimSpace(string(file.ASN)); rawASN != "" && rawASN != jsonNull {
 			a, ok := parseFlexibleASN(file.ASN)
 			if !ok {
 				return nil, fmt.Errorf("%w: prefixFilters[%d]: invalid asn %s", ErrInvalidSLURM, i, rawASN)
@@ -147,10 +147,16 @@ func parseSLURMAssertions(raw []rawSLURMPrefixAssertion) ([]VRP, error) {
 
 			switch count := *first.MaxPrefixLength; {
 			case count < prefix.Bits():
-				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d is shorter than prefix %s", ErrInvalidSLURM, i, count, prefix)
+				return nil, fmt.Errorf(
+					"%w: prefixAssertions[%d]: maxPrefixLength %d is shorter than prefix %s",
+					ErrInvalidSLURM, i, count, prefix,
+				)
 
 			case count > familyMax:
-				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d exceeds %d for prefix %s", ErrInvalidSLURM, i, count, familyMax, prefix)
+				return nil, fmt.Errorf(
+					"%w: prefixAssertions[%d]: maxPrefixLength %d exceeds %d for prefix %s",
+					ErrInvalidSLURM, i, count, familyMax, prefix,
+				)
 
 			default:
 				mlVal = uint8(count) //nolint:gosec // n is checked to be 0..128.

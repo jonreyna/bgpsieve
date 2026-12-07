@@ -38,7 +38,7 @@ func readPreviousOutput(ctx context.Context, path string) (*previousOutput, erro
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("stat previous file %q: %w", path, err)
 	}
 
 	if checkErr := checkPreviousFileInfo(info); checkErr != nil {
@@ -52,7 +52,7 @@ func readPreviousOutput(ctx context.Context, path string) (*previousOutput, erro
 	}
 
 	if len(data) > maxPreviousBytes {
-		return nil, fmt.Errorf("larger than %d bytes", maxPreviousBytes)
+		return nil, fmt.Errorf("%w: larger than %d bytes", errInvalidPreviousFile, maxPreviousBytes)
 	}
 
 	return &previousOutput{path: path, data: data}, nil
@@ -61,11 +61,11 @@ func readPreviousOutput(ctx context.Context, path string) (*previousOutput, erro
 func checkPreviousFileInfo(info fs.FileInfo) error {
 
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("not a regular file (mode %s)", info.Mode().Type())
+		return fmt.Errorf("%w: not a regular file (mode %s)", errInvalidPreviousFile, info.Mode().Type())
 	}
 
 	if info.Size() > maxPreviousBytes {
-		return fmt.Errorf("larger than %d bytes", maxPreviousBytes)
+		return fmt.Errorf("%w: larger than %d bytes", errInvalidPreviousFile, maxPreviousBytes)
 	}
 
 	return nil
@@ -74,17 +74,22 @@ func checkPreviousFileInfo(info fs.FileInfo) error {
 // report writes how the new output compares with the previous file to
 // stderr and reports whether it changed. Lines are compared as a multiset,
 // so output whose lines only moved shows +0 -0 and is called reordered.
-func (previous *previousOutput) report(stderr io.Writer, current []byte) (changed bool) {
+func (previous *previousOutput) report(stderr io.Writer, current []byte) bool {
 
 	changed, added, removed := diffOutput(previous.data, current)
 	switch {
 	case previous.missing:
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: not found, compared as empty: +%d -%d lines\n", previous.path, added, removed)
+		//nolint:errcheck // best-effort stderr diff report
+		_, _ = fmt.Fprintf(
+			stderr, "bgpsieve: %s: not found, compared as empty: +%d -%d lines\n", previous.path, added, removed,
+		)
 
 	case changed && added == 0 && removed == 0:
+		//nolint:errcheck // best-effort stderr diff report
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +0 -0 lines, reordered\n", previous.path)
 
 	default:
+		//nolint:errcheck // best-effort stderr diff report
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +%d -%d lines\n", previous.path, added, removed)
 	}
 

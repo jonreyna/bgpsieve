@@ -15,11 +15,21 @@ import (
 )
 
 const (
-	maxHTTPNameLen         = 128
-	maxHTTPMatchLen        = 256
-	maxHTTPCustomFormatLen = 512
-	maxHTTPSourcesPerReq   = 16
-	maxHTTPSourceTokenLen  = 64
+	maxHTTPNameLen            = 128
+	maxHTTPMatchLen           = 256
+	maxHTTPCustomFormatLen    = 512
+	maxHTTPSourcesPerReq      = 16
+	maxHTTPSourceTokenLen     = 64
+	streamBufSize             = 32 * 1024
+	maxAdminLogLevelBodyBytes = 4096
+
+	fieldBody        = "body"
+	fieldMatch       = "match"
+	fieldMaxPrefixes = "max_prefixes"
+	fieldStatus      = "status"
+	labelUnknown     = "unknown"
+	sourceTypeNone   = "none"
+	reasonByteRange  = "must be 0..255"
 )
 
 var (
@@ -32,13 +42,22 @@ var (
 	// ErrLimitExceeded indicates a configured request safety limit was exceeded.
 	ErrLimitExceeded = errors.New("limit exceeded")
 
+	errUnexpectedResponse = errors.New("unexpected response")
+	errUnexpectedEntries  = errors.New("unexpected entries")
+	errUnexpectedValue    = errors.New("unexpected value")
+	errInvalidVRPURL      = errors.New("invalid vrp url")
+	errUnexpectedStatus   = errors.New("unexpected status")
+
 	safeIRRdTokenRe = regexp.MustCompile(`^[A-Za-z0-9.:/_^+-]+$`)
 	safeHTTPNameRe  = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
 )
 
-func resolveAllowlistedBackend(backends map[string]string, defaultBackend, requested string) (name, addr string, err error) {
+func resolveAllowlistedBackend(
+	backends map[string]string,
+	defaultBackend, requested string,
+) (string, string, error) {
 
-	name = strings.TrimSpace(requested)
+	name := strings.TrimSpace(requested)
 	if name == "" {
 		name = defaultBackend
 	}
@@ -117,14 +136,14 @@ func validateSafeHTTPMatch(match string) error {
 
 	if len(match) > maxHTTPMatchLen {
 		return &bgpsieve.ErrorValidation{
-			Field:  "match",
+			Field:  fieldMatch,
 			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPMatchLen),
 		}
 	}
 
 	if strings.Contains(match, "/*") || strings.Contains(match, "*/") || strings.ContainsRune(match, '#') {
 		return &bgpsieve.ErrorValidation{
-			Field:  "match",
+			Field:  fieldMatch,
 			Reason: "contains disallowed comment characters",
 		}
 	}
@@ -132,7 +151,7 @@ func validateSafeHTTPMatch(match string) error {
 	for _, r := range match {
 		if r < 0x20 || r >= 0x7f || r == '{' || r == '}' || r == ';' {
 			return &bgpsieve.ErrorValidation{
-				Field:  "match",
+				Field:  fieldMatch,
 				Reason: "contains disallowed control or configuration-delimiter characters",
 			}
 		}
@@ -195,7 +214,10 @@ func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 		if origin != "" && slices.Contains(allowedOrigins, origin) {
 			writer.Header().Set("Access-Control-Allow-Origin", origin)
 			writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			writer.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Cache-Control, Content-Type, If-None-Match, traceparent, tracestate")
+			writer.Header().Set(
+				"Access-Control-Allow-Headers",
+				"Accept, Authorization, Cache-Control, Content-Type, If-None-Match, traceparent, tracestate",
+			)
 			writer.Header().Set("Access-Control-Expose-Headers", "ETag, Warning, X-Cache")
 			if request.Method == http.MethodOptions {
 				writer.WriteHeader(http.StatusNoContent)

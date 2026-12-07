@@ -83,7 +83,13 @@ func CompileCustom(pattern string) (*Custom, error) {
 	}, nil
 }
 
-func parsePercentSpecifier(pattern string, spec byte, lit *strings.Builder, tokens *[]customToken, flushLit func()) error {
+func parsePercentSpecifier(
+	pattern string,
+	spec byte,
+	lit *strings.Builder,
+	tokens *[]customToken,
+	flushLit func(),
+) error {
 
 	switch spec {
 	case '%':

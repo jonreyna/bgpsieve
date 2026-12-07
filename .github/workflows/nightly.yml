@@ -28,7 +28,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       - name: Build reference C bgpq3
         run: ./scripts/build-c-bgpq3.sh .cache/bin/bgpq3
@@ -43,10 +43,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       # Scans the binary in the newest published image against today's
       # advisories, so a vulnerability disclosed after the image was built
@@ -63,12 +66,7 @@ jobs:
           done
 
       - name: Run govulncheck on the image binaries
-        run: |
-          set -euo pipefail
-          for binary in bgpsieved-amd64 bgpsieved-arm64; do
-            go version "${binary}"
-            go run golang.org/x/vuln/cmd/govulncheck@latest -mode binary "${binary}"
-          done
+        run: ./.githooks/pre-commit --vuln-binary bgpsieved-amd64 bgpsieved-arm64
 
   # Lists every fuzz target so extended-fuzz can run each one in its own job.
   # Running them one after another in a single job outgrew its 90-minute
@@ -86,7 +84,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       - name: List fuzz targets
         id: list
@@ -127,7 +125,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       - name: Run fuzzing
         env:

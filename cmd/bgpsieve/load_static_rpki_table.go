@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,10 +15,12 @@ import (
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
+const vrpHTTPTimeout = 60 * time.Second
+
 func loadStaticRPKITable(ctx context.Context, record *rpkiCLIConfig) (*rpki.Table, error) {
 
 	if record == nil || record.vrpsSource == "" {
-		return nil, errors.New("rpki: VRP source path or URL is required")
+		return nil, fmt.Errorf("%w: rpki VRP source path or URL is required", errInvalidVRPSource)
 	}
 
 	opts := &rpki.LoadOptions{
@@ -46,41 +47,50 @@ func loadStaticRPKITable(ctx context.Context, record *rpkiCLIConfig) (*rpki.Tabl
 	return applyOptionalSLURM(ctx, tbl, record)
 }
 
-func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
+func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (*rpki.Table, error) {
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("invalid --rpki-vrps URL %q", rawURL)
+		return nil, fmt.Errorf("%w: invalid --rpki-vrps URL %q", errInvalidVRPSource, rawURL)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody) //nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
+	//nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --rpki-vrps URL %q: %w", rawURL, err)
 	}
 
 	req.Header.Set("User-Agent", "bgpsieve/"+version)
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{Timeout: vrpHTTPTimeout}
 
-	resp, err := client.Do(req) //nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
+	//nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch VRP URL %q: %w", rawURL, err)
 	}
 
-	defer func() {
-		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("close VRP URL response %q: %w", rawURL, closeErr)
-		}
-	}()
-
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch VRP URL %q: unexpected HTTP status %d", rawURL, resp.StatusCode)
+		_ = resp.Body.Close() //nolint:errcheck,gosec // G104: returning HTTP status error
+		return nil, fmt.Errorf(
+			"fetch VRP URL %q (%w): unexpected HTTP status %d", rawURL, errUnexpectedStatus, resp.StatusCode,
+		)
 	}
 
 	if lastModified, parseErr := http.ParseTime(resp.Header.Get("Last-Modified")); parseErr == nil {
 		opts.FallbackTimestamp = lastModified
 	}
 
-	return rpki.LoadJSON(resp.Body, opts)
+	table, loadErr := rpki.LoadJSON(resp.Body, opts)
+	closeErr := resp.Body.Close()
+	if loadErr != nil {
+		return nil, loadErr
+	}
+
+	if closeErr != nil {
+		return nil, fmt.Errorf("close VRP URL response %q: %w", rawURL, closeErr)
+	}
+
+	return table, nil
 }
 
 func applyOptionalSLURM(ctx context.Context, tbl *rpki.Table, record *rpkiCLIConfig) (*rpki.Table, error) {
@@ -109,9 +119,13 @@ func newIRRdRPKIGenerator(
 	querier irrd.Querier,
 	record *rpkiCLIConfig,
 	stderr io.Writer,
-) bgpsieve.Generator {
+) bgpsieve.GeneratorFunc {
 
-	return bgpsieve.GeneratorFunc(func(ctx context.Context, req *bgpsieve.Request, writer io.Writer) (*bgpsieve.Result, error) {
+	return bgpsieve.GeneratorFunc(func(
+		ctx context.Context,
+		req *bgpsieve.Request,
+		writer io.Writer,
+	) (*bgpsieve.Result, error) {
 
 		raw, err := exp.Expand(ctx, req.ExpandRequest())
 		if err != nil {

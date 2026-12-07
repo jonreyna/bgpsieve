@@ -189,7 +189,7 @@ func readLineBounded(br *bufio.Reader) (string, error) {
 			continue
 		}
 
-		return "", err
+		return "", fmt.Errorf("read reply line: %w", err)
 	}
 }
 
@@ -247,14 +247,17 @@ func readAResponse(reader *bufio.Reader, lenStr string, maxPayloadBytes int) (Re
 	}
 
 	if declaredLen > int64(maxPayloadBytes) {
-		return Response{}, fmt.Errorf("%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, declaredLen, maxPayloadBytes)
+		return Response{}, fmt.Errorf(
+			"%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, declaredLen, maxPayloadBytes,
+		)
 	}
 
 	payloadLen := int(declaredLen)
 	var payload []byte
 	if payloadLen > 0 {
+		const maxInitialPayloadGrow = 64 * 1024
 		var buf bytes.Buffer
-		buf.Grow(min(payloadLen, 64*1024))
+		buf.Grow(min(payloadLen, maxInitialPayloadGrow))
 		if _, err = io.CopyN(&buf, reader, declaredLen); err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF

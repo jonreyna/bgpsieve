@@ -17,9 +17,9 @@ type requestTelemetry struct {
 func withRequestTelemetry(ctx context.Context) (context.Context, *requestTelemetry) {
 
 	tel := &requestTelemetry{
-		vendor:      "unknown",
-		generation:  "unknown",
-		cacheStatus: "MISS",
+		vendor:      labelUnknown,
+		generation:  labelUnknown,
+		cacheStatus: string(CacheStatusMiss),
 	}
 
 	return context.WithValue(ctx, telemetryKeyType{}, tel), tel

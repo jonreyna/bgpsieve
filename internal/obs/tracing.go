@@ -25,16 +25,6 @@ type Tracing struct {
 	shutdown func(context.Context) error
 }
 
-// Shutdown flushes pending spans and shuts down the underlying trace provider.
-func (tracing *Tracing) Shutdown(ctx context.Context) error {
-
-	if tracing == nil || tracing.shutdown == nil {
-		return nil
-	}
-
-	return tracing.shutdown(ctx)
-}
-
 // NewTracing initializes an OpenTelemetry [Tracing] provider backed by
 // OTLP/HTTP when an endpoint is configured, or a zero-overhead noop provider
 // when unconfigured. It also configures global W3C TraceContext + Baggage
@@ -76,6 +66,16 @@ func NewTracing(ctx context.Context, config *OTelConfig) (*Tracing, error) {
 		TracerProvider: provider,
 		shutdown:       provider.Shutdown,
 	}, nil
+}
+
+// Shutdown flushes pending spans and shuts down the underlying trace provider.
+func (tracing *Tracing) Shutdown(ctx context.Context) error {
+
+	if tracing == nil || tracing.shutdown == nil {
+		return nil
+	}
+
+	return tracing.shutdown(ctx)
 }
 
 func buildOTelResource(ctx context.Context, explicitServiceName, serviceVersion string) *resource.Resource {

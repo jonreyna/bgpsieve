@@ -61,7 +61,7 @@ func (limiter *IPRateLimit) AllowN(ip string, noCache bool, n int) bool {
 // hold n tokens again, which callers report to clients as Retry-After. A
 // request larger than a bucket's burst can never be allowed, so it reports a
 // full minute, the time any bucket takes to refill completely.
-func (limiter *IPRateLimit) TakeN(addr string, noCache bool, count int) (wait time.Duration, ok bool) {
+func (limiter *IPRateLimit) TakeN(addr string, noCache bool, count int) (time.Duration, bool) {
 
 	if limiter == nil || (limiter.stdRPM <= 0 && (!noCache || limiter.noCacheRPM <= 0)) {
 		return 0, true
@@ -84,7 +84,7 @@ func (limiter *IPRateLimit) TakeN(addr string, noCache bool, count int) (wait ti
 		ncRes = second.noCache.ReserveN(now, count)
 	}
 
-	wait = max(reservationWait(stdRes, now), reservationWait(ncRes, now))
+	wait := max(reservationWait(stdRes, now), reservationWait(ncRes, now))
 	if wait == 0 {
 		return 0, true
 	}
@@ -152,13 +152,15 @@ func (limiter *IPRateLimit) getOrCreate(addr string) *ipBucket {
 		limiter.order.Remove(oldest)
 	}
 
+	const secondsPerMinute = 60.0
+
 	second := &ipBucket{ip: addr}
 	if limiter.stdRPM > 0 {
-		second.std = rate.NewLimiter(rate.Limit(float64(limiter.stdRPM)/60.0), max(limiter.stdRPM, 1))
+		second.std = rate.NewLimiter(rate.Limit(float64(limiter.stdRPM)/secondsPerMinute), max(limiter.stdRPM, 1))
 	}
 
 	if limiter.noCacheRPM > 0 {
-		second.noCache = rate.NewLimiter(rate.Limit(float64(limiter.noCacheRPM)/60.0), max(limiter.noCacheRPM, 1))
+		second.noCache = rate.NewLimiter(rate.Limit(float64(limiter.noCacheRPM)/secondsPerMinute), max(limiter.noCacheRPM, 1))
 	}
 
 	elem := limiter.order.PushFront(second)
@@ -168,8 +170,10 @@ func (limiter *IPRateLimit) getOrCreate(addr string) *ipBucket {
 
 func normalizeRateLimitKey(clientIP string) string {
 
+	const ipv6RateLimitPrefixBits = 64
+
 	if clientIP == "" {
-		return "unknown"
+		return labelUnknown
 	}
 
 	addr, err := netip.ParseAddr(clientIP)
@@ -179,7 +183,7 @@ func normalizeRateLimitKey(clientIP string) string {
 
 	addr = addr.Unmap()
 	if addr.Is6() {
-		return netip.PrefixFrom(addr, 64).Masked().String()
+		return netip.PrefixFrom(addr, ipv6RateLimitPrefixBits).Masked().String()
 	}
 
 	return addr.String()

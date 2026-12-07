@@ -120,16 +120,13 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		// 10.0.1.0/24 + all 4 /26s under it (creates son [26,26] on /24)
 		// Under glue /23 -> merges exact /24s AND merges their matching sons!
 		tracker := IPv4Tree()
-		input1 := []netip.Prefix{
-			mustPrefix(t, "10.0.0.0/24"),
-			mustPrefix(t, "10.0.1.0/24"),
-		}
-
 		subs, err := ExpandRange("10.0.0.0/23^26", ParseOptions{}, 0, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
 
+		input1 := make([]netip.Prefix, 0, 2+len(subs))
+		input1 = append(input1, mustPrefix(t, "10.0.0.0/24"), mustPrefix(t, "10.0.1.0/24"))
 		input1 = append(input1, subs...)
 		for _, p := range input1 {
 			tracker.Insert(p)
@@ -205,10 +202,10 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 
 		// Branch 2c + son.son: active /22 + all 4 /24s + all 16 /26s (no /23s, no /25s).
 		tr2c := IPv4Tree()
-		var in2c []netip.Prefix
-		in2c = append(in2c, mustPrefix(t, "10.0.0.0/22"))
 		p24, _ := ExpandRange("10.0.0.0/22^24", ParseOptions{}, 0, 100)
 		p26, _ := ExpandRange("10.0.0.0/22^26", ParseOptions{}, 0, 100)
+		in2c := make([]netip.Prefix, 0, 1+len(p24)+len(p26))
+		in2c = append(in2c, mustPrefix(t, "10.0.0.0/22"))
 		in2c = append(in2c, p24...)
 		in2c = append(in2c, p26...)
 		for _, p := range in2c {

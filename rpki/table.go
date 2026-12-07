@@ -17,6 +17,17 @@ type Table struct {
 	meta  Metadata
 }
 
+// maxClockSkew is how far in the future a dataset's timestamp may lie before
+// [Table.CheckFreshness] stops trusting it.
+const maxClockSkew = 5 * time.Minute
+
+const (
+	bitsPerByte      = 8
+	byteHighBitIndex = 7
+	ipv4MaxBits      = 32
+	ipv6MaxBits      = 128
+)
+
 // NewTable constructs an immutable [Table] from vrps and optional meta.
 // Malformed VRPs are skipped and added to meta.Malformed; duplicate VRPs are
 // deduplicated and stored in deterministic canonical order.
@@ -57,34 +68,6 @@ func NewTable(vrps []VRP, meta *Metadata) *Table {
 	return table
 }
 
-func (table *Table) insert(value VRP) {
-
-	var root **trieNode
-	if value.Prefix.Addr().Is6() {
-		root = &table.v6
-	} else {
-		root = &table.v4
-	}
-
-	if *root == nil {
-		*root = &trieNode{}
-	}
-
-	cur := *root
-	addrBytes := value.Prefix.Addr().AsSlice()
-	bits := value.Prefix.Bits()
-	for i := range bits {
-		bit := (addrBytes[i/8] >> (7 - uint(i%8))) & 1
-		if cur.child[bit] == nil {
-			cur.child[bit] = &trieNode{}
-		}
-
-		cur = cur.child[bit]
-	}
-
-	cur.vrps = append(cur.vrps, value)
-}
-
 // Validate evaluates the (prefix, origin) pair under RFC 6811.
 // AS0 VRPs (ASN == 0) cover prefixes and never validate any route.
 // A nil Table returns [NotFound].
@@ -121,7 +104,7 @@ func (table *Table) Validate(prefix netip.Prefix, origin uint32) State {
 			break
 		}
 
-		bit := (addrBytes[depth/8] >> (7 - uint(depth%8))) & 1
+		bit := (addrBytes[depth/bitsPerByte] >> (byteHighBitIndex - uint(depth%bitsPerByte))) & 1
 		cur = cur.child[bit]
 	}
 
@@ -172,7 +155,7 @@ func (table *Table) ValidateDetail(prefix netip.Prefix, origin uint32) Validatio
 			break
 		}
 
-		bit := (addrBytes[depth/8] >> (7 - uint(depth%8))) & 1
+		bit := (addrBytes[depth/bitsPerByte] >> (byteHighBitIndex - uint(depth%bitsPerByte))) & 1
 		cur = cur.child[bit]
 	}
 
@@ -195,10 +178,6 @@ func (table *Table) ValidateDetail(prefix netip.Prefix, origin uint32) Validatio
 	}
 }
 
-// maxClockSkew is how far in the future a dataset's timestamp may lie before
-// [Table.CheckFreshness] stops trusting it.
-const maxClockSkew = 5 * time.Minute
-
 // CheckFreshness verifies that the dataset's effective timestamp (see
 // [Metadata.EffectiveTimestamp]) is within maxAge of now. It returns
 // [ErrStaleData] when the dataset is older, when its timestamp is more than
@@ -217,7 +196,10 @@ func (table *Table) CheckFreshness(now time.Time, maxAge time.Duration) error {
 		return fmt.Errorf("%w: VRP dataset has no export or modification time, so its age is unknown", ErrStaleData)
 
 	case age < -maxClockSkew:
-		return fmt.Errorf("%w: VRP dataset time %s is %s in the future", ErrStaleData, timestamp.Format(time.RFC3339), (-age).Round(time.Second))
+		return fmt.Errorf(
+			"%w: VRP dataset time %s is %s in the future",
+			ErrStaleData, timestamp.Format(time.RFC3339), (-age).Round(time.Second),
+		)
 
 	case age > maxAge:
 		return fmt.Errorf("%w: VRP dataset age %s exceeds max-age %s", ErrStaleData, age.Round(time.Second), maxAge)
@@ -283,10 +265,10 @@ func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 	}
 
 	prefix = prefix.Masked()
-	familyMax := uint8(32)
+	familyMax := uint8(ipv4MaxBits)
 	var cur *trieNode
 	if prefix.Addr().Is6() {
-		familyMax = 128
+		familyMax = ipv6MaxBits
 		if table != nil {
 			cur = table.v6
 		}
@@ -312,7 +294,7 @@ func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 			break
 		}
 
-		bit := (addrBytes[depth/8] >> (7 - uint(depth%8))) & 1
+		bit := (addrBytes[depth/bitsPerByte] >> (byteHighBitIndex - uint(depth%bitsPerByte))) & 1
 		cur = cur.child[bit]
 	}
 
@@ -326,6 +308,34 @@ func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 	default:
 		return shortestVRPDepth(cur, pLen, familyMax) - 1
 	}
+}
+
+func (table *Table) insert(value VRP) {
+
+	var root **trieNode
+	if value.Prefix.Addr().Is6() {
+		root = &table.v6
+	} else {
+		root = &table.v4
+	}
+
+	if *root == nil {
+		*root = &trieNode{}
+	}
+
+	cur := *root
+	addrBytes := value.Prefix.Addr().AsSlice()
+	bits := value.Prefix.Bits()
+	for i := range bits {
+		bit := (addrBytes[i/bitsPerByte] >> (byteHighBitIndex - uint(i%bitsPerByte))) & 1
+		if cur.child[bit] == nil {
+			cur.child[bit] = &trieNode{}
+		}
+
+		cur = cur.child[bit]
+	}
+
+	cur.vrps = append(cur.vrps, value)
 }
 
 // shortestVRPDepth returns the depth of the shallowest VRP below n, which sits

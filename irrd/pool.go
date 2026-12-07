@@ -103,19 +103,6 @@ func (pool *Pool) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response
 	return nil, context.Canceled
 }
 
-func isRetryableStaleConnErr(err error) bool {
-
-	return err != nil &&
-		!errors.Is(err, io.ErrUnexpectedEOF) &&
-		!errors.Is(err, context.Canceled) &&
-		!errors.Is(err, context.DeadlineExceeded) &&
-		!errors.Is(err, ErrInvalidSource) &&
-		!errors.Is(err, ErrInvalidCommand) &&
-		!errors.Is(err, ErrExcludeUnsupported) &&
-		!errors.Is(err, ErrPayloadTooLarge) &&
-		!errors.Is(err, ErrMalformedReply)
-}
-
 // Close closes every idle connection in p cleanly (sending !q\n) and prevents
 // future checkouts. Active connections are closed when returned.
 func (pool *Pool) Close() error {
@@ -151,7 +138,23 @@ func (pool *Pool) Close() error {
 	return firstErr
 }
 
-func (pool *Pool) acquire(ctx context.Context, key poolKey, backend string, rawSources []string) (pc *pooledConn, reused bool, err error) {
+// String returns a concise diagnostic summary of the pool state.
+func (pool *Pool) String() string {
+
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	return fmt.Sprintf(
+		"irrd.Pool(active=%d, idle=%d, buckets=%d)",
+		pool.activeConns, pool.idleLRU.Len(), len(pool.buckets),
+	)
+}
+
+func (pool *Pool) acquire(
+	ctx context.Context,
+	key poolKey,
+	backend string,
+	rawSources []string,
+) (*pooledConn, bool, error) {
 
 	for {
 		cand, evicted, needDial, waitCh, acqErr := pool.tryAcquireLocked(key, backend)
@@ -179,7 +182,10 @@ func (pool *Pool) acquire(ctx context.Context, key poolKey, backend string, rawS
 	}
 }
 
-func (pool *Pool) tryAcquireLocked(key poolKey, backend string) (pc *pooledConn, evicted []evictedConn, needDial bool, waitCh <-chan struct{}, err error) {
+func (pool *Pool) tryAcquireLocked(
+	key poolKey,
+	backend string,
+) (*pooledConn, []evictedConn, bool, <-chan struct{}, error) {
 
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
@@ -188,6 +194,7 @@ func (pool *Pool) tryAcquireLocked(key poolKey, backend string) (pc *pooledConn,
 		return nil, nil, false, nil, ErrPoolClosed
 	}
 
+	var evicted []evictedConn
 	now := time.Now()
 
 	// 1. Try reusing an existing idle connection from the matching bucket.
@@ -258,7 +265,12 @@ func (pool *Pool) tryAcquireLocked(key poolKey, backend string) (pc *pooledConn,
 	return nil, evicted, false, pool.notify, nil
 }
 
-func (pool *Pool) dialReserved(ctx context.Context, key poolKey, backend string, rawSources []string) (*pooledConn, error) {
+func (pool *Pool) dialReserved(
+	ctx context.Context,
+	key poolKey,
+	backend string,
+	rawSources []string,
+) (*pooledConn, error) {
 
 	opts := []ClientOption{
 		WithDialTimeout(pool.cfg.DialTimeout),
@@ -320,10 +332,12 @@ func (pool *Pool) release(pooled *pooledConn) {
 	counts := pool.countsFor(pooled.backend)
 	counts.active--
 
+	const evictReasonClosed = "closed"
+
 	var evictReason string
 	switch {
 	case pool.closed:
-		evictReason = "closed"
+		evictReason = evictReasonClosed
 
 	case pool.isLifetimeExpiredLocked(pooled, now):
 		evictReason = "ttl"
@@ -338,7 +352,7 @@ func (pool *Pool) release(pooled *pooledConn) {
 		pool.mu.Unlock()
 
 		closeQuietly(pooled.client)
-		if pool.cfg.OnEvict != nil && evictReason != "closed" {
+		if pool.cfg.OnEvict != nil && evictReason != evictReasonClosed {
 			pool.cfg.OnEvict(pooled.backend, evictReason)
 		}
 
@@ -451,9 +465,15 @@ func (pool *Pool) signalWaitersLocked() {
 	pool.notify = make(chan struct{})
 }
 
-// String returns a concise diagnostic summary of the pool state.
-func (pool *Pool) String() string {
-	pool.mu.Lock()
-	defer pool.mu.Unlock()
-	return fmt.Sprintf("irrd.Pool(active=%d, idle=%d, buckets=%d)", pool.activeConns, pool.idleLRU.Len(), len(pool.buckets))
+func isRetryableStaleConnErr(err error) bool {
+
+	return err != nil &&
+		!errors.Is(err, io.ErrUnexpectedEOF) &&
+		!errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) &&
+		!errors.Is(err, ErrInvalidSource) &&
+		!errors.Is(err, ErrInvalidCommand) &&
+		!errors.Is(err, ErrExcludeUnsupported) &&
+		!errors.Is(err, ErrPayloadTooLarge) &&
+		!errors.Is(err, ErrMalformedReply)
 }

@@ -13,6 +13,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  GOFLAGS: -mod=readonly
+
 jobs:
   lint:
     name: Lint & Static Analysis
@@ -24,7 +27,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       # The pre-commit hook pins golangci-lint and refuses binary files; --all
       # checks every tracked file for binaries instead of the staged ones.
@@ -45,29 +48,31 @@ jobs:
         run: ./scripts/verify-reproducible.sh
 
   test:
-    name: Test (Go ${{ matrix.go }})
+    name: Test
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        go: ["1.26", "stable"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Go ${{ matrix.go }}
+      - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.go }}
+          go-version-file: go.mod
+
+      - name: Verify module files
+        run: |
+          set -euo pipefail
+          go mod tidy -diff
+          go mod verify
 
       - name: Vet
         run: go vet ./...
 
       - name: Unit tests (race)
-        run: go test -race -count=3 -coverprofile=coverage.out ./...
+        run: go test -race -shuffle=on -count=3 -coverprofile=coverage.out ./...
 
       - name: Integration tests (hermetic)
-        run: go test -tags=integration -race ./...
+        run: go test -tags=integration -race -shuffle=on ./...
 
   security:
     name: Vulnerability Check
@@ -76,25 +81,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # govulncheck checks the standard library of the Go it runs under, so
-      # scan with both: Go 1.26, the oldest go.mod supports and what library
-      # users may build with, and stable, which builds the container image
-      # (keep the Dockerfile on the newest Go) and releases.
-      - name: Set up Go 1.26
+      - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
 
-      - name: Run govulncheck (Go 1.26)
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
-      - name: Set up Go stable
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-
-      - name: Run govulncheck (Go stable)
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Run govulncheck
+        run: ./.githooks/pre-commit --vuln
 
   c-oracle:
     name: Reference C bgpq3 & Oracle Diff
@@ -106,7 +99,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       - name: Build reference C bgpq3 and bgpq4 oracles
         run: |
@@ -126,7 +119,7 @@ jobs:
             BGPQ3_BIN="${PWD}/.cache/bin/bgpq3" \
             BGPQ4_BIN="${PWD}/.cache/bin/bgpq4" \
             BGPQ4_112_BIN="${PWD}/.cache/bin/bgpq4-1.12" \
-              go test -race -v ./internal/oracle/...
+              go test -race -shuffle=on -v ./internal/oracle/...
           else
             echo "internal/oracle not yet implemented; reference C builds verified."
           fi
@@ -141,7 +134,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       - name: Run 10s smoke fuzz on all fuzz targets
         run: |

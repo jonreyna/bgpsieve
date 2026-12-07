@@ -108,9 +108,9 @@ func writeNokiaPrefixEntry(writer *writeState, entry radix.Entry) {
 
 func writeNokiaIPPrefixList(writer *writeState, res *Result, options *Options) {
 
-	afProto := "ip"
+	afProto := protoIPv4
 	if options.IPv6 {
-		afProto = "ipv6"
+		afProto = protoIPv6
 	}
 
 	writer.writeString("configure filter match-list\n")
@@ -142,10 +142,21 @@ func writeNokiaASPath(writer *writeState, res *Result, options *Options) {
 	writer.printf("as-path-group %q\n", options.Name)
 
 	width := effectiveASWidth(options, nokiaDefaultASPathWidth)
-	lineNo := 1
+	writeNokiaASPathEntries(writer, res, options, width, false)
 
+	writer.writeString("exit\ncommit\n")
+}
+
+func writeNokiaASPathEntries(writer *writeState, res *Result, options *Options, width int, mdSyntax bool) {
+
+	lineNo := 1
 	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
-		writer.printf("  entry %d expression \"%d+\"\n", lineNo, options.ASNumber)
+		if mdSyntax {
+			writer.printf("  entry %d {\n    expression \"%d+\"\n  }\n", lineNo, options.ASNumber)
+		} else {
+			writer.printf("  entry %d expression \"%d+\"\n", lineNo, options.ASNumber)
+		}
+
 		lineNo++
 	}
 
@@ -155,19 +166,25 @@ func writeNokiaASPath(writer *writeState, res *Result, options *Options) {
 	}
 
 	lineCount := 0
-	for a := range res.ASNs.All() {
-		if options.ASNumber != 0 && a == options.ASNumber {
+	for asnVal := range res.ASNs.All() {
+		if options.ASNumber != 0 && asnVal == options.ASNumber {
 			continue
 		}
 
-		writeNokiaASPathToken(writer, exprPrefix, uint64(a), &lineCount, &lineNo, width)
+		if mdSyntax {
+			writeNokiaMDASPathToken(writer, exprPrefix, uint64(asnVal), &lineCount, &lineNo, width)
+		} else {
+			writeNokiaASPathToken(writer, exprPrefix, uint64(asnVal), &lineCount, &lineNo, width)
+		}
 	}
 
 	if lineCount > 0 {
-		writer.writeString("]\"\n")
+		if mdSyntax {
+			writer.writeString("]\"\n  }\n")
+		} else {
+			writer.writeString("]\"\n")
+		}
 	}
-
-	writer.writeString("exit\ncommit\n")
 }
 
 func writeNokiaOASPath(writer *writeState, res *Result, options *Options) {

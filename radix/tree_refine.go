@@ -40,15 +40,16 @@ func (tree *Tree) RefineLowCapped(minLen uint8, limit func(netip.Prefix) uint8) 
 		return
 	}
 
-	maxBits := uint8(32)
+	maxBits := uint8(ipv4Bits)
 	if tree.ipv6 {
-		maxBits = 128
+		maxBits = ipv6Bits
 	}
 
 	refineCap{maxLen: maxBits, limit: limit}.refineLowNode(tree.root, minLen)
 }
 
 var (
+	//nolint:gochecknoglobals // immutable IANA IPv4 bogon prefix table
 	ipv4Bogons = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),       // RFC 1122 "this network"
 		netip.MustParsePrefix("10.0.0.0/8"),      // RFC 1918 private
@@ -66,6 +67,7 @@ var (
 		netip.MustParsePrefix("240.0.0.0/4"),     // RFC 1112 reserved & broadcast
 	}
 
+	//nolint:gochecknoglobals // immutable IANA IPv6 bogon prefix table
 	ipv6Bogons = []netip.Prefix{
 		netip.MustParsePrefix("::/8"),           // RFC 4291 unspecified, loopback, IPv4-mapped
 		netip.MustParsePrefix("64:ff9b::/96"),   // RFC 6052 well-known NAT64

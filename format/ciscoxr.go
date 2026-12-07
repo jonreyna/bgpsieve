@@ -177,7 +177,14 @@ func writeCiscoXROASPath(writer *writeState, res *Result, options *Options) {
 	writer.writeString("\nend-set\n")
 }
 
-func writeCiscoXRASPathToken(writer *writeState, linePrefix string, asnNumber uint64, comma *bool, lineCount *int, width int) {
+func writeCiscoXRASPathToken(
+	writer *writeState,
+	linePrefix string,
+	asnNumber uint64,
+	comma *bool,
+	lineCount *int,
+	width int,
+) {
 
 	if *lineCount == 0 {
 		if *comma {

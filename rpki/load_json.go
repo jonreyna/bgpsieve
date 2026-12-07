@@ -139,10 +139,12 @@ func decodeROAEntry(entry rawROAEntry) (VRP, bool) {
 	return value.Normalize()
 }
 
+const jsonNull = "null"
+
 func parseFlexibleASN(raw json.RawMessage) (uint32, bool) {
 
 	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
+	if trimmed == "" || trimmed == jsonNull {
 		return 0, false
 	}
 
@@ -200,7 +202,7 @@ func parseDocumentTimestamp(meta *rawVRPMetadata) time.Time {
 	}
 
 	raw := strings.TrimSpace(string(meta.Generated))
-	if raw == "" || raw == "null" {
+	if raw == "" || raw == jsonNull {
 		return time.Time{}
 	}
 

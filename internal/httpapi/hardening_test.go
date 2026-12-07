@@ -488,8 +488,8 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		cfExt := httpapi.NewClientIPPolicy("CF-Connecting-IP", []string{"10.42.0.0/16"})
 		rDup := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 		rDup.RemoteAddr = "10.42.1.5:12345"
-		rDup.Header.Add("CF-Connecting-IP", "1.2.3.4")
-		rDup.Header.Add("CF-Connecting-IP", "5.6.7.8")
+		rDup.Header.Add("Cf-Connecting-Ip", "1.2.3.4")
+		rDup.Header.Add("Cf-Connecting-Ip", "5.6.7.8")
 		if got := cfExt.Extract(rDup); got != "10.42.1.5" {
 			t.Fatalf("duplicate CF-Connecting-IP Extract = %q, want peer 10.42.1.5", got)
 		}
@@ -721,7 +721,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		}
 
 		if limitErrors == 0 {
-			t.Fatalf("expected at least 1 batch item to hit aggregate 16 MiB byte budget, got 0 errors")
+			t.Fatal("expected at least 1 batch item to hit aggregate 16 MiB byte budget, got 0 errors")
 		}
 
 		// 3. text/plain stream stops at 64 MiB instead of writing 65 MiB, and
