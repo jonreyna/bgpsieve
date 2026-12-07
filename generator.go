@@ -18,9 +18,9 @@ type Generator interface {
 	Generate(ctx context.Context, req *Request, w io.Writer) (*Result, error)
 }
 
-// GeneratorChain composes an outer-to-inner chain of [MiddlewareGenerator]
+// GeneratorChain composes an outer-to-inner chain of [GeneratorMiddleware]
 // decorators into a single middleware.
-func GeneratorChain(outer MiddlewareGenerator, others ...MiddlewareGenerator) MiddlewareGenerator {
+func GeneratorChain(outer GeneratorMiddleware, others ...GeneratorMiddleware) GeneratorMiddleware {
 
 	return func(next Generator) Generator {
 		for _, mw := range slices.Backward(others) {
@@ -31,10 +31,10 @@ func GeneratorChain(outer MiddlewareGenerator, others ...MiddlewareGenerator) Mi
 	}
 }
 
-// NewGenerator composes exp, xform, and rend into an end-to-end [Generator].
+// NewGenerator composes exp, xform, and rend into an end-to-end [GeneratorFunc].
 // When xform is nil, [DefaultTransformer] is used; when reg is nil,
 // [format.DefaultRegistry] is used for request validation and default rendering.
-func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Registry) Generator {
+func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Registry) GeneratorFunc {
 
 	if reg == nil {
 		reg = format.DefaultRegistry()

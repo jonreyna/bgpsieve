@@ -9,9 +9,9 @@ import (
 	"github.com/jonreyna/bgpsieve/irrd"
 )
 
-// MiddlewareExpanderLog emits completed-action Debug logs for IRR expansions
+// ExpanderMiddlewareLog emits completed-action Debug logs for IRR expansions
 // (and Error logs on failure) without duplicating the Endpoint-level Info log.
-func MiddlewareExpanderLog(logger *slog.Logger) bgpsieve.MiddlewareExpander {
+func ExpanderMiddlewareLog(logger *slog.Logger) bgpsieve.ExpanderMiddleware {
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
 		if logger == nil {
@@ -66,9 +66,9 @@ func MiddlewareExpanderLog(logger *slog.Logger) bgpsieve.MiddlewareExpander {
 	}
 }
 
-// MiddlewareQuerierLog emits completed-action Debug logs for upstream IRRd
+// QuerierMiddlewareLog emits completed-action Debug logs for upstream IRRd
 // wire batches and Warn logs on transport or protocol errors.
-func MiddlewareQuerierLog(logger *slog.Logger) irrd.MiddlewareQuerier {
+func QuerierMiddlewareLog(logger *slog.Logger) irrd.QuerierMiddleware {
 
 	return func(next irrd.Querier) irrd.Querier {
 		if logger == nil {

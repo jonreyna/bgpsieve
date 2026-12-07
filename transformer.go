@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/jonreyna/bgpsieve/asn"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/radix"
 	"github.com/jonreyna/bgpsieve/rpki"
 )
@@ -20,9 +20,9 @@ type Transformer interface {
 	Transform(ctx context.Context, raw *RawResult, opts *TransformOptions) (*Result, error)
 }
 
-// TransformerChain composes an outer-to-inner chain of [MiddlewareTransformer]
+// TransformerChain composes an outer-to-inner chain of [TransformerMiddleware]
 // decorators into a single middleware.
-func TransformerChain(outer MiddlewareTransformer, others ...MiddlewareTransformer) MiddlewareTransformer {
+func TransformerChain(outer TransformerMiddleware, others ...TransformerMiddleware) TransformerMiddleware {
 
 	return func(next Transformer) Transformer {
 		for _, mw := range slices.Backward(others) {
@@ -33,10 +33,10 @@ func TransformerChain(outer MiddlewareTransformer, others ...MiddlewareTransform
 	}
 }
 
-// DefaultTransformer returns the standard stateless [Transformer].
+// DefaultTransformer returns the standard stateless [TransformerFunc].
 // It deep-clones raw's trees and ASN set before mutating them so cached
 // [RawResult] instances remain concurrency-safe and immutable.
-func DefaultTransformer() Transformer {
+func DefaultTransformer() TransformerFunc {
 	return TransformerFunc(defaultTransform)
 }
 
@@ -154,15 +154,15 @@ func applyAggregation(v4, v6 *radix.Tree, aggregate, hyper bool) {
 func validateTransformOptions(v4, v6 *radix.Tree, o *TransformOptions) error {
 
 	if o.MaxPrefixes < 0 {
-		return &ValidationError{Field: "max_prefixes", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: "max_prefixes", Reason: "must be >= 0"}
 	}
 
 	if !o.UnknownOriginPolicy.IsValid() {
-		return &ValidationError{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q", o.UnknownOriginPolicy)}
+		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q", o.UnknownOriginPolicy)}
 	}
 
 	if o.RPKIDropInvalid && o.RPKITable == nil {
-		return &ValidationError{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
+		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
 	if o.RefineLow == 0 && o.RefineHigh == 0 {
@@ -182,7 +182,7 @@ func validateTransformOptions(v4, v6 *radix.Tree, o *TransformOptions) error {
 	}
 
 	if v4 == nil && v6 == nil && o.RefineHigh > 0 && o.RefineLow > o.RefineHigh {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "refine_low",
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", o.RefineLow, o.RefineHigh),
 		}
@@ -199,14 +199,14 @@ func validateRefineBoundsForAF(af string, maxBits, refineLow, refineHigh uint8) 
 	}
 
 	if refineLow > maxBits || hi > maxBits {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "refine",
 			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", refineLow, hi, maxBits, af),
 		}
 	}
 
 	if refineLow > hi {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "refine_low",
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", refineLow, hi),
 		}
@@ -215,7 +215,7 @@ func validateRefineBoundsForAF(af string, maxBits, refineLow, refineHigh uint8) 
 	return nil
 }
 
-func stripTreeBogons(t *radix.Tree, origins *expander.OriginIndex) int {
+func stripTreeBogons(t *radix.Tree, origins *expand.OriginIndex) int {
 
 	if t == nil {
 		return 0
@@ -233,7 +233,7 @@ func stripTreeBogons(t *radix.Tree, origins *expander.OriginIndex) int {
 	return removed
 }
 
-func pruneTreeRPKI(t *radix.Tree, origins *expander.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy, stats *ExpansionStats) {
+func pruneTreeRPKI(t *radix.Tree, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy, stats *ExpansionStats) {
 
 	if t == nil || table == nil {
 		return
@@ -265,7 +265,7 @@ func pruneTreeRPKI(t *radix.Tree, origins *expander.OriginIndex, table *rpki.Tab
 	}
 }
 
-func evaluatePrefixForPruning(p netip.Prefix, origins *expander.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy) (keep, hasValid bool) {
+func evaluatePrefixForPruning(p netip.Prefix, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy) (keep, hasValid bool) {
 
 	info, found := origins.Lookup(p)
 	if !found || len(info.ASNs) == 0 {
@@ -296,7 +296,7 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expander.OriginIndex, tab
 	if len(surviving) == 0 {
 		if info.Unknown && unknownPolicy != UnknownOriginDrop {
 			origins.Delete(p)
-			origins.MarkUnknown(p, expander.OriginSourceStatic)
+			origins.MarkUnknown(p, expand.OriginSourceStatic)
 			return true, false
 		}
 
@@ -326,7 +326,7 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expander.OriginIndex, tab
 // pruning is on, so -R and -r never admit a more-specific that validation
 // would drop. An entry with an unknown origin is capped as if no origin
 // matched, since none can be validated.
-func rpkiRefineLimit(origins *expander.OriginIndex, table *rpki.Table) func(netip.Prefix) uint8 {
+func rpkiRefineLimit(origins *expand.OriginIndex, table *rpki.Table) func(netip.Prefix) uint8 {
 
 	return func(p netip.Prefix) uint8 {
 

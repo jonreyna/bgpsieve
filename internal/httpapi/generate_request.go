@@ -173,23 +173,23 @@ func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request
 		limited := io.LimitReader(r.Body, maxJSONRequestBodyBytes+1)
 		rawBody, err := io.ReadAll(limited)
 		if err != nil {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "failed to read request body"}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "failed to read request body"}
 		}
 
 		if len(rawBody) > maxJSONRequestBodyBytes {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "request body exceeds 1 MiB limit"}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "request body exceeds 1 MiB limit"}
 		}
 
 		var dto GenerateRequest
 		dec := json.NewDecoder(bytes.NewReader(rawBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&dto); err != nil {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
 		}
 
 		var trailing any
 		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "unexpected trailing data after JSON payload"}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "unexpected trailing data after JSON payload"}
 		}
 
 		return buildEndpointRequest(deps, &dto, r)
@@ -253,7 +253,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("asn"); raw != "" {
 		a, err := asn.Parse(raw)
 		if err != nil {
-			return &bgpsieve.ValidationError{Field: "as_number", Reason: fmt.Sprintf("invalid asn %q", raw)}
+			return &bgpsieve.ErrorValidation{Field: "as_number", Reason: fmt.Sprintf("invalid asn %q", raw)}
 		}
 
 		dto.ASNumber = uint32(a)
@@ -262,7 +262,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("max_prefixes"); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil {
-			return &bgpsieve.ValidationError{Field: "max_prefixes", Reason: "must be an integer"}
+			return &bgpsieve.ErrorValidation{Field: "max_prefixes", Reason: "must be an integer"}
 		}
 
 		dto.MaxPrefixes = v
@@ -271,7 +271,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("refine_low"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 8)
 		if err != nil {
-			return &bgpsieve.ValidationError{Field: "refine_low", Reason: "must be 0..255"}
+			return &bgpsieve.ErrorValidation{Field: "refine_low", Reason: "must be 0..255"}
 		}
 
 		dto.RefineLow = uint8(v)
@@ -280,7 +280,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("refine_high"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 8)
 		if err != nil {
-			return &bgpsieve.ValidationError{Field: "refine_high", Reason: "must be 0..255"}
+			return &bgpsieve.ErrorValidation{Field: "refine_high", Reason: "must be 0..255"}
 		}
 
 		dto.RefineHigh = uint8(v)
@@ -289,7 +289,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("max_length"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 8)
 		if err != nil {
-			return &bgpsieve.ValidationError{Field: "max_length", Reason: "must be 0..255"}
+			return &bgpsieve.ErrorValidation{Field: "max_length", Reason: "must be 0..255"}
 		}
 
 		dto.MaxLength = uint8(v)
@@ -298,7 +298,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	if raw := get("max_depth"); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil {
-			return &bgpsieve.ValidationError{Field: "max_depth", Reason: "must be an integer"}
+			return &bgpsieve.ErrorValidation{Field: "max_depth", Reason: "must be an integer"}
 		}
 
 		dto.MaxDepth = v
@@ -336,7 +336,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 	}
 
 	if len(dto.CustomFormat) > maxHTTPCustomFormatLen {
-		return nil, &bgpsieve.ValidationError{
+		return nil, &bgpsieve.ErrorValidation{
 			Field:  "custom_format",
 			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPCustomFormatLen),
 		}
@@ -346,7 +346,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 	if match != "" {
 		unescaped, mErr := format.UnescapeMatch(match)
 		if mErr != nil {
-			return nil, &bgpsieve.ValidationError{Field: "match", Err: mErr}
+			return nil, &bgpsieve.ErrorValidation{Field: "match", Err: mErr}
 		}
 
 		if err := validateSafeHTTPMatch(unescaped); err != nil {
@@ -428,14 +428,14 @@ func attachServerRPKITable(deps *ServerDeps, req *bgpsieve.Request) (uint64, err
 		return 0, nil
 	}
 
-	if deps.RPKIManager == nil || !deps.RPKIManager.Enabled() {
-		return 0, &bgpsieve.ValidationError{
+	if deps.RPKIStore == nil || !deps.RPKIStore.Enabled() {
+		return 0, &bgpsieve.ErrorValidation{
 			Field:  "rpki_drop_invalid",
 			Reason: "RPKI VRP dataset is not configured on this server",
 		}
 	}
 
-	tbl, rev, err := deps.RPKIManager.Table()
+	tbl, rev, err := deps.RPKIStore.Table()
 	if err != nil {
 		return 0, err
 	}
@@ -639,6 +639,6 @@ func toEntryDTO(prefix string, isAgg bool, low, hi uint8) GenerateEntryDTO {
 }
 
 func isValidationErr(err error) bool {
-	var valErr *bgpsieve.ValidationError
+	var valErr *bgpsieve.ErrorValidation
 	return errors.As(err, &valErr)
 }

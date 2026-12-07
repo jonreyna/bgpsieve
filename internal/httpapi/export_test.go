@@ -36,5 +36,5 @@ func WriteGenerateJSON(w io.Writer, env *GenerateResponse, res *bgpsieve.Result,
 	return bw.Flush()
 }
 
-// NewWriterLimited exposes newWriterLimited to the external httpapi_test package.
-func NewWriterLimited(w io.Writer, maxBytes int) io.Writer { return newWriterLimited(w, maxBytes) }
+// NewWriterLimited exposes newWriteLimit to the external httpapi_test package.
+func NewWriterLimited(w io.Writer, maxBytes int) io.Writer { return newWriteLimit(w, maxBytes) }

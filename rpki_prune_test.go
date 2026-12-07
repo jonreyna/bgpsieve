@@ -12,7 +12,7 @@ import (
 
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/asn"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
@@ -57,42 +57,42 @@ func TestTransformRPKIPruning(t *testing.T) {
 	t.Run("multi_origin_valid_invalid_notfound_and_as0", func(t *testing.T) {
 		t.Parallel()
 
-		v4 := radix.NewIPv4Tree()
-		origins := expander.NewOriginIndex()
+		v4 := radix.IPv4Tree()
+		origins := expand.NewOriginIndex()
 
 		// 192.0.2.0/24: AS100 (Valid) + AS200 (Invalid) -> stays, only AS100 remains in Result.Origins.
 		pMulti := mustTestPrefix(t, "192.0.2.0/24")
 		v4.Insert(pMulti)
-		origins.AddOrigin(pMulti, 100, expander.OriginSourceIRR)
-		origins.AddOrigin(pMulti, 200, expander.OriginSourceIRR)
+		origins.AddOrigin(pMulti, 100, expand.OriginSourceIRR)
+		origins.AddOrigin(pMulti, 200, expand.OriginSourceIRR)
 
 		// 198.51.100.0/24: AS200 (Invalid wrong ASN) -> dropped.
 		pInvalidASN := mustTestPrefix(t, "198.51.100.0/24")
 		v4.Insert(pInvalidASN)
-		origins.AddOrigin(pInvalidASN, 200, expander.OriginSourceIRR)
+		origins.AddOrigin(pInvalidASN, 200, expand.OriginSourceIRR)
 
 		// 198.51.101.0/25: AS300 (Invalid maxLength exceeded, VRP is /24 maxLen 24) -> dropped.
 		pInvalidLen := mustTestPrefix(t, "198.51.101.0/25")
 		v4.Insert(pInvalidLen)
-		origins.AddOrigin(pInvalidLen, 300, expander.OriginSourceIRR)
+		origins.AddOrigin(pInvalidLen, 300, expand.OriginSourceIRR)
 
 		// 203.0.113.0/24: AS400 (NotFound, no covering VRP) -> stays.
 		pNotFound := mustTestPrefix(t, "203.0.113.0/24")
 		v4.Insert(pNotFound)
-		origins.AddOrigin(pNotFound, 400, expander.OriginSourceIRR)
+		origins.AddOrigin(pNotFound, 400, expand.OriginSourceIRR)
 
 		// 198.18.0.0/24: AS500 covered by AS0 VRP -> dropped.
 		pAS0 := mustTestPrefix(t, "198.18.0.0/24")
 		v4.Insert(pAS0)
-		origins.AddOrigin(pAS0, 500, expander.OriginSourceIRR)
+		origins.AddOrigin(pAS0, 500, expand.OriginSourceIRR)
 
-		v6 := radix.NewIPv6Tree()
+		v6 := radix.IPv6Tree()
 		p6Valid := mustTestPrefix(t, "2001:db8:1::/48")
 		p6Invalid := mustTestPrefix(t, "2001:db8:2::/48")
 		v6.Insert(p6Valid)
 		v6.Insert(p6Invalid)
-		origins.AddOrigin(p6Valid, 100, expander.OriginSourceIRR)
-		origins.AddOrigin(p6Invalid, 999, expander.OriginSourceIRR)
+		origins.AddOrigin(p6Valid, 100, expand.OriginSourceIRR)
+		origins.AddOrigin(p6Invalid, 999, expand.OriginSourceIRR)
 
 		tbl := mustTestVRPTable([]rpki.VRP{
 			{Prefix: pMulti, MaxLength: 24, ASN: 100},
@@ -141,8 +141,8 @@ func TestTransformRPKIPruning(t *testing.T) {
 	t.Run("pruning_runs_after_bogons_and_before_refine_and_aggregate", func(t *testing.T) {
 		t.Parallel()
 
-		v4 := radix.NewIPv4Tree()
-		origins := expander.NewOriginIndex()
+		v4 := radix.IPv4Tree()
+		origins := expand.NewOriginIndex()
 
 		// Bogon 10.0.0.0/24 must be stripped by bogon pass before RPKI stats are counted.
 		pBogon := mustTestPrefix(t, "10.0.0.0/24")
@@ -156,10 +156,10 @@ func TestTransformRPKIPruning(t *testing.T) {
 			v4.Insert(p)
 		}
 
-		origins.AddOrigin(pBogon, 999, expander.OriginSourceIRR)
-		origins.AddOrigin(pValid, 100, expander.OriginSourceIRR)
-		origins.AddOrigin(pInvalidSibling, 999, expander.OriginSourceIRR)
-		origins.AddOrigin(pInvalidSuper, 999, expander.OriginSourceIRR)
+		origins.AddOrigin(pBogon, 999, expand.OriginSourceIRR)
+		origins.AddOrigin(pValid, 100, expand.OriginSourceIRR)
+		origins.AddOrigin(pInvalidSibling, 999, expand.OriginSourceIRR)
+		origins.AddOrigin(pInvalidSuper, 999, expand.OriginSourceIRR)
 
 		tbl := mustTestVRPTable([]rpki.VRP{
 			{Prefix: pValid, MaxLength: 24, ASN: 100},
@@ -207,12 +207,12 @@ func TestTransformRPKIPruning(t *testing.T) {
 		})
 
 		makeRaw := func() *bgpsieve.RawResult {
-			v4 := radix.NewIPv4Tree()
-			origins := expander.NewOriginIndex()
+			v4 := radix.IPv4Tree()
+			origins := expand.NewOriginIndex()
 			v4.Insert(pStatic)
 			v4.Insert(pValid)
-			origins.MarkUnknown(pStatic, expander.OriginSourceStatic)
-			origins.AddOrigin(pValid, 100, expander.OriginSourceIRR)
+			origins.MarkUnknown(pStatic, expand.OriginSourceStatic)
+			origins.AddOrigin(pValid, 100, expand.OriginSourceIRR)
 			return &bgpsieve.RawResult{V4: v4, Origins: origins}
 		}
 
@@ -310,7 +310,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 
 		t.Parallel()
 
-		v4 := radix.NewIPv4Tree()
+		v4 := radix.IPv4Tree()
 		v4.Insert(mustTestPrefix(t, "198.51.100.0/24"))
 		_, err := bgpsieve.DefaultTransformer().Transform(context.Background(), &bgpsieve.RawResult{V4: v4}, &bgpsieve.TransformOptions{
 			RPKITable:       mustTestVRPTable([]rpki.VRP{{Prefix: mustTestPrefix(t, "198.51.100.0/24"), ASN: 100}}),
@@ -350,8 +350,8 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 	rng := rand.New(rand.NewPCG(20261206, 42))
 
 	for trial := range 60 {
-		v4 := radix.NewIPv4Tree()
-		origins := expander.NewOriginIndex()
+		v4 := radix.IPv4Tree()
+		origins := expand.NewOriginIndex()
 
 		prefixCount := 5 + rng.IntN(25)
 		for range prefixCount {
@@ -365,7 +365,7 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 			originCount := 1 + rng.IntN(3)
 			for range originCount {
 				originASN := asn.ASN(100 + rng.Uint32N(10))
-				origins.AddOrigin(p, originASN, expander.OriginSourceIRR)
+				origins.AddOrigin(p, originASN, expand.OriginSourceIRR)
 			}
 		}
 
@@ -594,7 +594,7 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 
 			t.Parallel()
 
-			raw := &bgpsieve.RawResult{Origins: expander.NewOriginIndex()}
+			raw := &bgpsieve.RawResult{Origins: expand.NewOriginIndex()}
 			for _, r := range tc.routes {
 				p := netip.MustParsePrefix(r.prefix)
 				tree := &raw.V4
@@ -608,9 +608,9 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 
 				(*tree).Insert(p)
 				if r.origin == 0 {
-					raw.Origins.MarkUnknown(p, expander.OriginSourceStatic)
+					raw.Origins.MarkUnknown(p, expand.OriginSourceStatic)
 				} else {
-					raw.Origins.AddOrigin(p, asn.ASN(r.origin), expander.OriginSourceIRR)
+					raw.Origins.AddOrigin(p, asn.ASN(r.origin), expand.OriginSourceIRR)
 				}
 			}
 

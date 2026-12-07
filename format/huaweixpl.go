@@ -49,7 +49,7 @@ func formatHuaweiXPL(ctx context.Context, w io.Writer, res *Result, opts *Option
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -71,7 +71,7 @@ func formatHuaweiXPL(ctx context.Context, w io.Writer, res *Result, opts *Option
 	return ew.flush()
 }
 
-func writeHuaweiXPLPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeHuaweiXPLPrefixList(ew *writeState, res *Result, o *Options) {
 
 	afProto := "ip"
 	if o.IPv6 {
@@ -96,7 +96,7 @@ func writeHuaweiXPLPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\nend-list\n")
 }
 
-func writeHuaweiXPLPrefixEntry(ew *errWriter, e radix.Entry, needsComma bool) {
+func writeHuaweiXPLPrefixEntry(ew *writeState, e radix.Entry, needsComma bool) {
 
 	sep := " "
 	if needsComma {
@@ -116,7 +116,7 @@ func writeHuaweiXPLPrefixEntry(ew *errWriter, e radix.Entry, needsComma bool) {
 	ew.printf("%s %s %d le %d", sep, e.Prefix.Addr(), e.Prefix.Bits(), e.AggregateHi)
 }
 
-func writeHuaweiXPLASPath(ew *errWriter, res *Result, o *Options) {
+func writeHuaweiXPLASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("xpl as-path-list %s", o.Name)
 	width := effectiveASWidth(o, huaweiXPLDefaultASPathWidth)
@@ -168,7 +168,7 @@ func writeHuaweiXPLASPath(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\nend-list\n")
 }
 
-func writeHuaweiXPLOASPath(ew *errWriter, res *Result, o *Options) {
+func writeHuaweiXPLOASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("xpl as-path-list %s", o.Name)
 	width := effectiveASWidth(o, huaweiXPLDefaultOASPathWidth)

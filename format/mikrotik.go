@@ -59,7 +59,7 @@ func formatMikroTik(ctx context.Context, w io.Writer, res *Result, opts *Options
 		return fmt.Errorf("%w: MikroTik RouterOS does not support %q", ErrUnsupportedGeneration, o.Generation)
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 	tree := res.primaryTree(o.IPv6)
 	if isTreeEmpty(tree) {
 		ew.printf("# generated prefix-list %s is empty\n", o.Name)
@@ -82,7 +82,7 @@ func formatMikroTik(ctx context.Context, w io.Writer, res *Result, opts *Options
 	return ew.flush()
 }
 
-func writeMikroTik6Entry(ew *errWriter, name, afTag string, e radix.Entry) {
+func writeMikroTik6Entry(ew *writeState, name, afTag string, e radix.Entry) {
 
 	if e.IsAggregate {
 		ew.printf("/routing filter add action=accept chain=\"%s-%s\" prefix=%s prefix-length=%d-%d\n",
@@ -93,7 +93,7 @@ func writeMikroTik6Entry(ew *errWriter, name, afTag string, e radix.Entry) {
 	ew.printf("/routing filter add action=accept chain=\"%s-%s\" prefix=%s\n", name, afTag, e.Prefix)
 }
 
-func writeMikroTik7Entry(ew *errWriter, name, afTag string, e radix.Entry) {
+func writeMikroTik7Entry(ew *writeState, name, afTag string, e radix.Entry) {
 
 	if e.IsAggregate {
 		ew.printf("/routing filter rule add chain=\"%s-%s\" rule=\"if (dst in %s && dst-len in %d-%d) {accept}\"\n",

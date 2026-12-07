@@ -351,9 +351,9 @@ func TestRequestValidateMatrix(t *testing.T) {
 				t.Fatalf("expected validation error on %s, got nil", tc.wantField)
 			}
 
-			var valErr *bgpsieve.ValidationError
+			var valErr *bgpsieve.ErrorValidation
 			if !errors.As(err, &valErr) {
-				t.Fatalf("err type = %T, want *ValidationError", err)
+				t.Fatalf("err type = %T, want *ErrorValidation", err)
 			}
 
 			if valErr.Field != tc.wantField {
@@ -365,13 +365,13 @@ func TestRequestValidateMatrix(t *testing.T) {
 			}
 
 			if valErr.Error() == "" {
-				t.Error("empty ValidationError.Error()")
+				t.Error("empty ErrorValidation.Error()")
 			}
 		})
 	}
 
-	// Verify ValidationError.Error() with wrapped Err and empty Reason.
-	ve := &bgpsieve.ValidationError{Field: "vendor", Err: format.ErrUnsupportedVendor}
+	// Verify ErrorValidation.Error() with wrapped Err and empty Reason.
+	ve := &bgpsieve.ErrorValidation{Field: "vendor", Err: format.ErrUnsupportedVendor}
 	if !strings.Contains(ve.Error(), "unsupported vendor") {
 		t.Fatalf("unexpected Error(): %q", ve.Error())
 	}
@@ -540,9 +540,9 @@ func TestTransformerImmutabilityAndLimits(t *testing.T) {
 
 	for _, tc := range invalidTransformCases {
 		_, err := xform.Transform(context.Background(), tc.raw, &tc.opts)
-		var valErr *bgpsieve.ValidationError
+		var valErr *bgpsieve.ErrorValidation
 		if !errors.As(err, &valErr) || valErr.Field != tc.wantField {
-			t.Errorf("%s: Transform err = %v, want *ValidationError on %q", tc.name, err, tc.wantField)
+			t.Errorf("%s: Transform err = %v, want *ErrorValidation on %q", tc.name, err, tc.wantField)
 		}
 	}
 
@@ -589,8 +589,8 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 
 	var order []string
 	exp := bgpsieve.ExpanderChain(
-		bgpsieve.MiddlewareExpanderLog(nil),
-		bgpsieve.MiddlewareExpanderLog(logger),
+		bgpsieve.ExpanderMiddlewareLog(nil),
+		bgpsieve.ExpanderMiddlewareLog(logger),
 		func(next bgpsieve.Expander) bgpsieve.Expander {
 			return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
 				order = append(order, "expand")
@@ -618,8 +618,8 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 	)(bgpsieve.NewRenderer(nil))
 
 	gen := bgpsieve.GeneratorChain(
-		bgpsieve.MiddlewareGeneratorLog(nil),
-		bgpsieve.MiddlewareGeneratorLog(logger),
+		bgpsieve.GeneratorMiddlewareLog(nil),
+		bgpsieve.GeneratorMiddlewareLog(logger),
 	)(bgpsieve.NewGenerator(exp, xform, rend, nil))
 
 	var out bytes.Buffer

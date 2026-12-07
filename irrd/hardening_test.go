@@ -360,7 +360,7 @@ func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testin
 
 	for _, cErr := range clientErrors {
 		var tripped atomic.Int32
-		q := MiddlewareQuerierPolite(PoliteConfig{
+		q := QuerierMiddlewarePolite(PoliteConfig{
 			FailureThreshold: 2,
 			OpenDuration:     time.Minute,
 			MaxConcurrent:    4,
@@ -387,7 +387,7 @@ func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testin
 
 	// Verify a half-open probe hitting ErrPayloadTooLarge releases cleanly so the next probe can recover.
 	var callNum atomic.Int32
-	q := MiddlewareQuerierPolite(PoliteConfig{
+	q := QuerierMiddlewarePolite(PoliteConfig{
 		FailureThreshold: 1,
 		OpenDuration:     20 * time.Millisecond,
 		MaxConcurrent:    4,

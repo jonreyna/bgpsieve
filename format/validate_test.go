@@ -132,9 +132,9 @@ func TestTemplateFormatterRejectsUnsafeNameAndMatch(t *testing.T) {
 
 	t.Parallel()
 
-	tf, err := format.NewTemplateFormatter("echo", "{{.Name}} {{.Match}}\n", 1<<10)
+	tf, err := format.NewTemplate("echo", "{{.Name}} {{.Match}}\n", 1<<10)
 	if err != nil {
-		t.Fatalf("NewTemplateFormatter: %v", err)
+		t.Fatalf("NewTemplate: %v", err)
 	}
 
 	res := buildTestPrefixResult([]string{"192.0.2.0/24"}, nil, false)

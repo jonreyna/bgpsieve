@@ -26,7 +26,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jonreyna/bgpsieve"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/obs"
 	"github.com/jonreyna/bgpsieve/irrd"
@@ -58,7 +58,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 		deps.Renderer = bgpsieve.NewRenderer(deps.Registry)
 	}
 
-	ipExtractor := NewClientIPExtractor(
+	ipExtractor := NewClientIPPolicy(
 		deps.Config.Server.TrustedProxies.Header,
 		deps.Config.Server.TrustedProxies.CIDRs,
 	)
@@ -75,7 +75,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 
 	buildEP := func(name string) endpoint.Endpoint {
 		return endpoint.Chain(
-			MiddlewareEndpointTrace(deps.Tracer, name),
+			EndpointMiddlewareTrace(deps.Tracer, name),
 			MiddlewareEndpointRateLimit(deps.Limiter),
 		)(makeGenerateEndpoint(deps.Expander, deps.Transformer))
 	}
@@ -87,7 +87,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	}
 
 	batchEP := endpoint.Chain(
-		MiddlewareEndpointTrace(deps.Tracer, "generate_batch"),
+		EndpointMiddlewareTrace(deps.Tracer, "generate_batch"),
 		MiddlewareEndpointRateLimit(deps.Limiter),
 	)(makeBatchEndpoint(deps.Expander, deps.Transformer, deps.Renderer, deps.Config.Limits.MaxPrefixes))
 
@@ -182,7 +182,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 			return streamPlainText(ctx, w, rend, resp, vendor, fmtOpts, span)
 		}
 
-		buf := newLimitedBuffer(maxJSONRenderBytes)
+		buf := newBufferLimited(maxJSONRenderBytes)
 		if err := rend.Render(ctx, buf, resp.result, vendor, fmtOpts); err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 		setCacheResponseHeaders(w, resp.etag, resp.cacheStatus, resp.publicCacheable)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		bw := bufio.NewWriterSize(newWriterLimited(w, maxJSONResponseBytes), 32*1024)
+		bw := bufio.NewWriterSize(newWriteLimit(w, maxJSONResponseBytes), 32*1024)
 		err = body.writeTo(bw)
 		if err == nil {
 			err = bw.WriteByte('\n')
@@ -217,8 +217,8 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 func wrapGenerateTransport(
 	method string,
 	sem chan struct{},
-	ipExtractor *ClientIPExtractor,
-	limiter *PerIPLimiter,
+	ipExtractor *ClientIPPolicy,
+	limiter *IPRateLimit,
 	m *obs.ServiceMetrics,
 	logger *slog.Logger,
 	next http.Handler,
@@ -226,7 +226,7 @@ func wrapGenerateTransport(
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, tel := withRequestTelemetry(r.Context())
-		rec := &statusRecorder{ResponseWriter: w}
+		rec := &responseStatus{ResponseWriter: w}
 		start := time.Now()
 
 		if m != nil && m.InFlight != nil {
@@ -330,7 +330,7 @@ func streamPlainText(
 	span trace.Span,
 ) error {
 
-	lazy := &lazyPlainTextWriter{
+	lazy := &lazyPlainText{
 		w:               w,
 		etag:            resp.etag,
 		cacheStatus:     resp.cacheStatus,
@@ -377,9 +377,9 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 		tel.err = err
 	}
 
-	var valErr *bgpsieve.ValidationError
+	var valErr *bgpsieve.ErrorValidation
 	switch {
-	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
+	case errors.As(err, &valErr) || errors.Is(err, expand.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		writeProblem(w, http.StatusBadRequest, "validation_error", err.Error())
 
 	case errors.Is(err, ErrAdminDisabled):
@@ -527,8 +527,8 @@ func makeRPKIHandler(deps *ServerDeps) http.HandlerFunc {
 
 func currentRPKIStatus(deps *ServerDeps) RPKIStatus {
 
-	if deps != nil && deps.RPKIManager != nil {
-		return deps.RPKIManager.Status()
+	if deps != nil && deps.RPKIStore != nil {
+		return deps.RPKIStore.Status()
 	}
 
 	return RPKIStatus{SourceType: "none"}
@@ -651,7 +651,7 @@ func makeReadyzHandler(deps *ServerDeps) http.HandlerFunc {
 	}
 }
 
-func wrapAdminRateLimit(extractor *ClientIPExtractor, limiter *PerIPLimiter, next http.Handler) http.Handler {
+func wrapAdminRateLimit(extractor *ClientIPPolicy, limiter *IPRateLimit, next http.Handler) http.Handler {
 
 	if limiter == nil {
 		return next

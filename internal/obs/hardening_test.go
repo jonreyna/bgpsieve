@@ -82,15 +82,15 @@ func TestOTLPBaseURLAppendsV1TracesPath(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", collector.URL)
 
 	ctx := context.Background()
-	tp, shutdown, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{ServiceVersion: "test"})
+	tp, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "test"})
 	if err != nil {
-		t.Fatalf("InitTracerProvider: %v", err)
+		t.Fatalf("NewTracing: %v", err)
 	}
 
 	_, span := tp.Tracer("test").Start(ctx, "hello")
 	span.End()
 
-	if err := shutdown(ctx); err != nil {
+	if err := tp.Shutdown(ctx); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
 
@@ -115,15 +115,15 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL+"/otlp")
 
 		ctx := context.Background()
-		tp, shutdown, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{ServiceVersion: "test"})
+		tp, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "test"})
 		if err != nil {
-			t.Fatalf("InitTracerProvider: %v", err)
+			t.Fatalf("NewTracing: %v", err)
 		}
 
 		_, span := tp.Tracer("test").Start(ctx, "hello")
 		span.End()
 
-		if err := shutdown(ctx); err != nil {
+		if err := tp.Shutdown(ctx); err != nil {
 			t.Fatalf("shutdown: %v", err)
 		}
 
@@ -160,14 +160,14 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		tp, shutdown, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
+		tp, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
 		if err != nil {
-			t.Fatalf("InitTracerProvider: %v", err)
+			t.Fatalf("NewTracing: %v", err)
 		}
 
 		_, span := tp.Tracer("test").Start(ctx, "tls-check")
 		span.End()
-		_ = shutdown(ctx)
+		_ = tp.Shutdown(ctx)
 
 		select {
 		case first := <-firstByteCh:
@@ -201,14 +201,14 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 		t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "service.name=custom-from-attrs")
 
 		ctx := context.Background()
-		tp1, shutdown1, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
+		tp1, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
 		if err != nil {
-			t.Fatalf("InitTracerProvider (resource attrs): %v", err)
+			t.Fatalf("NewTracing (resource attrs): %v", err)
 		}
 
 		_, s1 := tp1.Tracer("test").Start(ctx, "span-attrs")
 		s1.End()
-		if sErr := shutdown1(ctx); sErr != nil {
+		if sErr := tp1.Shutdown(ctx); sErr != nil {
 			t.Fatalf("shutdown1: %v", sErr)
 		}
 
@@ -227,14 +227,14 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 
 		// 2. OTEL_SERVICE_NAME overrides OTEL_RESOURCE_ATTRIBUTES.
 		t.Setenv("OTEL_SERVICE_NAME", "svc-from-env")
-		tp2, shutdown2, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
+		tp2, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
 		if err != nil {
-			t.Fatalf("InitTracerProvider (OTEL_SERVICE_NAME): %v", err)
+			t.Fatalf("NewTracing (OTEL_SERVICE_NAME): %v", err)
 		}
 
 		_, s2 := tp2.Tracer("test").Start(ctx, "span-env")
 		s2.End()
-		if err := shutdown2(ctx); err != nil {
+		if err := tp2.Shutdown(ctx); err != nil {
 			t.Fatalf("shutdown2: %v", err)
 		}
 

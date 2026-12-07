@@ -7,7 +7,7 @@ import (
 	"github.com/jonreyna/bgpsieve/internal/obs"
 )
 
-// CacheMiddlewareOptions configures [MiddlewareExpanderCache].
+// CacheMiddlewareOptions configures [ExpanderMiddlewareCache].
 type CacheMiddlewareOptions struct {
 	// TTL sets the fresh lifetime of newly stored expansions.
 	TTL time.Duration

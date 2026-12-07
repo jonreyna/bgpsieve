@@ -16,7 +16,7 @@ import (
 
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/asn"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/radix"
 )
@@ -32,10 +32,10 @@ type singleflightOutcome struct {
 	fromHit     bool
 }
 
-// MiddlewareExpanderCache wraps a [bgpsieve.Expander] with vendor-agnostic
+// ExpanderMiddlewareCache wraps a [bgpsieve.Expander] with vendor-agnostic
 // [RawCache] lookup, stale-if-error fallback, and detached singleflight.DoChan
 // coalescing so one caller disconnecting never aborts shared IRRd work.
-func MiddlewareExpanderCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsieve.MiddlewareExpander {
+func ExpanderMiddlewareCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsieve.ExpanderMiddleware {
 
 	var cfg CacheMiddlewareOptions
 	if opts != nil {
@@ -211,9 +211,9 @@ func isStaleEligibleError(err error) bool {
 	}
 
 	return !errors.Is(err, ErrLimitExceeded) &&
-		!errors.Is(err, expander.ErrInvalidObject) &&
-		!errors.Is(err, expander.ErrInvalidQuery) &&
-		!errors.Is(err, expander.ErrTooManyASNs) &&
+		!errors.Is(err, expand.ErrInvalidObject) &&
+		!errors.Is(err, expand.ErrInvalidQuery) &&
+		!errors.Is(err, expand.ErrTooManyASNs) &&
 		!errors.Is(err, radix.ErrRangeTooLarge) &&
 		!errors.Is(err, irrd.ErrInvalidSource) &&
 		!errors.Is(err, irrd.ErrInvalidCommand) &&
@@ -334,7 +334,7 @@ func writeASNRevision(w io.Writer, set *asn.Set) {
 	}
 }
 
-func writeOriginRevision(w io.Writer, origins *expander.OriginIndex) {
+func writeOriginRevision(w io.Writer, origins *expand.OriginIndex) {
 	if origins == nil {
 		return
 	}

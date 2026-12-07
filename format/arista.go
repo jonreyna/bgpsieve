@@ -51,7 +51,7 @@ func formatArista(ctx context.Context, w io.Writer, res *Result, opts *Options) 
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -80,7 +80,7 @@ func formatArista(ctx context.Context, w io.Writer, res *Result, opts *Options) 
 	return ew.flush()
 }
 
-func writeAristaPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeAristaPrefixList(ew *writeState, res *Result, o *Options) {
 
 	afProto := "ip"
 	emptyPrefix := "0.0.0.0/0"
@@ -108,7 +108,7 @@ func writeAristaPrefixList(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeAristaPrefixEntry(ew *errWriter, seq int, e radix.Entry) {
+func writeAristaPrefixEntry(ew *writeState, seq int, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("   seq %d permit %s\n", seq, e.Prefix)

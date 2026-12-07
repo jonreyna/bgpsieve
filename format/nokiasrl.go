@@ -39,7 +39,7 @@ func formatNokiaSRL(ctx context.Context, w io.Writer, res *Result, opts *Options
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -58,7 +58,7 @@ func formatNokiaSRL(ctx context.Context, w io.Writer, res *Result, opts *Options
 	return ew.flush()
 }
 
-func writeNokiaSRLPrefixSet(ew *errWriter, res *Result, o *Options) {
+func writeNokiaSRLPrefixSet(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("/routing-policy\n")
 	if !o.NoDelete {
@@ -76,7 +76,7 @@ func writeNokiaSRLPrefixSet(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("}\n")
 }
 
-func writeNokiaSRLPrefixEntry(ew *errWriter, e radix.Entry) {
+func writeNokiaSRLPrefixEntry(ew *writeState, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("    prefix %s mask-length-range exact { }\n", e.Prefix)
@@ -87,7 +87,7 @@ func writeNokiaSRLPrefixEntry(ew *errWriter, e radix.Entry) {
 	ew.printf("    prefix %s mask-length-range %d..%d { }\n", e.Prefix, low, e.AggregateHi)
 }
 
-func writeNokiaSRLACLFilter(ew *errWriter, res *Result, o *Options) {
+func writeNokiaSRLACLFilter(ew *writeState, res *Result, o *Options) {
 
 	afChar := '4'
 	if o.IPv6 {

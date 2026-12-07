@@ -16,9 +16,9 @@ type Renderer interface {
 	Render(ctx context.Context, w io.Writer, res *Result, vendor Vendor, opts *format.Options) error
 }
 
-// RendererChain composes an outer-to-inner chain of [MiddlewareRenderer]
+// RendererChain composes an outer-to-inner chain of [RendererMiddleware]
 // decorators into a single middleware.
-func RendererChain(outer MiddlewareRenderer, others ...MiddlewareRenderer) MiddlewareRenderer {
+func RendererChain(outer RendererMiddleware, others ...RendererMiddleware) RendererMiddleware {
 
 	return func(next Renderer) Renderer {
 		for _, mw := range slices.Backward(others) {
@@ -29,9 +29,9 @@ func RendererChain(outer MiddlewareRenderer, others ...MiddlewareRenderer) Middl
 	}
 }
 
-// NewRenderer returns a [Renderer] backed by reg. When reg is nil,
+// NewRenderer returns a [RendererFunc] backed by reg. When reg is nil,
 // [format.DefaultRegistry] is used.
-func NewRenderer(reg *format.Registry) Renderer {
+func NewRenderer(reg *format.Registry) RendererFunc {
 
 	if reg == nil {
 		reg = format.DefaultRegistry()

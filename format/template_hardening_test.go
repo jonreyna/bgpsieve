@@ -37,9 +37,9 @@ func TestTemplateFormatterRespectsContextCancel(t *testing.T) {
 
 	t.Parallel()
 
-	formatter, err := NewTemplateFormatter("cancel", "{{.Name}}\n", 0)
+	formatter, err := NewTemplate("cancel", "{{.Name}}\n", 0)
 	if err != nil {
-		t.Fatalf("NewTemplateFormatter() error = %v", err)
+		t.Fatalf("NewTemplate() error = %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

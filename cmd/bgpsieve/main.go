@@ -87,10 +87,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		}
 	}()
 
-	exp := bgpsieve.NewExpander(pool)
+	var exp bgpsieve.Expander = bgpsieve.NewExpander(pool)
 	if cfg.debugLevel > 0 {
 		logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		exp = bgpsieve.MiddlewareExpanderLog(logger)(exp)
+		exp = bgpsieve.ExpanderMiddlewareLog(logger)(exp)
 	}
 
 	gen := buildGenerator(cfg, exp, reg, pool, stderr)

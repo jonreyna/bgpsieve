@@ -18,7 +18,7 @@ import (
 
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/asn"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/config"
 	"github.com/jonreyna/bgpsieve/internal/httpapi"
@@ -147,7 +147,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 	t.Run("ipv6_bucketed_by_slash64", func(t *testing.T) {
 		t.Parallel()
 
-		lim := httpapi.NewPerIPLimiter(2, 1, 100)
+		lim := httpapi.NewIPRateLimit(2, 1, 100)
 		if !lim.Allow("2001:db8:abcd:1::1", false) {
 			t.Fatal("first /64 request should pass")
 		}
@@ -168,7 +168,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 	t.Run("std_denial_does_not_leak_nocache_token", func(t *testing.T) {
 		t.Parallel()
 
-		lim := httpapi.NewPerIPLimiter(1, 1, 10)
+		lim := httpapi.NewIPRateLimit(1, 1, 10)
 		// Consume the 1 std token with a normal request.
 		if !lim.Allow("198.51.100.1", false) {
 			t.Fatal("first std request should pass")
@@ -181,7 +181,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 
 		// High-std / scarce-noCache limiter proves std denial leaves noCache untouched:
 		// 600 RPM = 10 std tokens/sec, while noCache stays 1 RPM (~0.016/sec).
-		limNoLeak := httpapi.NewPerIPLimiter(600, 1, 10)
+		limNoLeak := httpapi.NewIPRateLimit(600, 1, 10)
 		if !limNoLeak.AllowN("198.51.100.3", false, 600) {
 			t.Fatal("draining initial 600 std tokens should pass")
 		}
@@ -198,7 +198,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 		}
 
 		// Reverse rollback check: noCache denial must not leak std tokens.
-		lim2 := httpapi.NewPerIPLimiter(2, 1, 10)
+		lim2 := httpapi.NewIPRateLimit(2, 1, 10)
 		if lim2.AllowN("198.51.100.2", true, 2) {
 			t.Fatal("AllowN(2) with noCache burst=1 must deny")
 		}
@@ -327,7 +327,7 @@ func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 
 		var calls atomic.Int32
 		mc := httpapi.NewMemoryCache(32, 10*time.Minute, 20*time.Minute)
-		exp := httpapi.MiddlewareExpanderCache(mc, &httpapi.CacheMiddlewareOptions{
+		exp := httpapi.ExpanderMiddlewareCache(mc, &httpapi.CacheMiddlewareOptions{
 			TTL:      10 * time.Minute,
 			StaleTTL: 20 * time.Minute,
 		})(bgpsieve.ExpanderFunc(func(_ context.Context, _ *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -362,7 +362,7 @@ func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 
 		mc := httpapi.NewMemoryCache(32, 5*time.Minute, 60*time.Minute)
 		var failErr error
-		exp := httpapi.MiddlewareExpanderCache(mc, &httpapi.CacheMiddlewareOptions{
+		exp := httpapi.ExpanderMiddlewareCache(mc, &httpapi.CacheMiddlewareOptions{
 			TTL:      5 * time.Minute,
 			StaleTTL: 60 * time.Minute,
 			Now:      clock,
@@ -384,8 +384,8 @@ func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 		now = now.Add(10 * time.Minute)
 		clockMu.Unlock()
 
-		failErr = expander.ErrTooManyASNs
-		if _, err := exp.Expand(context.Background(), req); !errors.Is(err, expander.ErrTooManyASNs) {
+		failErr = expand.ErrTooManyASNs
+		if _, err := exp.Expand(context.Background(), req); !errors.Is(err, expand.ErrTooManyASNs) {
 			t.Fatalf("err = %v, want ErrTooManyASNs (must not serve stale)", err)
 		}
 
@@ -402,7 +402,7 @@ func TestVaryHeadersAndCircuitBreakerExemptsInvalidSource(t *testing.T) {
 
 	// Verify circuit breaker does NOT open after repeated client ErrInvalidSource errors.
 	var tripped atomic.Int32
-	q := irrd.MiddlewareQuerierPolite(irrd.PoliteConfig{
+	q := irrd.QuerierMiddlewarePolite(irrd.PoliteConfig{
 		FailureThreshold: 2,
 		OpenDuration:     time.Minute,
 		MaxConcurrent:    4,
@@ -466,7 +466,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	t.Run("client_ip_extractor_malformed_xff_and_duplicate_header", func(t *testing.T) {
 		t.Parallel()
 
-		xffExt := httpapi.NewClientIPExtractor("X-Forwarded-For", []string{"10.42.0.0/16"})
+		xffExt := httpapi.NewClientIPPolicy("X-Forwarded-For", []string{"10.42.0.0/16"})
 		rMalformed := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 		rMalformed.RemoteAddr = "10.42.1.5:12345"
 		rMalformed.Header.Add("X-Forwarded-For", "1.2.3.4, bogus-hop, 10.42.2.9")
@@ -474,7 +474,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			t.Fatalf("malformed XFF Extract = %q, want peer 10.42.1.5", got)
 		}
 
-		cfExt := httpapi.NewClientIPExtractor("CF-Connecting-IP", []string{"10.42.0.0/16"})
+		cfExt := httpapi.NewClientIPPolicy("CF-Connecting-IP", []string{"10.42.0.0/16"})
 		rDup := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 		rDup.RemoteAddr = "10.42.1.5:12345"
 		rDup.Header.Add("CF-Connecting-IP", "1.2.3.4")
@@ -523,7 +523,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 					return nil, retErr
 				}
 
-				v4 := radix.NewIPv4Tree()
+				v4 := radix.IPv4Tree()
 				v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
 				return &bgpsieve.RawResult{V4: v4, ASNs: asn.NewSet(), IRRdQueries: 1}, nil
 			})
@@ -542,7 +542,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 				Expander:      exp,
 				Transformer:   bgpsieve.DefaultTransformer(),
 				Renderer:      rend,
-				BackendStatus: httpapi.NewBackendStatusTracker([]string{"local"}),
+				BackendStatus: httpapi.NewBackendStatus([]string{"local"}),
 			})
 		}
 
@@ -607,7 +607,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		var seenSeq atomic.Bool
 		exp := bgpsieve.ExpanderFunc(func(_ context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
 			seenSeq.Store(req.Sequential)
-			v4 := radix.NewIPv4Tree()
+			v4 := radix.IPv4Tree()
 			v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
 			return &bgpsieve.RawResult{V4: v4, ASNs: asn.NewSet(), IRRdQueries: 1}, nil
 		})
@@ -619,7 +619,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			Expander:      exp,
 			Transformer:   bgpsieve.DefaultTransformer(),
 			Renderer:      bgpsieve.NewRenderer(format.DefaultRegistry()),
-			BackendStatus: httpapi.NewBackendStatusTracker([]string{"local"}),
+			BackendStatus: httpapi.NewBackendStatus([]string{"local"}),
 		})
 
 		rec := httptest.NewRecorder()
@@ -644,7 +644,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		cfg.Limits.MaxBatchUnauth = 5
 
 		exp := bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
-			v4 := radix.NewIPv4Tree()
+			v4 := radix.IPv4Tree()
 			v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
 			return &bgpsieve.RawResult{V4: v4, ASNs: asn.NewSet()}, nil
 		})
@@ -669,7 +669,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			Expander:      exp,
 			Transformer:   bgpsieve.DefaultTransformer(),
 			Renderer:      rend,
-			BackendStatus: httpapi.NewBackendStatusTracker([]string{"local"}),
+			BackendStatus: httpapi.NewBackendStatus([]string{"local"}),
 		})
 
 		// 1. Single JSON render > 16 MiB fails with 422.
@@ -738,11 +738,11 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 
 		// Zero-IRRd static expansion must not populate MemoryCache.
 		mc := httpapi.NewMemoryCache(32, 10*time.Minute, 20*time.Minute)
-		expStatic := httpapi.MiddlewareExpanderCache(mc, &httpapi.CacheMiddlewareOptions{
+		expStatic := httpapi.ExpanderMiddlewareCache(mc, &httpapi.CacheMiddlewareOptions{
 			TTL:      10 * time.Minute,
 			StaleTTL: 20 * time.Minute,
 		})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
-			return &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), IRRdQueries: 0}, nil
+			return &bgpsieve.RawResult{V4: radix.IPv4Tree(), IRRdQueries: 0}, nil
 		}))
 
 		if _, err := expStatic.Expand(context.Background(), base); err != nil {
@@ -769,18 +769,18 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 				close(slowEntered)
 				<-slowRelease
 				return &httpapi.CachedExpansion{
-					Raw:        &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), IRRdQueries: 1},
+					Raw:        &bgpsieve.RawResult{V4: radix.IPv4Tree(), IRRdQueries: 1},
 					ExpiresAt:  time.Now().Add(-time.Minute),
 					StaleUntil: time.Now().Add(time.Minute),
 				}, true
 			},
 		}
 
-		expRace := httpapi.MiddlewareExpanderCache(slowCache, &httpapi.CacheMiddlewareOptions{
+		expRace := httpapi.ExpanderMiddlewareCache(slowCache, &httpapi.CacheMiddlewareOptions{
 			TTL:      10 * time.Minute,
 			StaleTTL: 20 * time.Minute,
 		})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
-			return &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), IRRdQueries: 1}, nil
+			return &bgpsieve.RawResult{V4: radix.IPv4Tree(), IRRdQueries: 1}, nil
 		}))
 
 		ctxLeader, cancelLeader := context.WithCancel(context.Background())
@@ -803,20 +803,20 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		mcStale := httpapi.NewMemoryCache(8, time.Second, time.Hour)
 		reqKey := &bgpsieve.ExpandRequest{Backend: "ntt", Objects: []string{"AS-ERR"}}
 		mcStale.Set(context.Background(), httpapi.CacheKey(reqKey), &httpapi.CachedExpansion{
-			Raw:        &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), IRRdQueries: 1},
+			Raw:        &bgpsieve.RawResult{V4: radix.IPv4Tree(), IRRdQueries: 1},
 			ExpiresAt:  time.Now().Add(-time.Minute),
 			StaleUntil: time.Now().Add(time.Hour),
 		})
 
 		for _, detErr := range []error{
-			expander.ErrInvalidQuery,
-			expander.ErrInvalidObject,
+			expand.ErrInvalidQuery,
+			expand.ErrInvalidObject,
 			radix.ErrRangeTooLarge,
 			irrd.ErrInvalidCommand,
 			irrd.ErrPayloadTooLarge,
 			httpapi.ErrLimitExceeded,
 		} {
-			eMW := httpapi.MiddlewareExpanderCache(mcStale, &httpapi.CacheMiddlewareOptions{
+			eMW := httpapi.ExpanderMiddlewareCache(mcStale, &httpapi.CacheMiddlewareOptions{
 				TTL:      time.Second,
 				StaleTTL: time.Hour,
 			})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -850,7 +850,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 				calls.Add(1)
 				return nil, errors.New("should not call upstream")
 			}),
-			BackendStatus: httpapi.NewBackendStatusTracker([]string{"local"}),
+			BackendStatus: httpapi.NewBackendStatus([]string{"local"}),
 		})
 
 		ctxCancel, cancel := context.WithCancel(context.Background())

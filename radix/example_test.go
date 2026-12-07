@@ -9,7 +9,7 @@ import (
 
 func ExampleTree_Aggregate() {
 
-	tree := radix.NewIPv4Tree()
+	tree := radix.IPv4Tree()
 	for _, s := range []string{"10.0.0.0/22", "10.0.0.0/24", "10.0.1.0/24"} {
 		tree.Insert(netip.MustParsePrefix(s))
 	}

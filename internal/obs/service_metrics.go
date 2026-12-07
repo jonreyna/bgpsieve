@@ -30,9 +30,9 @@ type ServiceMetrics struct {
 	RPKIRefreshTotal metrics.Counter
 }
 
-// NewPrometheusServiceMetrics registers service Prometheus collectors onto reg
+// ServiceMetricsPrometheus registers service Prometheus collectors onto reg
 // (an isolated custom registry, avoiding global default registry mutation).
-func NewPrometheusServiceMetrics(reg stdprometheus.Registerer) *ServiceMetrics {
+func ServiceMetricsPrometheus(reg stdprometheus.Registerer) *ServiceMetrics {
 
 	reqTotal := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
 		Namespace: "bgpsieve",
@@ -106,9 +106,9 @@ func NewPrometheusServiceMetrics(reg stdprometheus.Registerer) *ServiceMetrics {
 	}
 }
 
-// NewDiscardServiceMetrics returns a no-op [*ServiceMetrics] backed by
+// ServiceMetricsDiscard returns a no-op [*ServiceMetrics] backed by
 // go-kit/kit/metrics/discard for unit tests and uninstrumented callers.
-func NewDiscardServiceMetrics() *ServiceMetrics {
+func ServiceMetricsDiscard() *ServiceMetrics {
 
 	return &ServiceMetrics{
 		RequestsTotal:    discard.NewCounter(),

@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/irrd"
 )
 
@@ -15,9 +15,9 @@ type Expander interface {
 	Expand(ctx context.Context, req *ExpandRequest) (*RawResult, error)
 }
 
-// ExpanderChain composes an outer-to-inner chain of [MiddlewareExpander]
+// ExpanderChain composes an outer-to-inner chain of [ExpanderMiddleware]
 // decorators into a single middleware (matching Go kit's Chain convention).
-func ExpanderChain(outer MiddlewareExpander, others ...MiddlewareExpander) MiddlewareExpander {
+func ExpanderChain(outer ExpanderMiddleware, others ...ExpanderMiddleware) ExpanderMiddleware {
 
 	return func(next Expander) Expander {
 		for _, mw := range slices.Backward(others) {
@@ -28,10 +28,10 @@ func ExpanderChain(outer MiddlewareExpander, others ...MiddlewareExpander) Middl
 	}
 }
 
-// NewExpander returns the default stateless [Expander] backed by q.
-func NewExpander(q irrd.Querier) Expander {
+// NewExpander returns the default stateless [ExpanderFunc] backed by q.
+func NewExpander(q irrd.Querier) ExpanderFunc {
 
-	eng := expander.NewEngine(q)
+	eng := expand.NewEngine(q)
 	return ExpanderFunc(func(ctx context.Context, req *ExpandRequest) (*RawResult, error) {
 		if req == nil {
 			return nil, ErrNilRequest
@@ -42,7 +42,7 @@ func NewExpander(q irrd.Querier) Expander {
 			af = IPv4
 		}
 
-		return eng.Expand(ctx, &expander.Query{
+		return eng.Expand(ctx, &expand.Query{
 			Backend:                  req.Backend,
 			Addr:                     req.Addr,
 			Sources:                  req.Sources,

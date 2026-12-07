@@ -29,7 +29,7 @@ import (
 	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
 )
 
-func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKIConfig, nowFn func() time.Time) (http.Handler, *httpapi.RPKIManager, *stdprometheus.Registry) {
+func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKI, nowFn func() time.Time) (http.Handler, *httpapi.RPKIStore, *stdprometheus.Registry) {
 
 	t.Helper()
 
@@ -58,12 +58,12 @@ func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKIConfig, nowFn func() t
 	}
 
 	promReg := stdprometheus.NewRegistry()
-	metrics := obs.NewPrometheusServiceMetrics(promReg)
+	metrics := obs.ServiceMetricsPrometheus(promReg)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	var mgr *httpapi.RPKIManager
+	var mgr *httpapi.RPKIStore
 	if rpkiCfg != nil {
-		mgr = httpapi.NewRPKIManager(&cfg.RPKI, &httpapi.RPKIManagerOptions{
+		mgr = httpapi.NewRPKIStore(&cfg.RPKI, &httpapi.RPKIStoreOptions{
 			Metrics: metrics,
 			Logger:  logger,
 			Version: "test",
@@ -72,7 +72,7 @@ func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKIConfig, nowFn func() t
 	}
 
 	cache := httpapi.NewMemoryCache(64, 5*time.Minute, 30*time.Minute)
-	exp := httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+	exp := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 		TTL:      5 * time.Minute,
 		StaleTTL: 30 * time.Minute,
 		Metrics:  metrics,
@@ -91,8 +91,8 @@ func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKIConfig, nowFn func() t
 		Transformer:   bgpsieve.DefaultTransformer(),
 		Renderer:      bgpsieve.NewRenderer(reg),
 		Cache:         cache,
-		BackendStatus: httpapi.NewBackendStatusTracker([]string{"local"}),
-		RPKIManager:   mgr,
+		BackendStatus: httpapi.NewBackendStatus([]string{"local"}),
+		RPKIStore:     mgr,
 		Metrics:       metrics,
 		Logger:        logger,
 		Ready:         ready,
@@ -178,7 +178,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 			t.Fatalf("write slurm: %v", err)
 		}
 
-		rpkiCfg := &config.RPKIConfig{
+		rpkiCfg := &config.RPKI{
 			VRPsURL:         vrpSrv.URL,
 			SLURMPath:       slurmPath,
 			RefreshInterval: time.Hour,
@@ -343,7 +343,7 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 	}))
 	t.Cleanup(vrpSrv.Close)
 
-	rpkiCfg := &config.RPKIConfig{
+	rpkiCfg := &config.RPKI{
 		VRPsURL:         vrpSrv.URL,
 		RefreshInterval: 5 * time.Millisecond,
 		MaxAge:          24 * time.Hour,

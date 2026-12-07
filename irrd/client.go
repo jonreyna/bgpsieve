@@ -376,7 +376,7 @@ func handshakeSources(br *bufio.Reader, bw *bufio.Writer, canonSources string) e
 		msg = reply[1:]
 	}
 
-	return fmt.Errorf("%w %q: %w", ErrInvalidSource, canonSources, &ProtocolError{
+	return fmt.Errorf("%w %q: %w", ErrInvalidSource, canonSources, &ErrorProtocol{
 		Code:    firstByteOrZero(reply),
 		Command: cmd,
 		Message: msg,

@@ -55,7 +55,7 @@ func FuzzHTTPGenerateRequest(f *testing.F) {
 		Expander:      bgpsieve.NewExpander(pool),
 		Transformer:   bgpsieve.DefaultTransformer(),
 		Renderer:      bgpsieve.NewRenderer(format.DefaultRegistry()),
-		BackendStatus: httpapi.NewBackendStatusTracker([]string{"local"}),
+		BackendStatus: httpapi.NewBackendStatus([]string{"local"}),
 	})
 
 	f.Fuzz(func(t *testing.T, payload []byte) {

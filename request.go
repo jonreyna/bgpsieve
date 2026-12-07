@@ -115,7 +115,7 @@ type Request struct {
 }
 
 // Validate checks r against vendor capabilities in reg (defaulting to
-// [format.DefaultRegistry] when reg is nil) and returns a [*ValidationError] on
+// [format.DefaultRegistry] when reg is nil) and returns a [*ErrorValidation] on
 // any mutually exclusive or unsupported option combination.
 func (r *Request) Validate(reg *format.Registry) error {
 
@@ -128,21 +128,21 @@ func (r *Request) Validate(reg *format.Registry) error {
 	}
 
 	if !r.Compat.IsValid() {
-		return &ValidationError{Field: "compat", Reason: fmt.Sprintf("unknown compat mode %q", r.Compat)}
+		return &ErrorValidation{Field: "compat", Reason: fmt.Sprintf("unknown compat mode %q", r.Compat)}
 	}
 
 	if !r.UnknownOriginPolicy.IsValid() {
-		return &ValidationError{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q (expected keep, drop, or lookup)", r.UnknownOriginPolicy)}
+		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q (expected keep, drop, or lookup)", r.UnknownOriginPolicy)}
 	}
 
 	if r.RPKIDropInvalid && r.RPKITable == nil {
-		return &ValidationError{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
+		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
 	vendor := r.effectiveVendor()
 	gen := r.effectiveGeneration()
 	if r.RPKIDropInvalid && !gen.IsPrefixMode() {
-		return &ValidationError{Field: "rpki_drop_invalid", Reason: fmt.Sprintf("RPKI pruning applies to prefixes, and %s output has none", gen)}
+		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: fmt.Sprintf("RPKI pruning applies to prefixes, and %s output has none", gen)}
 	}
 
 	af, err := r.effectiveAF()
@@ -152,7 +152,7 @@ func (r *Request) Validate(reg *format.Registry) error {
 
 	spec, ok := reg.Lookup(vendor)
 	if !ok {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "vendor",
 			Reason: fmt.Sprintf("unknown vendor %q", vendor),
 			Err:    format.ErrUnsupportedVendor,
@@ -160,7 +160,7 @@ func (r *Request) Validate(reg *format.Registry) error {
 	}
 
 	if !spec.SupportsGeneration(gen) {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "generation",
 			Reason: fmt.Sprintf("%s does not support %s", vendor, gen),
 			Err:    format.ErrUnsupportedGeneration,
@@ -168,7 +168,7 @@ func (r *Request) Validate(reg *format.Registry) error {
 	}
 
 	if len(r.Objects) == 0 {
-		return &ValidationError{Field: "objects", Reason: "at least one IRR object or prefix is required"}
+		return &ErrorValidation{Field: "objects", Reason: "at least one IRR object or prefix is required"}
 	}
 
 	if err := r.validateBounds(); err != nil {
@@ -185,31 +185,31 @@ func (r *Request) Validate(reg *format.Registry) error {
 func (r *Request) validateBounds() error {
 
 	if r.MaxDepth < 0 {
-		return &ValidationError{Field: "max_depth", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: "max_depth", Reason: "must be >= 0"}
 	}
 
 	if r.ASWidth < 0 {
-		return &ValidationError{Field: "as_width", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: "as_width", Reason: "must be >= 0"}
 	}
 
 	if r.MaxPrefixes < 0 {
-		return &ValidationError{Field: "max_prefixes", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: "max_prefixes", Reason: "must be >= 0"}
 	}
 
 	if r.MaxASNs < 0 {
-		return &ValidationError{Field: "max_asns", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: "max_asns", Reason: "must be >= 0"}
 	}
 
 	if r.MaxExpandedRangePrefixes < 0 {
-		return &ValidationError{Field: "max_expanded_range_prefixes", Reason: "must be >= 0"}
+		return &ErrorValidation{Field: "max_expanded_range_prefixes", Reason: "must be >= 0"}
 	}
 
 	if err := format.ValidateName(r.Name); err != nil {
-		return &ValidationError{Field: "name", Err: err}
+		return &ErrorValidation{Field: "name", Err: err}
 	}
 
 	if err := format.ValidateMatch(r.Match, r.AllowMatchDelimiters); err != nil {
-		return &ValidationError{Field: "match", Err: err}
+		return &ErrorValidation{Field: "match", Err: err}
 	}
 
 	return nil
@@ -218,23 +218,23 @@ func (r *Request) validateBounds() error {
 func (r *Request) validatePrefixOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
 
 	if r.Aggregate && r.HyperAggregate {
-		return &ValidationError{Field: "aggregate", Reason: "aggregate (-A) and hyperaggregate (-H) are mutually exclusive"}
+		return &ErrorValidation{Field: "aggregate", Reason: "aggregate (-A) and hyperaggregate (-H) are mutually exclusive"}
 	}
 
 	if r.Aggregate {
 		allowFormatAgg := vendor == VendorFormat && r.Compat == CompatBgpq4 && gen == GenPrefixList
 		if !gen.IsPrefixMode() || (!spec.SupportsAggregationFor(gen) && !allowFormatAgg) {
-			return &ValidationError{Field: "aggregate", Reason: fmt.Sprintf("aggregation (-A) is not supported for %s %s", vendor, gen)}
+			return &ErrorValidation{Field: "aggregate", Reason: fmt.Sprintf("aggregation (-A) is not supported for %s %s", vendor, gen)}
 		}
 	}
 
 	if r.HyperAggregate {
 		if !gen.IsPrefixMode() {
-			return &ValidationError{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is supported only for prefix modes"}
+			return &ErrorValidation{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is supported only for prefix modes"}
 		}
 
 		if r.RefineLow > 0 || r.RefineHigh > 0 {
-			return &ValidationError{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is incompatible with refine (-r/-R)"}
+			return &ErrorValidation{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is incompatible with refine (-r/-R)"}
 		}
 	}
 
@@ -250,19 +250,19 @@ func (r *Request) validatePrefixOptions(spec *format.VendorSpec, vendor Vendor, 
 func (r *Request) validateMixedAF(spec *format.VendorSpec, vendor Vendor, gen Generation) error {
 
 	if !spec.SupportsMixedAF {
-		return &ValidationError{Field: "address_family", Reason: fmt.Sprintf("mixed-af (-x) is not supported for %s", vendor)}
+		return &ErrorValidation{Field: "address_family", Reason: fmt.Sprintf("mixed-af (-x) is not supported for %s", vendor)}
 	}
 
 	if !gen.IsPrefixMode() {
-		return &ValidationError{Field: "address_family", Reason: "mixed-af (-x) is supported only for prefix modes"}
+		return &ErrorValidation{Field: "address_family", Reason: "mixed-af (-x) is supported only for prefix modes"}
 	}
 
 	if r.MaxLen > 0 {
-		return &ValidationError{Field: "max_length", Reason: "max-length (-m) cannot be used with mixed-af (-x)"}
+		return &ErrorValidation{Field: "max_length", Reason: "max-length (-m) cannot be used with mixed-af (-x)"}
 	}
 
 	if r.RefineLow > 0 || r.RefineHigh > 0 {
-		return &ValidationError{Field: "refine", Reason: "refine (-r/-R) cannot be used with mixed-af (-x)"}
+		return &ErrorValidation{Field: "refine", Reason: "refine (-r/-R) cannot be used with mixed-af (-x)"}
 	}
 
 	return nil
@@ -276,7 +276,7 @@ func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen
 	}
 
 	if r.MaxLen > maxBits {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "max_length",
 			Reason: fmt.Sprintf("value %d exceeds maximum %d for %s", r.MaxLen, maxBits, af),
 		}
@@ -287,7 +287,7 @@ func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen
 	}
 
 	if !gen.IsPrefixMode() || !spec.SupportsRefineFor(gen) {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "refine",
 			Reason: fmt.Sprintf("refine (-r/-R) is not supported for %s %s", vendor, gen),
 		}
@@ -299,14 +299,14 @@ func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen
 	}
 
 	if r.RefineLow > maxBits || hi > maxBits {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "refine",
 			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", r.RefineLow, hi, maxBits, af),
 		}
 	}
 
 	if r.RefineLow > hi {
-		return &ValidationError{
+		return &ErrorValidation{
 			Field:  "refine_low",
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", r.RefineLow, hi),
 		}
@@ -318,23 +318,23 @@ func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen
 func (r *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
 
 	if r.Sequence && (!spec.SupportsSequence || !gen.IsPrefixMode()) {
-		return &ValidationError{Field: "sequence", Reason: "sequence numbers (-s) are supported only for Cisco IOS and Arista EOS prefix modes"}
+		return &ErrorValidation{Field: "sequence", Reason: "sequence numbers (-s) are supported only for Cisco IOS and Arista EOS prefix modes"}
 	}
 
 	if r.Compat == CompatBgpq4 && gen == GenASSet && vendor == VendorJuniper {
-		return &ValidationError{Field: "generation", Reason: "as-sets (-t) in bgpq4 mode are supported for JSON, OpenBGPD, and BIRD only"}
+		return &ErrorValidation{Field: "generation", Reason: "as-sets (-t) in bgpq4 mode are supported for JSON, OpenBGPD, and BIRD only"}
 	}
 
 	if r.ASDot && !spec.SupportsASDot {
-		return &ValidationError{Field: "asdot", Reason: "asdot (-D) is supported only for Cisco IOS"}
+		return &ErrorValidation{Field: "asdot", Reason: "asdot (-D) is supported only for Cisco IOS"}
 	}
 
 	if r.Match != "" && (!spec.SupportsMatch || gen != GenEACL) {
-		return &ValidationError{Field: "match", Reason: "extra match conditions (-M) are supported only for Juniper route-filters (-E)"}
+		return &ErrorValidation{Field: "match", Reason: "extra match conditions (-M) are supported only for Juniper route-filters (-E)"}
 	}
 
 	if gen == GenEACL && af == IPv6 && !spec.SupportsIPv6EACL {
-		return &ValidationError{Field: "address_family", Reason: fmt.Sprintf("IPv6 is not supported for %s %s", vendor, gen)}
+		return &ErrorValidation{Field: "address_family", Reason: fmt.Sprintf("IPv6 is not supported for %s %s", vendor, gen)}
 	}
 
 	if err := r.validateASNOptions(spec, vendor, gen, af); err != nil {
@@ -343,7 +343,7 @@ func (r *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, 
 
 	if vendor == VendorFormat {
 		if _, err := format.CompileCustom(r.CustomFormat); err != nil {
-			return &ValidationError{Field: "custom_format", Reason: "invalid format string", Err: err}
+			return &ErrorValidation{Field: "custom_format", Reason: "invalid format string", Err: err}
 		}
 	}
 
@@ -353,23 +353,23 @@ func (r *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, 
 func (r *Request) validateASNOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
 
 	if gen == GenASPath && r.ASNumber == 0 && !spec.SupportsZeroASPath {
-		return &ValidationError{Field: "as_number", Reason: fmt.Sprintf("-f 0 is not supported for %s", vendor)}
+		return &ErrorValidation{Field: "as_number", Reason: fmt.Sprintf("-f 0 is not supported for %s", vendor)}
 	}
 
 	if gen == GenOASPath && r.ASNumber == 0 {
-		return &ValidationError{Field: "as_number", Reason: "outbound AS-path (-G) requires an ASN >= 1"}
+		return &ErrorValidation{Field: "as_number", Reason: "outbound AS-path (-G) requires an ASN >= 1"}
 	}
 
 	if gen == GenASList && r.ASNumber == 0 {
-		return &ValidationError{Field: "as_number", Reason: "origin AS-list (-H) requires an ASN >= 1"}
+		return &ErrorValidation{Field: "as_number", Reason: "origin AS-list (-H) requires an ASN >= 1"}
 	}
 
 	if r.ValidateASNs && !gen.IsASNMode() {
-		return &ValidationError{Field: "validate_asns", Reason: "ASN validation (-w) is valid only for AS-path or AS-set modes"}
+		return &ErrorValidation{Field: "validate_asns", Reason: "ASN validation (-w) is valid only for AS-path or AS-set modes"}
 	}
 
 	if (gen == GenASPath || gen == GenOASPath || gen == GenASList) && af == IPv6 && !r.ValidateASNs {
-		return &ValidationError{Field: "address_family", Reason: "IPv6 (-6) with AS-path generation requires ASN validation (-w)"}
+		return &ErrorValidation{Field: "address_family", Reason: "IPv6 (-6) with AS-path generation requires ASN validation (-w)"}
 	}
 
 	return nil
@@ -495,7 +495,7 @@ func (r *Request) effectiveAF() (AddressFamily, error) {
 		return r.AddressFamily, nil
 
 	default:
-		return "", &ValidationError{
+		return "", &ErrorValidation{
 			Field:  "address_family",
 			Reason: fmt.Sprintf("unknown address family %q", r.AddressFamily),
 		}

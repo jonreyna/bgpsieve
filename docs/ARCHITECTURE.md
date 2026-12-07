@@ -2,13 +2,13 @@
 
 This document describes the internal protocol mechanics, radix tree transformations, and minimal interface boundaries of `bgpsieve` (derived from `bgpq3` by Alexandre Snarskii).
 
-## 1. IRRd Pipelined Protocol Sequence (`irrd` & `expander`)
+## 1. IRRd Pipelined Protocol Sequence (`irrd` & `expand`)
 
-`expander.Engine` issues persistent TCP port-43 IRRd queries through a 1-method `irrd.Querier`. When pipelining is enabled (default), `irrd.Pipeline` separates writing and reading into bounded full-duplex windows so multi-thousand-ASN expansions complete 10–30× faster than sequential mode (`-T`).
+`expand.Engine` issues persistent TCP port-43 IRRd queries through a 1-method `irrd.Querier`. When pipelining is enabled (default), `irrd.Pipeline` separates writing and reading into bounded full-duplex windows so multi-thousand-ASN expansions complete 10–30× faster than sequential mode (`-T`).
 
 ```mermaid
 sequenceDiagram
-    participant E as expander.Engine
+    participant E as expand.Engine
     participant W as irrd.Pipeline Writer
     participant R as irrd.Pipeline Reader
     participant S as IRRd Server (:43)
@@ -50,7 +50,7 @@ sequenceDiagram
 
 ### Key Safety Invariants
 - **Source Isolation**: `irrd.Pool` keys connection buckets by `(addr, canonicalSources)` and never mutates `!s` mid-checkout. A global `MaxTotalConns` cap evicts least-recently-used idle buckets to prevent FD exhaustion.
-- **Per-Backend Politeness**: `irrd.MiddlewareQuerierPolite` (100% stdlib) maintains an isolated token bucket, concurrency cap, and 3-state circuit breaker (`Closed` → `Open` → single-probe `HalfOpen`) per logical backend.
+- **Per-Backend Politeness**: `irrd.QuerierMiddlewarePolite` (100% stdlib) maintains an isolated token bucket, concurrency cap, and 3-state circuit breaker (`Closed` → `Open` → single-probe `HalfOpen`) per logical backend.
 - **Zero-Dial Static Prefixes**: Static prefixes and RPSL ranges never dial IRRd unless an AS-SET, ROUTE-SET, or ASN is also present.
 
 ---
@@ -180,7 +180,7 @@ classDiagram
     Generator --> Transformer
     Generator --> Renderer
     Expander --> Querier
-    Expander ..> RawCache : MiddlewareExpanderCache
+    Expander ..> RawCache : ExpanderMiddlewareCache
     Renderer --> VendorSpec
     VendorSpec --> FormatInterface
     Transformer --> Result

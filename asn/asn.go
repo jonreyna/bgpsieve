@@ -13,7 +13,7 @@ const TransitionASN ASN = 23456
 
 // ErrInvalidASN indicates that a string could not be parsed as a valid 32-bit
 // Autonomous System Number in either asplain or asdot notation.
-var ErrInvalidASN = errors.New("invalid ASN")
+var ErrInvalidASN = errors.New("invalid asn")
 
 const (
 	maxASN16 = 65535

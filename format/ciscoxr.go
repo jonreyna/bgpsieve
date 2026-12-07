@@ -49,7 +49,7 @@ func formatCiscoXR(ctx context.Context, w io.Writer, res *Result, opts *Options)
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -71,7 +71,7 @@ func formatCiscoXR(ctx context.Context, w io.Writer, res *Result, opts *Options)
 	return ew.flush()
 }
 
-func writeCiscoXRPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeCiscoXRPrefixList(ew *writeState, res *Result, o *Options) {
 
 	if !o.NoDelete {
 		ew.printf("no prefix-set %s\n", o.Name)
@@ -91,7 +91,7 @@ func writeCiscoXRPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\nend-set\n")
 }
 
-func writeCiscoXRPrefixEntry(ew *errWriter, e radix.Entry, needsComma, bgpq4Indent bool) {
+func writeCiscoXRPrefixEntry(ew *writeState, e radix.Entry, needsComma, bgpq4Indent bool) {
 
 	indent := "  "
 	if bgpq4Indent {
@@ -116,7 +116,7 @@ func writeCiscoXRPrefixEntry(ew *errWriter, e radix.Entry, needsComma, bgpq4Inde
 	ew.printf("%s%s le %d", sep, e.Prefix, e.AggregateHi)
 }
 
-func writeCiscoXRASPath(ew *errWriter, res *Result, o *Options) {
+func writeCiscoXRASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("as-path-set %s", o.Name)
 
@@ -149,7 +149,7 @@ func writeCiscoXRASPath(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\nend-set\n")
 }
 
-func writeCiscoXROASPath(ew *errWriter, res *Result, o *Options) {
+func writeCiscoXROASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("as-path-set %s", o.Name)
 
@@ -177,7 +177,7 @@ func writeCiscoXROASPath(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\nend-set\n")
 }
 
-func writeCiscoXRASPathToken(ew *errWriter, linePrefix string, a uint64, comma *bool, nc *int, width int) {
+func writeCiscoXRASPathToken(ew *writeState, linePrefix string, a uint64, comma *bool, nc *int, width int) {
 
 	if *nc == 0 {
 		if *comma {

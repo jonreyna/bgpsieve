@@ -30,11 +30,11 @@ type ServerDeps struct {
 	// Cache is the underlying raw-expansion cache (queried for /v1/status, /v1/cache/stats, DELETE /v1/cache).
 	Cache RawCache
 	// Limiter enforces per-IP bounded LRU rate limits.
-	Limiter *PerIPLimiter
+	Limiter *IPRateLimit
 	// BackendStatus tracks per-backend circuit-breaker states for /v1/status.
-	BackendStatus *BackendStatusTracker
-	// RPKIManager optionally supplies the server-managed VRP table for pruning and /v1/rpki.
-	RPKIManager *RPKIManager
+	BackendStatus *BackendStatus
+	// RPKIStore optionally supplies the server-managed VRP table for pruning and /v1/rpki.
+	RPKIStore *RPKIStore
 	// Metrics holds Go kit ServiceMetrics for endpoint RED counters/histograms.
 	Metrics *obs.ServiceMetrics
 	// Tracer creates OTel endpoint spans.

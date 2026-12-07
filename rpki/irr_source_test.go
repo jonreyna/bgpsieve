@@ -130,7 +130,7 @@ func TestLoadFromIRRd(t *testing.T) {
 
 			tbl, err := rpki.LoadFromIRRd(context.Background(), pool, "local", srv.Addr(), prefixes)
 			if tc.wantErr {
-				if _, ok := errors.AsType[*irrd.ProtocolError](err); !ok {
+				if _, ok := errors.AsType[*irrd.ErrorProtocol](err); !ok {
 					t.Fatalf("LoadFromIRRd error = %v, want an IRRd protocol error", err)
 				}
 

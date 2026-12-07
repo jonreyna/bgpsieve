@@ -208,13 +208,13 @@ func TestClientHandshakeErrorsAndValidation(t *testing.T) {
 		t.Fatalf("Dial invalid source err = %v, want ErrInvalidSource", err)
 	}
 
-	var protoErr *ProtocolError
+	var protoErr *ErrorProtocol
 	if !errors.As(err, &protoErr) || protoErr.Code != 'F' {
-		t.Fatalf("expected ProtocolError with code F, got %v", err)
+		t.Fatalf("expected ErrorProtocol with code F, got %v", err)
 	}
 
-	if protoErr.Error() == "" || (&ProtocolError{Code: 'E', Message: "dup"}).Error() == "" {
-		t.Fatal("ProtocolError.Error() should be non-empty")
+	if protoErr.Error() == "" || (&ErrorProtocol{Code: 'E', Message: "dup"}).Error() == "" {
+		t.Fatal("ErrorProtocol.Error() should be non-empty")
 	}
 
 	// Invalid identify string with CR/LF rejected before dialing.
@@ -268,13 +268,13 @@ func TestResponseErr(t *testing.T) {
 		t.Fatal("D should return ErrKeyNotFound")
 	}
 
-	var pe *ProtocolError
+	var pe *ErrorProtocol
 	if !errors.As((Response{Code: 'E', Message: "multiple"}).Err("!gas1"), &pe) || pe.Code != 'E' {
-		t.Fatal("E should return ProtocolError")
+		t.Fatal("E should return ErrorProtocol")
 	}
 
 	if !errors.As((Response{Code: 'F', Message: "failed"}).Err("!gas1"), &pe) || pe.Code != 'F' {
-		t.Fatal("F should return ProtocolError")
+		t.Fatal("F should return ErrorProtocol")
 	}
 
 	if !errors.Is((Response{Code: 'Z'}).Err("!gas1"), ErrMalformedReply) {

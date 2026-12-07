@@ -79,7 +79,7 @@ func TestPropertyAggregationExactnessAndOptimality(t *testing.T) {
 	rng := rand.New(rand.NewPCG(20261205, 1))
 
 	for trial := range 250 {
-		tree := radix.NewIPv4Tree()
+		tree := radix.IPv4Tree()
 		inputSet := make(map[netip.Prefix]bool)
 
 		density := 0.1 + 0.8*rng.Float64()
@@ -162,7 +162,7 @@ func TestPropertyOrderIndependenceAndDeterminism(t *testing.T) {
 		}
 
 		build := func(order []netip.Prefix) []radix.Entry {
-			tr := radix.NewIPv4Tree()
+			tr := radix.IPv4Tree()
 			for _, p := range order {
 				tr.Insert(p)
 			}
@@ -211,7 +211,7 @@ func TestPropertyIPv6AggregationOrderIndependence(t *testing.T) {
 		}
 
 		run := func(list []netip.Prefix) []radix.Entry {
-			tr := radix.NewIPv6Tree()
+			tr := radix.IPv6Tree()
 			for _, p := range list {
 				tr.Insert(p)
 			}

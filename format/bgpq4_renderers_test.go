@@ -14,8 +14,8 @@ import (
 func buildTestPrefixResult(v4, v6 []string, aggregate bool) *format.Result {
 
 	res := &format.Result{
-		V4:   radix.NewIPv4Tree(),
-		V6:   radix.NewIPv6Tree(),
+		V4:   radix.IPv4Tree(),
+		V6:   radix.IPv6Tree(),
 		ASNs: asn.NewSet(),
 	}
 
@@ -38,8 +38,8 @@ func buildTestPrefixResult(v4, v6 []string, aggregate bool) *format.Result {
 func buildTestASNResult(asns ...asn.ASN) *format.Result {
 
 	res := &format.Result{
-		V4:   radix.NewIPv4Tree(),
-		V6:   radix.NewIPv6Tree(),
+		V4:   radix.IPv4Tree(),
+		V6:   radix.IPv6Tree(),
 		ASNs: asn.NewSet(),
 	}
 

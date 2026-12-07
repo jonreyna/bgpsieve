@@ -29,7 +29,7 @@ func ExamplePool_QueryBatch() {
 	defer func() { _ = pool.Close() }()
 
 	// Wrap the pool with per-backend outbound politeness middleware.
-	querier := irrd.MiddlewareQuerierPolite(irrd.PoliteConfig{
+	querier := irrd.QuerierMiddlewarePolite(irrd.PoliteConfig{
 		RequestsPerSecond: 10,
 		Burst:             10,
 		MaxConcurrent:     2,

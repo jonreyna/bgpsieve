@@ -207,7 +207,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		slog.Bool("public_polite_mode", cfg.IRRd.Polite.Enabled),
 	)
 
-	tp, shutdownOTel, err := obs.InitTracerProvider(ctx, &obs.OTelConfig{
+	tracing, err := obs.NewTracing(ctx, &obs.OTelConfig{
 		ServiceVersion: version,
 	})
 
@@ -219,12 +219,12 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	defer func() {
 		sdCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 		defer cancel()
-		if sdErr := shutdownOTel(sdCtx); sdErr != nil {
+		if sdErr := tracing.Shutdown(sdCtx); sdErr != nil {
 			logger.WarnContext(sdCtx, "otel shutdown failed", slog.Any("error", sdErr))
 		}
 	}()
 
-	tracer := tp.Tracer("github.com/jonreyna/bgpsieve/cmd/bgpsieved")
+	tracer := tracing.Tracer("github.com/jonreyna/bgpsieve/cmd/bgpsieved")
 
 	reg, err := buildRegistry(cfg.Plugins.TemplateDir)
 	if err != nil {
@@ -237,15 +237,15 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		promcollectors.NewProcessCollector(promcollectors.ProcessCollectorOpts{}),
 	)
 
-	svcMetrics := obs.NewPrometheusServiceMetrics(promReg)
-	irrdMetrics := obs.NewPrometheusIRRdMetrics(promReg)
+	svcMetrics := obs.ServiceMetricsPrometheus(promReg)
+	irrdMetrics := obs.IRRdMetricsPrometheus(promReg)
 
 	backendNames := make([]string, 0, len(cfg.IRRd.Backends))
 	for name := range cfg.IRRd.Backends {
 		backendNames = append(backendNames, name)
 	}
 
-	statusTracker := httpapi.NewBackendStatusTracker(backendNames)
+	statusTracker := httpapi.NewBackendStatus(backendNames)
 	pool := newIRRdPool(cfg, irrdMetrics)
 	defer func() {
 		if closeErr := pool.Close(); closeErr != nil {
@@ -257,10 +257,10 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
 
 	exp := bgpsieve.ExpanderChain(
-		obs.MiddlewareExpanderLog(logger),
-		obs.MiddlewareExpanderMetrics(svcMetrics),
-		obs.MiddlewareExpanderTrace(tracer),
-		httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+		obs.ExpanderMiddlewareLog(logger),
+		obs.ExpanderMiddlewareMetrics(svcMetrics),
+		obs.ExpanderMiddlewareTrace(tracer),
+		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 			TTL:             cfg.Cache.TTL,
 			StaleTTL:        cfg.Cache.StaleTTL,
 			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
@@ -269,9 +269,9 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		}),
 	)(bgpsieve.NewExpander(querier))
 
-	xform := obs.MiddlewareTransformerTrace(tracer)(bgpsieve.DefaultTransformer())
-	rend := obs.MiddlewareRendererTrace(tracer)(bgpsieve.NewRenderer(reg))
-	limiter := httpapi.NewPerIPLimiter(
+	xform := obs.TransformerMiddlewareTrace(tracer)(bgpsieve.DefaultTransformer())
+	rend := obs.RendererMiddlewareTrace(tracer)(bgpsieve.NewRenderer(reg))
+	limiter := httpapi.NewIPRateLimit(
 		cfg.Limits.RateLimitRPMPerIP,
 		cfg.Limits.NoCacheLimitRPMPerIP,
 		cfg.Limits.MaxTrackedClientIPs,
@@ -301,7 +301,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		Cache:         cache,
 		Limiter:       limiter,
 		BackendStatus: statusTracker,
-		RPKIManager:   rpkiMgr,
+		RPKIStore:     rpkiMgr,
 		Metrics:       svcMetrics,
 		Tracer:        tracer,
 		Logger:        logger,
@@ -443,20 +443,20 @@ func buildQuerier(
 	cfg *config.Config,
 	pool *irrd.Pool,
 	m *obs.IRRdMetrics,
-	tracker *httpapi.BackendStatusTracker,
+	tracker *httpapi.BackendStatus,
 	tracer trace.Tracer,
 	logger *slog.Logger,
 ) irrd.Querier {
 
-	var chain []irrd.MiddlewareQuerier
+	var chain []irrd.QuerierMiddleware
 	chain = append(chain,
-		obs.MiddlewareQuerierLog(logger),
-		obs.MiddlewareQuerierMetrics(m),
-		obs.MiddlewareQuerierTrace(tracer),
+		obs.QuerierMiddlewareLog(logger),
+		obs.QuerierMiddlewareMetrics(m),
+		obs.QuerierMiddlewareTrace(tracer),
 	)
 
 	if cfg.IRRd.Polite.Enabled {
-		chain = append(chain, irrd.MiddlewareQuerierPolite(irrd.PoliteConfig{
+		chain = append(chain, irrd.QuerierMiddlewarePolite(irrd.PoliteConfig{
 			RequestsPerSecond: cfg.IRRd.Polite.RequestsPerSecond,
 			Burst:             cfg.IRRd.Polite.Burst,
 			MaxConcurrent:     cfg.IRRd.Polite.MaxConcurrentPerBackend,
@@ -561,9 +561,9 @@ func startRPKIManager(
 	cfg *config.Config,
 	metrics *obs.ServiceMetrics,
 	logger *slog.Logger,
-) (*httpapi.RPKIManager, <-chan struct{}) {
+) (*httpapi.RPKIStore, <-chan struct{}) {
 
-	mgr := httpapi.NewRPKIManager(&cfg.RPKI, &httpapi.RPKIManagerOptions{
+	mgr := httpapi.NewRPKIStore(&cfg.RPKI, &httpapi.RPKIStoreOptions{
 		Metrics: metrics,
 		Logger:  logger,
 		Version: version,
