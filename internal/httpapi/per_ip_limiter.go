@@ -54,7 +54,7 @@ func (l *PerIPLimiter) Allow(ip string, noCache bool) bool {
 }
 
 // AllowN atomically checks and deducts n tokens from the standard bucket (and
-// the noCache bucket when noCache is true), cancelling any partial reservation
+// the noCache bucket when noCache is true), canceling any partial reservation
 // if either bucket rejects so scarce noCache tokens are never leaked.
 func (l *PerIPLimiter) AllowN(ip string, noCache bool, n int) bool {
 

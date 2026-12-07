@@ -26,11 +26,10 @@ jobs:
         with:
           go-version: stable
 
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15
-          args: --build-tags=integration,live_irrd
+      # The pre-commit hook pins golangci-lint and refuses binary files; --all
+      # checks every tracked file for binaries instead of the staged ones.
+      - name: Check binaries, formatting, and lint
+        run: ./.githooks/pre-commit --all
 
       - name: Verify go doc
         run: |
@@ -40,7 +39,7 @@ jobs:
           done
 
       - name: Lint shell scripts
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh .githooks/pre-commit
 
       - name: Verify reproducible builds
         run: ./scripts/verify-reproducible.sh

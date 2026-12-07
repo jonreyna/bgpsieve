@@ -1,3 +1,17 @@
+# Linter review: golangci-lint v2.15.0 on 2026-12-06.
+#
+# The version is pinned in .githooks/pre-commit, which CI's lint job runs too.
+# Decisions not obvious from the inline notes:
+# - Formatters are gofmt and goimports only. gci is gone: Go's own formatting
+#   keeps the blank lines the house rules ask for, and goimports already groups
+#   standard, third-party, and local imports.
+# - misspell checks American spelling. "Unrecognised" is ignored because it is
+#   IRRd's own reply text, which the fake IRRd in irrd/irrdtest reproduces.
+# - The linter set is still an explicit list (default: none). The house
+#   starter config (default: all, with a short disable list) reports 1,582
+#   findings here, mostly varnamelen (760), errcheck's check-blank (174),
+#   err113 (120), wrapcheck (117), and mnd (91). Switching belongs with the
+#   naming pass that renames the exported API, so the churn lands once.
 version: "2"
 
 run:
@@ -6,17 +20,17 @@ run:
   modules-download-mode: readonly
 
 formatters:
+  # Only gofmt and goimports. Never gofumpt, golines, or gci: they impose their
+  # own whitespace (gofumpt deletes the blank line after a signature).
   enable:
-    - gofmt # preferred over gofumpt so blank lines after function/method signatures are preserved
-    - gci
+    - gofmt
+    - goimports
   settings:
     gofmt:
       simplify: true
-    gci:
-      sections:
-        - standard
-        - default
-        - prefix(github.com/jonreyna/bgpsieve)
+    goimports:
+      local-prefixes:
+        - github.com/jonreyna/bgpsieve
 
 linters:
   default: none
@@ -159,6 +173,11 @@ linters:
     godot:
       scope: declarations
       capital: true
+
+    misspell:
+      locale: US
+      ignore-rules:
+        - unrecognised
 
     depguard:
       rules:

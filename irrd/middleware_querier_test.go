@@ -198,11 +198,11 @@ func TestMiddlewareQuerierPoliteHalfOpenCancelAndThrottle(t *testing.T) {
 	// Wait past cool-down, then cancel a half-open probe mid-call -> must NOT wedge half-open!
 	time.Sleep(35 * time.Millisecond)
 
-	cancelledCtx, cancel := context.WithCancel(context.Background())
+	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := q.QueryBatch(cancelledCtx, &BatchRequest{Addr: "whois.radb.net:43"}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled probe err = %v, want context.Canceled", err)
+	if _, err := q.QueryBatch(canceledCtx, &BatchRequest{Addr: "whois.radb.net:43"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled probe err = %v, want context.Canceled", err)
 	}
 
 	// Immediately retry with healthy backend -> succeeds without waiting another OpenDuration!
@@ -277,7 +277,7 @@ func TestMiddlewareQuerierPoliteSemaphoreAndThrottleCancel(t *testing.T) {
 
 	<-entered
 
-	// Caller cancelled while waiting on token bucket returns context.DeadlineExceeded.
+	// Caller canceled while waiting on token bucket returns context.DeadlineExceeded.
 	ctx1, cancel1 := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel1()
 
