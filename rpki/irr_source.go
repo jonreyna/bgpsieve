@@ -2,6 +2,7 @@ package rpki
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -69,8 +70,8 @@ func ParsePseudoObjects(rpsl string) ([]VRP, int) {
 }
 
 // ParsePseudoObjectTokens parses whitespace-tokenized RPSL RPKI pseudo-objects
-// as returned in [irrd.Response.Tokens] for !mroute,<prefix> / !mroute6,<prefix>
-// queries against source RPKI.
+// as returned in [irrd.Response.Tokens] for !r<prefix>,L queries against
+// source RPKI.
 func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 
 	var (
@@ -176,8 +177,12 @@ func (s *rpslStanza) toVRP() (VRP, bool) {
 	}).Normalize()
 }
 
-// LoadFromIRRd fetches covering RPKI pseudo-objects (including max-length) from
-// IRRd source "RPKI" for prefixes using !r<prefix>,L followed by !mroute / !mroute6.
+// LoadFromIRRd loads the RPKI pseudo-objects that cover prefixes from IRRd
+// source "RPKI". It sends one !r<prefix>,L query per distinct prefix, and
+// IRRd 4 answers each with the full route and route6 objects (max-length
+// included) whose prefix covers it. A "key not found" or empty reply means no
+// ROA covers that prefix. Any other reply fails the load, since a table with
+// gaps would make routes look NotFound when they are Invalid.
 func LoadFromIRRd(ctx context.Context, q irrd.Querier, backend, addr string, prefixes []netip.Prefix) (*Table, error) {
 
 	now := time.Now().UTC()
@@ -190,78 +195,43 @@ func LoadFromIRRd(ctx context.Context, q irrd.Querier, backend, addr string, pre
 		return NewTable(nil, &meta), nil
 	}
 
-	// Step 1: discover all covering RPKI pseudo-object prefixes via !r<p>,L.
 	uniqueInputs := deduplicatePrefixes(prefixes)
-	coverCmds := make([]string, len(uniqueInputs))
+	cmds := make([]string, len(uniqueInputs))
 	for i, p := range uniqueInputs {
-		coverCmds[i] = "!r" + p.String() + ",L"
+		cmds[i] = "!r" + p.String() + ",L"
 	}
 
-	coverResps, err := q.QueryBatch(ctx, &irrd.BatchRequest{
+	resps, err := q.QueryBatch(ctx, &irrd.BatchRequest{
 		Backend:  backend,
 		Addr:     addr,
 		Sources:  []string{"RPKI"},
-		Commands: coverCmds,
+		Commands: cmds,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	covering := collectCoveringPrefixes(coverResps)
-	if len(covering) == 0 {
-		return NewTable(nil, &meta), nil
-	}
-
-	// Step 2: fetch full RPSL route/route6 pseudo-objects (including max-length).
-	objCmds := make([]string, len(covering))
-	for i, p := range covering {
-		if p.Addr().Is6() {
-			objCmds[i] = "!mroute6," + p.String()
-		} else {
-			objCmds[i] = "!mroute," + p.String()
-		}
-	}
-
-	objResps, err := q.QueryBatch(ctx, &irrd.BatchRequest{
-		Backend:  backend,
-		Addr:     addr,
-		Sources:  []string{"RPKI"},
-		Commands: objCmds,
-	})
-	if err != nil {
-		return nil, err
+	if len(resps) != len(cmds) {
+		return nil, fmt.Errorf("load RPKI from IRRd: %d replies for %d queries: %w", len(resps), len(cmds), irrd.ErrMalformedReply)
 	}
 
 	var vrps []VRP
-	for _, resp := range objResps {
-		if resp.Code != 'A' {
-			continue
-		}
+	for i, resp := range resps {
+		switch resp.Code {
+		case 'A':
+			parsed, bad := ParsePseudoObjectTokens(resp.Tokens)
+			vrps = append(vrps, parsed...)
+			meta.Malformed += bad
 
-		parsed, bad := ParsePseudoObjectTokens(resp.Tokens)
-		vrps = append(vrps, parsed...)
-		meta.Malformed += bad
+		case 'C', 'D':
+			// No ROA covers this prefix.
+
+		default:
+			return nil, fmt.Errorf("load RPKI from IRRd: %w", resp.Err(cmds[i]))
+		}
 	}
 
 	return NewTable(vrps, &meta), nil
-}
-
-func collectCoveringPrefixes(resps []irrd.Response) []netip.Prefix {
-
-	var covering []netip.Prefix
-	for _, resp := range resps {
-		if resp.Code != 'A' {
-			continue
-		}
-
-		for _, tok := range resp.Tokens {
-			if p, parseErr := netip.ParsePrefix(strings.TrimSpace(tok)); parseErr == nil {
-				covering = append(covering, p.Masked())
-			}
-		}
-	}
-
-	return deduplicatePrefixes(covering)
 }
 
 func deduplicatePrefixes(in []netip.Prefix) []netip.Prefix {

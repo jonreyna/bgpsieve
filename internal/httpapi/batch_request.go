@@ -451,7 +451,7 @@ func toBatchProblem(err error) *BatchProblem {
 		problemType = "validation_error"
 		detail = err.Error()
 
-	case errors.Is(err, bgpsieve.ErrObjectMissing):
+	case errors.Is(err, bgpsieve.ErrObjectMissing) || errors.Is(err, bgpsieve.ErrAllInvalid):
 		status = http.StatusNotFound
 		problemType = "not_found"
 		detail = err.Error()

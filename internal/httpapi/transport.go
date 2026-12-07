@@ -385,7 +385,7 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 	case errors.Is(err, ErrAdminDisabled):
 		writeProblem(w, http.StatusNotFound, "not_found", "administrative endpoint is disabled")
 
-	case errors.Is(err, bgpsieve.ErrObjectMissing):
+	case errors.Is(err, bgpsieve.ErrObjectMissing) || errors.Is(err, bgpsieve.ErrAllInvalid):
 		writeProblem(w, http.StatusNotFound, "not_found", err.Error())
 
 	case errors.Is(err, ErrUnauthorized):

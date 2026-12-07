@@ -3,6 +3,7 @@ package bgpsieve_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -305,6 +306,21 @@ func TestTransformRPKIPruning(t *testing.T) {
 		}
 	})
 
+	t.Run("nil_origins_fail_instead_of_keeping_everything", func(t *testing.T) {
+
+		t.Parallel()
+
+		v4 := radix.NewIPv4Tree()
+		v4.Insert(mustTestPrefix(t, "198.51.100.0/24"))
+		_, err := bgpsieve.DefaultTransformer().Transform(context.Background(), &bgpsieve.RawResult{V4: v4}, &bgpsieve.TransformOptions{
+			RPKITable:       mustTestVRPTable([]rpki.VRP{{Prefix: mustTestPrefix(t, "198.51.100.0/24"), ASN: 100}}),
+			RPKIDropInvalid: true,
+		})
+		if !errors.Is(err, bgpsieve.ErrMissingOrigins) {
+			t.Fatalf("Transform error = %v, want ErrMissingOrigins", err)
+		}
+	})
+
 	t.Run("validation_rejects_missing_table_or_invalid_policy", func(t *testing.T) {
 		t.Parallel()
 
@@ -431,5 +447,187 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestTransformRPKICapsRefinement checks that -R and -r never extend an entry
+// past the lengths RPKI allows once pruning is on, since a prefix-list range
+// would otherwise admit more-specifics that validation marks Invalid.
+func TestTransformRPKICapsRefinement(t *testing.T) {
+
+	t.Parallel()
+
+	type route struct {
+		prefix string
+		origin uint32 // 0 means the origin is unknown, as for a static prefix.
+	}
+
+	newVRP := func(prefix string, maxLength uint8, asn uint32) rpki.VRP {
+		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: asn}
+	}
+
+	newRange := func(prefix string, low, hi uint8) radix.Entry {
+		return radix.Entry{Prefix: netip.MustParsePrefix(prefix), IsAggregate: true, AggregateLow: low, AggregateHi: hi}
+	}
+
+	exact := func(prefix string) radix.Entry { return radix.Entry{Prefix: netip.MustParsePrefix(prefix)} }
+
+	cases := []struct {
+		name        string
+		routes      []route
+		vrps        []rpki.VRP
+		refineLow   uint8
+		refineHigh  uint8
+		noDrop      bool
+		wantEntries []radix.Entry
+	}{
+		{
+			name:        "stops_at_vrp_max_length",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("198.51.100.0/22", 22, 100)},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{exact("198.51.100.0/22")},
+		},
+		{
+			name:        "refines_up_to_vrp_max_length",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("198.51.100.0/22", 23, 100)},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 22, 23)},
+		},
+		{
+			name:        "refines_fully_when_vrp_allows",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("198.51.100.0/22", 24, 100)},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 22, 24)},
+		},
+		{
+			name:   "largest_matching_max_length_wins",
+			routes: []route{{"198.51.100.0/22", 100}},
+			vrps: []rpki.VRP{
+				newVRP("198.51.100.0/22", 22, 100),
+				newVRP("198.51.96.0/20", 24, 100),
+			},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 22, 24)},
+		},
+		{
+			name:   "other_origins_max_length_ignored",
+			routes: []route{{"198.51.100.0/22", 100}},
+			vrps: []rpki.VRP{
+				newVRP("198.51.100.0/22", 22, 100),
+				newVRP("198.51.100.0/22", 24, 200),
+			},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{exact("198.51.100.0/22")},
+		},
+		{
+			name:        "not_found_stops_before_inner_vrp",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("198.51.101.0/24", 24, 999)},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 22, 23)},
+		},
+		{
+			name:        "not_found_without_inner_vrp_refines_fully",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("203.0.113.0/24", 24, 999)},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 22, 24)},
+		},
+		{
+			name:        "unknown_origin_under_vrp_stays_exact",
+			routes:      []route{{"198.51.100.0/22", 0}},
+			vrps:        []rpki.VRP{newVRP("198.51.100.0/22", 24, 100)},
+			refineHigh:  24,
+			wantEntries: []radix.Entry{exact("198.51.100.0/22")},
+		},
+		{
+			name: "more_specific_keeps_its_own_range",
+			routes: []route{
+				{"198.51.0.0/16", 100},
+				{"198.51.64.0/18", 100},
+			},
+			vrps: []rpki.VRP{
+				newVRP("198.51.0.0/16", 20, 100),
+				newVRP("198.51.64.0/18", 24, 100),
+			},
+			refineHigh: 24,
+			wantEntries: []radix.Entry{
+				newRange("198.51.0.0/16", 16, 20),
+				newRange("198.51.64.0/18", 18, 24),
+			},
+		},
+		{
+			name:        "refine_low_capped",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("198.51.100.0/22", 23, 100)},
+			refineLow:   23,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 23, 23)},
+		},
+		{
+			name:      "refine_low_above_cap_removes_entry",
+			routes:    []route{{"198.51.100.0/22", 100}},
+			vrps:      []rpki.VRP{newVRP("198.51.100.0/22", 23, 100)},
+			refineLow: 24,
+		},
+		{
+			name:        "ipv6_capped",
+			routes:      []route{{"2001:db8::/32", 100}},
+			vrps:        []rpki.VRP{newVRP("2001:db8::/32", 40, 100)},
+			refineHigh:  48,
+			wantEntries: []radix.Entry{newRange("2001:db8::/32", 32, 40)},
+		},
+		{
+			name:        "without_drop_invalid_rpki_ignored",
+			routes:      []route{{"198.51.100.0/22", 100}},
+			vrps:        []rpki.VRP{newVRP("198.51.100.0/22", 22, 100)},
+			refineHigh:  24,
+			noDrop:      true,
+			wantEntries: []radix.Entry{newRange("198.51.100.0/22", 22, 24)},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+
+			raw := &bgpsieve.RawResult{Origins: expander.NewOriginIndex()}
+			for _, r := range tc.routes {
+				p := netip.MustParsePrefix(r.prefix)
+				tree := &raw.V4
+				if p.Addr().Is6() {
+					tree = &raw.V6
+				}
+
+				if *tree == nil {
+					*tree = radix.NewTree(p.Addr().Is6())
+				}
+
+				(*tree).Insert(p)
+				if r.origin == 0 {
+					raw.Origins.MarkUnknown(p, expander.OriginSourceStatic)
+				} else {
+					raw.Origins.AddOrigin(p, asn.ASN(r.origin), expander.OriginSourceIRR)
+				}
+			}
+
+			res, err := bgpsieve.DefaultTransformer().Transform(context.Background(), raw, &bgpsieve.TransformOptions{
+				RPKITable:       mustTestVRPTable(tc.vrps),
+				RPKIDropInvalid: !tc.noDrop,
+				RefineLow:       tc.refineLow,
+				RefineHigh:      tc.refineHigh,
+			})
+			if err != nil {
+				t.Fatalf("Transform: %v", err)
+			}
+
+			got := append(collectTreeEntries(res.V4), collectTreeEntries(res.V6)...)
+			if !slices.Equal(got, tc.wantEntries) {
+				t.Errorf("entries = %+v, want %+v", got, tc.wantEntries)
+			}
+		})
 	}
 }

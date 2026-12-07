@@ -9,9 +9,12 @@
 //   - 1: usage, validation, or general error
 //   - 2: IRR server unreachable, network error, or --timeout deadline exceeded
 //   - 3: output changed compared to --previous FILE
-//   - 4: IRR object missing or expanded to an empty result (--fail-on-missing)
+//   - 4: IRR object missing or expanded to an empty result, including when RPKI
+//     pruning dropped every prefix (--fail-on-missing)
 //   - 5: safety cap exceeded (--max-prefixes, --max-asns, or range/payload limit)
-//   - 6: RPKI VRP dataset is stale (--rpki-max-age exceeded)
+//   - 6: RPKI VRP dataset is stale, undated, or dated in the future
+//   - 7: RPKI VRP or SLURM input failed to load (unreachable URL, unreadable
+//     file, or invalid JSON)
 //
 // Derived from bgpq3, originally created by Alexandre Snarskii
 // (http://snar.spb.ru/prog/bgpq3/), with bgpq4 compatibility.

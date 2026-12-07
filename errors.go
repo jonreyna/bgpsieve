@@ -18,4 +18,11 @@ var (
 	// ErrObjectMissing indicates that a requested IRR object was not found or
 	// expanded to an empty result when [Request.FailOnMissing] was set.
 	ErrObjectMissing = errors.New("bgpsieve: object missing")
+	// ErrMissingOrigins indicates that RPKI pruning was requested for a
+	// [RawResult] without an origin index, so no route could be validated.
+	ErrMissingOrigins = errors.New("bgpsieve: missing origins")
+	// ErrAllInvalid indicates that RPKI pruning dropped every prefix when
+	// [Request.FailOnMissing] was set, so the objects themselves were found
+	// but nothing they hold survived validation.
+	ErrAllInvalid = errors.New("bgpsieve: all invalid")
 )

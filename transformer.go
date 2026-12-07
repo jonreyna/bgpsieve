@@ -59,6 +59,10 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		return nil, err
 	}
 
+	if o.RPKIDropInvalid && raw.Origins == nil {
+		return nil, fmt.Errorf("%w: RPKI pruning validates each prefix against its origin ASNs", ErrMissingOrigins)
+	}
+
 	v4 := raw.V4.Clone()
 	v6 := raw.V6.Clone()
 	asns := raw.ASNs.Clone()
@@ -86,8 +90,13 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	// descendants into glue nodes, excluding routes shorter than RefineLow.
 	retainedRoutes := countRetainedRoutes(v4, o.RefineLow) + countRetainedRoutes(v6, o.RefineLow)
 
-	applyRefine(v4, 32, o.RefineLow, o.RefineHigh)
-	applyRefine(v6, 128, o.RefineLow, o.RefineHigh)
+	var refineLimit func(netip.Prefix) uint8
+	if o.RPKIDropInvalid && o.RPKITable != nil {
+		refineLimit = rpkiRefineLimit(origins, o.RPKITable)
+	}
+
+	applyRefine(v4, 32, o.RefineLow, o.RefineHigh, refineLimit)
+	applyRefine(v6, 128, o.RefineLow, o.RefineHigh, refineLimit)
 
 	stats.BeforeAggregateV4 = countActiveEntries(v4)
 	stats.BeforeAggregateV6 = countActiveEntries(v6)
@@ -313,7 +322,29 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expander.OriginIndex, tab
 	return true, hasValid
 }
 
-func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8) {
+// rpkiRefineLimit caps how far refinement may extend each entry once RPKI
+// pruning is on, so -R and -r never admit a more-specific that validation
+// would drop. An entry with an unknown origin is capped as if no origin
+// matched, since none can be validated.
+func rpkiRefineLimit(origins *expander.OriginIndex, table *rpki.Table) func(netip.Prefix) uint8 {
+
+	return func(p netip.Prefix) uint8 {
+
+		info, found := origins.Lookup(p)
+		if !found || info.Unknown {
+			return table.MaxSafeLength(p, nil)
+		}
+
+		asns := make([]uint32, len(info.ASNs))
+		for i, a := range info.ASNs {
+			asns[i] = uint32(a)
+		}
+
+		return table.MaxSafeLength(p, asns)
+	}
+}
+
+func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8, limit func(netip.Prefix) uint8) {
 
 	if t == nil || (refineLow == 0 && refineHigh == 0) {
 		return
@@ -324,9 +355,9 @@ func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8) {
 		hi = defaultMax
 	}
 
-	t.Refine(hi)
+	t.RefineCapped(hi, limit)
 	if refineLow > 0 {
-		t.RefineLow(refineLow)
+		t.RefineLowCapped(refineLow, limit)
 	}
 }
 

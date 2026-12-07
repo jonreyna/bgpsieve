@@ -21,6 +21,7 @@ type rpkiCLIConfig struct {
 	slurmPath     string
 	useIRRSource  bool
 	maxAge        time.Duration
+	maxBytes      int64
 	dropInvalid   bool
 	unknownPolicy bgpsieve.UnknownOriginPolicy
 }
@@ -32,8 +33,9 @@ func loadStaticRPKITable(ctx context.Context, rc *rpkiCLIConfig) (*rpki.Table, e
 	}
 
 	opts := &rpki.LoadOptions{
-		MaxAge: rc.maxAge,
-		Source: rc.vrpsSource,
+		MaxAge:   rc.maxAge,
+		MaxBytes: rc.maxBytes,
+		Source:   rc.vrpsSource,
 	}
 
 	var (
@@ -51,7 +53,7 @@ func loadStaticRPKITable(ctx context.Context, rc *rpkiCLIConfig) (*rpki.Table, e
 		return nil, err
 	}
 
-	return applyOptionalSLURM(tbl, rc.slurmPath)
+	return applyOptionalSLURM(tbl, rc)
 }
 
 func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
@@ -84,16 +86,20 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 		return nil, fmt.Errorf("fetch VRP URL %q: unexpected HTTP status %d", rawURL, resp.StatusCode)
 	}
 
+	if lastModified, parseErr := http.ParseTime(resp.Header.Get("Last-Modified")); parseErr == nil {
+		opts.FallbackTimestamp = lastModified
+	}
+
 	return rpki.LoadJSON(resp.Body, opts)
 }
 
-func applyOptionalSLURM(tbl *rpki.Table, slurmPath string) (*rpki.Table, error) {
+func applyOptionalSLURM(tbl *rpki.Table, rc *rpkiCLIConfig) (*rpki.Table, error) {
 
-	if slurmPath == "" {
+	if rc.slurmPath == "" {
 		return tbl, nil
 	}
 
-	s, err := rpki.LoadSLURMFile(slurmPath, 0)
+	s, err := rpki.LoadSLURMFile(rc.slurmPath, rc.maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +117,8 @@ func newIRRdRPKIGenerator(
 	xform bgpsieve.Transformer,
 	rend bgpsieve.Renderer,
 	q irrd.Querier,
-	slurmPath string,
+	rc *rpkiCLIConfig,
+	stderr io.Writer,
 ) bgpsieve.Generator {
 
 	return bgpsieve.GeneratorFunc(func(ctx context.Context, req *bgpsieve.Request, w io.Writer) (*bgpsieve.Result, error) {
@@ -126,7 +133,9 @@ func newIRRdRPKIGenerator(
 			return nil, err
 		}
 
-		tbl, err = applyOptionalSLURM(tbl, slurmPath)
+		warnMalformedVRPs(stderr, tbl)
+
+		tbl, err = applyOptionalSLURM(tbl, rc)
 		if err != nil {
 			return nil, err
 		}

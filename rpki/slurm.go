@@ -1,7 +1,9 @@
 package rpki
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -42,6 +44,9 @@ type rawSLURMDoc struct {
 
 type rawSLURMValidationFilter struct {
 	PrefixFilters []rawSLURMPrefixFilter `json:"prefixFilters"`
+	// BGPsecFilters is accepted so RFC 8416 documents parse, and ignored,
+	// since route origin validation has no use for it.
+	BGPsecFilters []json.RawMessage `json:"bgpsecFilters"`
 }
 
 type rawSLURMPrefixFilter struct {
@@ -52,6 +57,9 @@ type rawSLURMPrefixFilter struct {
 
 type rawSLURMAddedAssertions struct {
 	PrefixAssertions []rawSLURMPrefixAssertion `json:"prefixAssertions"`
+	// BGPsecAssertions is accepted so RFC 8416 documents parse, and ignored,
+	// since route origin validation has no use for it.
+	BGPsecAssertions []json.RawMessage `json:"bgpsecAssertions"`
 }
 
 type rawSLURMPrefixAssertion struct {
@@ -78,7 +86,9 @@ func LoadSLURMFile(path string, maxBytes int64) (s *SLURM, err error) {
 	return LoadSLURM(f, maxBytes)
 }
 
-// LoadSLURM parses an RFC 8416 SLURM JSON document from r.
+// LoadSLURM parses an RFC 8416 SLURM JSON document from r. A member RFC 8416
+// doesn't define is an error, so a misspelled filter or assertion fails the
+// load instead of being dropped without a word.
 func LoadSLURM(r io.Reader, maxBytes int64) (*SLURM, error) {
 
 	if maxBytes <= 0 {
@@ -95,8 +105,14 @@ func LoadSLURM(r io.Reader, maxBytes int64) (*SLURM, error) {
 	}
 
 	var doc rawSLURMDoc
-	if unmarshalErr := json.Unmarshal(rawBytes, &doc); unmarshalErr != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidSLURM, unmarshalErr)
+	dec := json.NewDecoder(bytes.NewReader(rawBytes))
+	dec.DisallowUnknownFields()
+	if decodeErr := dec.Decode(&doc); decodeErr != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidSLURM, decodeErr)
+	}
+
+	if _, tokenErr := dec.Token(); !errors.Is(tokenErr, io.EOF) {
+		return nil, fmt.Errorf("%w: data after the SLURM document", ErrInvalidSLURM)
 	}
 
 	if doc.SLURMVersion != 1 {
@@ -170,18 +186,28 @@ func parseSLURMAssertions(raw []rawSLURMPrefixAssertion) ([]VRP, error) {
 			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid prefix %q", ErrInvalidSLURM, i, a.Prefix)
 		}
 
-		var ml uint8
+		ml := uint8(p.Bits()) //nolint:gosec // Prefix Bits is 0..128.
 		if a.MaxPrefixLength != nil {
-			if *a.MaxPrefixLength < 0 || *a.MaxPrefixLength > 128 || (*a.MaxPrefixLength == 0 && p.Bits() > 0) {
-				return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid maxPrefixLength %d", ErrInvalidSLURM, i, *a.MaxPrefixLength)
+			familyMax := 32
+			if p.Addr().Is6() {
+				familyMax = 128
 			}
 
-			ml = uint8(*a.MaxPrefixLength)
+			switch n := *a.MaxPrefixLength; {
+			case n < p.Bits():
+				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d is shorter than prefix %s", ErrInvalidSLURM, i, n, p)
+
+			case n > familyMax:
+				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d exceeds %d for prefix %s", ErrInvalidSLURM, i, n, familyMax, p)
+
+			default:
+				ml = uint8(n) //nolint:gosec // n is checked to be 0..128.
+			}
 		}
 
 		v, valid := (VRP{Prefix: p, MaxLength: ml, ASN: asnVal, TA: "slurm"}).Normalize()
 		if !valid {
-			return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength shorter than prefix length", ErrInvalidSLURM, i)
+			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid prefix %s", ErrInvalidSLURM, i, p)
 		}
 
 		out = append(out, v)
@@ -212,6 +238,9 @@ func (f SLURMPrefixFilter) Matches(v VRP) bool {
 
 // ApplySLURM applies s's prefixFilters and prefixAssertions to t and returns a
 // new immutable [*Table]. Filters are applied before assertions per RFC 8416.
+// An assertion for a prefix, maxLength and ASN the table already holds, or
+// that repeats an earlier assertion, adds nothing and isn't counted in
+// [Metadata.SLURMAdded].
 func ApplySLURM(t *Table, s *SLURM) *Table {
 
 	if s == nil {
@@ -228,6 +257,13 @@ func ApplySLURM(t *Table, s *SLURM) *Table {
 		meta = t.Metadata()
 	}
 
+	type vrpKey struct {
+		prefix    netip.Prefix
+		maxLength uint8
+		asn       uint32
+	}
+
+	held := make(map[vrpKey]struct{}, len(base)+len(s.PrefixAssertions))
 	filtered := make([]VRP, 0, len(base)+len(s.PrefixAssertions))
 	for _, v := range base {
 		if matchesAnySLURMFilter(s.PrefixFilters, v) {
@@ -235,11 +271,20 @@ func ApplySLURM(t *Table, s *SLURM) *Table {
 			continue
 		}
 
+		held[vrpKey{v.Prefix, v.MaxLength, v.ASN}] = struct{}{}
 		filtered = append(filtered, v)
 	}
 
-	filtered = append(filtered, s.PrefixAssertions...)
-	meta.SLURMAdded += len(s.PrefixAssertions)
+	for _, a := range s.PrefixAssertions {
+		k := vrpKey{a.Prefix, a.MaxLength, a.ASN}
+		if _, dup := held[k]; dup {
+			continue
+		}
+
+		held[k] = struct{}{}
+		filtered = append(filtered, a)
+		meta.SLURMAdded++
+	}
 
 	return NewTable(filtered, &meta)
 }

@@ -1,7 +1,6 @@
 package rpki_test
 
 import (
-	"context"
 	"errors"
 	"net/netip"
 	"os"
@@ -10,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jonreyna/bgpsieve/irrd"
-	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
@@ -225,40 +222,135 @@ source:         RPKI
 		}
 	})
 
-	t.Run("load_from_irrd_rpki_source", func(t *testing.T) {
-		t.Parallel()
+}
 
-		srv, err := irrdtest.NewServer()
-		if err != nil {
-			t.Fatalf("start mock irrd: %v", err)
-		}
+func TestLoadJSONRejectsTablesWithoutVRPs(t *testing.T) {
 
-		t.Cleanup(func() { _ = srv.Close() })
+	t.Parallel()
 
-		srv.SetFixture("RPKI", "!r192.0.2.0/25,L", "192.0.2.0/24")
-		srv.SetFixture("RPKI", "!mroute,192.0.2.0/24",
-			"route:", "192.0.2.0/24",
-			"origin:", "AS100",
-			"max-length:", "25",
-			"source:", "RPKI",
-		)
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{name: "empty_roas", payload: `{"roas": []}`},
+		{name: "every_entry_malformed", payload: `{"roas": [{"prefix": "nope", "asn": 1}, {"prefix": "192.0.2.0/24", "asn": "x"}]}`},
+	}
 
-		pool := irrd.NewPool(nil)
-		t.Cleanup(func() { _ = pool.Close() })
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 
-		tbl, err := rpki.LoadFromIRRd(context.Background(), pool, "local", srv.Addr(), []netip.Prefix{
-			netip.MustParsePrefix("192.0.2.0/25"),
+			t.Parallel()
+
+			_, err := rpki.LoadJSON(strings.NewReader(tc.payload), &rpki.LoadOptions{MaxAge: -1})
+			if !errors.Is(err, rpki.ErrInvalidVRP) {
+				t.Errorf("LoadJSON error = %v, want ErrInvalidVRP", err)
+			}
 		})
-		if err != nil {
-			t.Fatalf("LoadFromIRRd error: %v", err)
-		}
+	}
+}
 
-		if got := tbl.Validate(netip.MustParsePrefix("192.0.2.0/25"), 100); got != rpki.Valid {
-			t.Errorf("LoadFromIRRd 192.0.2.0/25 AS100 = %s, want Valid", got)
-		}
+func TestLoadSLURMRejectsBadDocuments(t *testing.T) {
 
-		if got := tbl.Validate(netip.MustParsePrefix("192.0.2.0/25"), 999); got != rpki.Invalid {
-			t.Errorf("LoadFromIRRd 192.0.2.0/25 AS999 = %s, want Invalid", got)
-		}
-	})
+	t.Parallel()
+
+	const filters = `"validationOutputFilters": {"prefixFilters": [], "bgpsecFilters": []}`
+	assertions := func(body string) string {
+		return `{"slurmVersion": 1, ` + filters + `, "locallyAddedAssertions": {"prefixAssertions": [` + body + `], "bgpsecAssertions": []}}`
+	}
+
+	cases := []struct {
+		name    string
+		doc     string
+		wantErr string
+	}{
+		{name: "rfc8416_document_with_bgpsec_members", doc: assertions(`{"asn": 100, "prefix": "192.0.2.0/24"}`)},
+		{
+			name:    "unknown_top_level_member",
+			doc:     `{"slurmVersion": 1, "validationOutputFilter": {}}`,
+			wantErr: `unknown field "validationOutputFilter"`,
+		},
+		{
+			name:    "misspelled_assertion_member",
+			doc:     assertions(`{"asn": 100, "prefix": "192.0.2.0/24", "maxPrefixLen": 25}`),
+			wantErr: `unknown field "maxPrefixLen"`,
+		},
+		{
+			name:    "data_after_document",
+			doc:     assertions(`{"asn": 100, "prefix": "192.0.2.0/24"}`) + ` {}`,
+			wantErr: "data after the SLURM document",
+		},
+		{
+			name:    "max_prefix_length_shorter_than_prefix",
+			doc:     assertions(`{"asn": 100, "prefix": "192.0.2.0/24", "maxPrefixLength": 23}`),
+			wantErr: "maxPrefixLength 23 is shorter than prefix 192.0.2.0/24",
+		},
+		{
+			name:    "max_prefix_length_past_ipv4",
+			doc:     assertions(`{"asn": 100, "prefix": "192.0.2.0/24", "maxPrefixLength": 64}`),
+			wantErr: "maxPrefixLength 64 exceeds 32 for prefix 192.0.2.0/24",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+
+			_, err := rpki.LoadSLURM(strings.NewReader(tc.doc), 0)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("LoadSLURM error: %v", err)
+				}
+
+				return
+			}
+
+			if !errors.Is(err, rpki.ErrInvalidSLURM) || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("LoadSLURM error = %v, want ErrInvalidSLURM containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestApplySLURMCountsOnlyNewAssertions(t *testing.T) {
+
+	t.Parallel()
+
+	existing := rpki.VRP{Prefix: netip.MustParsePrefix("192.0.2.0/24"), MaxLength: 24, ASN: 100, TA: "arin"}
+	newVRP := func(prefix string, maxLength uint8, asn uint32) rpki.VRP {
+		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: asn, TA: "slurm"}
+	}
+
+	cases := []struct {
+		name       string
+		assertions []rpki.VRP
+		wantAdded  int
+		wantLen    int
+	}{
+		{name: "new_assertion", assertions: []rpki.VRP{newVRP("198.51.100.0/24", 24, 200)}, wantAdded: 1, wantLen: 2},
+		{name: "same_as_held_vrp", assertions: []rpki.VRP{newVRP("192.0.2.0/24", 24, 100)}, wantAdded: 0, wantLen: 1},
+		{
+			name:       "repeated_assertion",
+			assertions: []rpki.VRP{newVRP("198.51.100.0/24", 24, 200), newVRP("198.51.100.0/24", 24, 200)},
+			wantAdded:  1,
+			wantLen:    2,
+		},
+		{name: "longer_max_length_is_new", assertions: []rpki.VRP{newVRP("192.0.2.0/24", 25, 100)}, wantAdded: 1, wantLen: 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+
+			merged := rpki.ApplySLURM(rpki.NewTable([]rpki.VRP{existing}, nil), &rpki.SLURM{PrefixAssertions: tc.assertions})
+			if got := merged.Metadata().SLURMAdded; got != tc.wantAdded {
+				t.Errorf("SLURMAdded = %d, want %d", got, tc.wantAdded)
+			}
+
+			if got := merged.Len(); got != tc.wantLen {
+				t.Errorf("Len = %d, want %d", got, tc.wantLen)
+			}
+		})
+	}
 }

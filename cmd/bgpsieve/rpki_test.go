@@ -202,15 +202,15 @@ func TestCLIRPKIPruning(t *testing.T) {
 		// RPKI pseudo-objects: 192.0.2.0/24 AS100 max-length 24 (Valid),
 		// 198.51.100.0/24 AS100 max-length 24 (makes /25 Invalid!),
 		// 203.0.113.0/24 AS100 max-length 24 (makes AS200 Invalid!).
-		plainSrv.SetFixture("RPKI", "!r192.0.2.0/24,L", "192.0.2.0/24")
-		plainSrv.SetFixture("RPKI", "!mroute,192.0.2.0/24",
-			"route: 192.0.2.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n")
-		plainSrv.SetFixture("RPKI", "!r198.51.100.0/25,L", "198.51.100.0/24")
-		plainSrv.SetFixture("RPKI", "!mroute,198.51.100.0/24",
-			"route: 198.51.100.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n")
-		plainSrv.SetFixture("RPKI", "!r203.0.113.0/24,L", "203.0.113.0/24")
-		plainSrv.SetFixture("RPKI", "!mroute,203.0.113.0/24",
-			"route: 203.0.113.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n")
+		for _, obj := range []string{
+			"route: 192.0.2.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n",
+			"route: 198.51.100.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n",
+			"route: 203.0.113.0/24\norigin: AS100\nmax-length: 24\nsource: RPKI\n",
+		} {
+			if err := plainSrv.SetRouteObject("RPKI", obj); err != nil {
+				t.Fatalf("SetRouteObject: %v", err)
+			}
+		}
 
 		// Simulated RPKI-aware IRRd server that already filters out Invalid routes server-side.
 		rpkiAwareSrv, rErr := irrdtest.NewServer()
@@ -258,6 +258,16 @@ func TestCLIRPKIPruning(t *testing.T) {
 			{name: "both_vrps_and_irr_source", args: []string{"bgpsieve", "--rpki-vrps", "a.json", "--rpki-irr-source", "AS100"}},
 			{name: "invalid_max_age", args: []string{"bgpsieve", "--rpki-max-age", "nope", "AS100"}},
 			{name: "zero_max_age", args: []string{"bgpsieve", "--rpki-max-age", "0s", "AS100"}},
+			{name: "max_age_with_irr_source", args: []string{"bgpsieve", "--rpki-irr-source", "--rpki-max-age", "1h", "--rpki-drop-invalid", "AS100"}},
+			{name: "vrps_without_drop_invalid", args: []string{"bgpsieve", "--rpki-vrps", "a.json", "AS100"}},
+			{name: "irr_source_without_drop_invalid", args: []string{"bgpsieve", "--rpki-irr-source", "AS100"}},
+			{name: "slurm_without_drop_invalid", args: []string{"bgpsieve", "--rpki-slurm", "s.json", "AS100"}},
+			{name: "unknown_origin_without_drop_invalid", args: []string{"bgpsieve", "--unknown-origin", "drop", "AS100"}},
+			{name: "max_bytes_without_drop_invalid", args: []string{"bgpsieve", "--rpki-max-bytes", "1024", "AS100"}},
+			{name: "max_bytes_not_a_number", args: []string{"bgpsieve", "--rpki-vrps", "a.json", "--rpki-drop-invalid", "--rpki-max-bytes", "1M", "AS100"}},
+			{name: "max_bytes_with_irr_source_only", args: []string{"bgpsieve", "--rpki-irr-source", "--rpki-drop-invalid", "--rpki-max-bytes", "1024", "AS100"}},
+			{name: "drop_invalid_with_as_path", args: []string{"bgpsieve", "--rpki-irr-source", "--rpki-drop-invalid", "-f", "64500", "AS100"}},
+			{name: "drop_invalid_with_as_set", args: []string{"bgpsieve", "--rpki-irr-source", "--rpki-drop-invalid", "-t", "AS100"}},
 			{name: "invalid_unknown_origin", args: []string{"bgpsieve", "--unknown-origin", "maybe", "AS100"}},
 		}
 
@@ -272,4 +282,146 @@ func TestCLIRPKIPruning(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestCLIRPKIVRPURLLoading checks that a VRP URL counts as fresh only when its
+// data carries a believable time (the export time in the JSON, or the
+// Last-Modified header when the JSON has none), and that a load which can't
+// be trusted fails instead of leaving routes unvalidated.
+func TestCLIRPKIVRPURLLoading(t *testing.T) {
+
+	t.Parallel()
+
+	srv, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatalf("start mock irrd: %v", err)
+	}
+
+	t.Cleanup(func() { _ = srv.Close() })
+
+	srv.SetFixture("", "!iAS-CUST,1", "AS100")
+	srv.SetFixture("", "!gas100", "192.0.2.0/24")
+
+	now := time.Now().UTC()
+	const roa = `{"prefix": "192.0.2.0/24", "maxLength": 24, "asn": "AS100"}`
+	withMetadata := func(ts time.Time) string {
+		return fmt.Sprintf(`{"metadata": {"generated": %d}, "roas": [%s]}`, ts.Unix(), roa)
+	}
+
+	cases := []struct {
+		name         string
+		body         string
+		lastModified time.Time
+		extraArgs    []string
+		status       int
+		closed       bool
+		wantCode     int
+		wantStderr   string
+	}{
+		{
+			name:     "export_time_fresh",
+			body:     withMetadata(now),
+			wantCode: exitCodeOK,
+		},
+		{
+			name:       "no_time_at_all_is_stale",
+			body:       `{"roas": [` + roa + `]}`,
+			wantCode:   exitCodeRPKIStale,
+			wantStderr: "age is unknown",
+		},
+		{
+			name:         "recent_last_modified_is_fresh",
+			body:         `{"roas": [` + roa + `]}`,
+			lastModified: now,
+			wantCode:     exitCodeOK,
+		},
+		{
+			name:         "old_last_modified_is_stale",
+			body:         `{"roas": [` + roa + `]}`,
+			lastModified: now.Add(-48 * time.Hour),
+			wantCode:     exitCodeRPKIStale,
+			wantStderr:   "exceeds max-age",
+		},
+		{
+			name:       "future_export_time_is_stale",
+			body:       withMetadata(now.Add(time.Hour)),
+			wantCode:   exitCodeRPKIStale,
+			wantStderr: "in the future",
+		},
+		{
+			name:       "no_valid_vrps_fails",
+			body:       fmt.Sprintf(`{"metadata": {"generated": %d}, "roas": [{"prefix": "nope", "asn": "AS100"}]}`, now.Unix()),
+			wantCode:   exitCodeRPKIUnavailable,
+			wantStderr: "no valid VRPs among 1 entries",
+		},
+		{
+			name: "malformed_entries_reported",
+			body: fmt.Sprintf(`{"metadata": {"generated": %d}, "roas": [%s, {"prefix": "nope", "asn": "AS100"}]}`,
+				now.Unix(), roa),
+			wantCode:   exitCodeOK,
+			wantStderr: "bgpsieve: rpki: skipped 1 malformed VRP entries from http",
+		},
+		{
+			name:       "larger_than_max_bytes_fails",
+			body:       withMetadata(now),
+			extraArgs:  []string{"--rpki-max-bytes", "16"},
+			wantCode:   exitCodeCapExceeded,
+			wantStderr: "VRP payload exceeds 16 bytes",
+		},
+		{
+			name:       "http_error_is_not_an_irr_outage",
+			body:       withMetadata(now),
+			status:     http.StatusInternalServerError,
+			wantCode:   exitCodeRPKIUnavailable,
+			wantStderr: "unexpected HTTP status 500",
+		},
+		{
+			name:       "unreachable_url_is_not_an_irr_outage",
+			closed:     true,
+			wantCode:   exitCodeRPKIUnavailable,
+			wantStderr: "fetch VRP URL",
+		},
+		{
+			name:       "every_prefix_invalid_has_its_own_message",
+			body:       fmt.Sprintf(`{"metadata": {"generated": %d}, "roas": [{"prefix": "192.0.2.0/24", "asn": "AS999"}]}`, now.Unix()),
+			extraArgs:  []string{"--fail-on-missing"},
+			wantCode:   exitCodeMissing,
+			wantStderr: "bgpsieve: all invalid: RPKI pruning dropped all 1 prefixes",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+
+			httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+
+				if !tc.lastModified.IsZero() {
+					w.Header().Set("Last-Modified", tc.lastModified.Format(http.TimeFormat))
+				}
+
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+				}
+
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(httpSrv.Close)
+			if tc.closed {
+				httpSrv.Close()
+			}
+
+			args := append([]string{"bgpsieve", "-h", srv.Addr(), "--rpki-vrps", httpSrv.URL, "--rpki-drop-invalid"}, tc.extraArgs...)
+			var out, errBuf bytes.Buffer
+			code := run(context.Background(), append(args, "AS-CUST"), emptyEnv, &out, &errBuf)
+			if code != tc.wantCode {
+				t.Fatalf("code = %d, want %d; stderr=%q", code, tc.wantCode, errBuf.String())
+			}
+
+			if !strings.Contains(errBuf.String(), tc.wantStderr) {
+				t.Errorf("stderr = %q, want it to contain %q", errBuf.String(), tc.wantStderr)
+			}
+		})
+	}
 }

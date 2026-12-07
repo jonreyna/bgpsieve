@@ -67,6 +67,8 @@ func LoadFile(path string, opts *LoadOptions) (tbl *Table, err error) {
 // It accepts rpki-client -j, Routinator json and jsonext, and legacy RIPE
 // validator JSON, accepting ASN fields as either integers (13335) or strings
 // ("AS13335" / "13335") and defaulting missing maxLength to the prefix length.
+// A document with no valid VRP is rejected with [ErrInvalidVRP], since an
+// empty table would leave every route NotFound.
 func LoadJSON(r io.Reader, opts *LoadOptions) (*Table, error) {
 
 	o := normalizeLoadOptions(opts)
@@ -105,14 +107,14 @@ func LoadJSON(r io.Reader, opts *LoadOptions) (*Table, error) {
 		vrps = append(vrps, v)
 	}
 
-	loadedAt := o.FallbackTimestamp
-	if loadedAt.IsZero() {
-		loadedAt = o.Now().UTC()
+	if len(vrps) == 0 {
+		return nil, fmt.Errorf("%w: no valid VRPs among %d entries", ErrInvalidVRP, len(doc.ROAs))
 	}
 
 	meta := Metadata{
 		GeneratedAt: parseDocumentTimestamp(doc.Metadata),
-		LoadedAt:    loadedAt,
+		ModifiedAt:  o.FallbackTimestamp.UTC(),
+		LoadedAt:    o.Now().UTC(),
 		Source:      o.Source,
 		Malformed:   malformed,
 	}
