@@ -2,17 +2,6 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 GO ?= go
-GOLANGCI_LINT ?= $(shell \
-	if command -v golangci-lint >/dev/null 2>&1 && golangci-lint --version 2>&1 | grep -q 'version 2\.'; then \
-		command -v golangci-lint; \
-	elif [[ -x /usr/local/bin/golangci-lint ]] && /usr/local/bin/golangci-lint --version 2>&1 | grep -q 'version 2\.'; then \
-		echo /usr/local/bin/golangci-lint; \
-	elif [[ -x /opt/homebrew/bin/golangci-lint ]] && /opt/homebrew/bin/golangci-lint --version 2>&1 | grep -q 'version 2\.'; then \
-		echo /opt/homebrew/bin/golangci-lint; \
-	else \
-		echo golangci-lint; \
-	fi)
-
 BGPQ3_BIN ?= $(CURDIR)/.cache/bin/bgpq3
 BGPQ4_BIN ?= $(CURDIR)/.cache/bin/bgpq4
 BGPQ4_112_BIN ?= $(CURDIR)/.cache/bin/bgpq4-1.12
@@ -81,8 +70,8 @@ fuzz: ## Run smoke fuzzing (FUZZTIME=10s) across all Fuzz* targets
 		done; \
 	done
 
-lint: ## Run golangci-lint v2 across all build tags
-	$(GOLANGCI_LINT) run --build-tags=integration,live_irrd ./...
+lint: ## Check for binaries, formatting, and lint with the pinned golangci-lint
+	./.githooks/pre-commit --all
 
 vet: ## Run go vet across all packages
 	$(GO) vet ./...
@@ -91,7 +80,7 @@ vuln: ## Run govulncheck vulnerability scan
 	govulncheck ./...
 
 shellcheck: ## Lint all shell scripts with shellcheck
-	shellcheck scripts/*.sh
+	shellcheck scripts/*.sh .githooks/pre-commit
 
 doc: ## Verify go doc renders cleanly across all packages
 	@set -euo pipefail; \

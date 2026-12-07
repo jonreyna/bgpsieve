@@ -207,6 +207,14 @@ curl -sS -X POST http://localhost:8080/v1/generate \
 
 ## Testing, Verification, Benchmarks & Fuzzing
 
+After cloning, turn on the repository's Git hooks once. The pre-commit hook
+refuses binary files and runs `golangci-lint` at the version it pins, the same
+checks CI's lint job runs:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 ```bash
 make test              # Run unit tests across all packages
 make race              # Run race detector (-race -count=3)
@@ -216,7 +224,7 @@ make test-live         # Run Tier-2 polite live IRRd smoke tests (<= 10 small qu
 make test-e2e          # Run Tier-3 Docker Compose E2E (bgpsieved + Prometheus + Jaeger)
 make bench             # Run all Go benchmarks with -benchmem
 make fuzz              # Run smoke fuzzing (FUZZTIME=10s) across all Fuzz* targets
-make lint              # Run golangci-lint v2 across all build tags
+make lint              # Check for binaries, formatting, and lint (pinned golangci-lint)
 make vet               # Run go vet
 make vuln              # Run govulncheck vulnerability scan
 make doc               # Verify go doc renders cleanly for every package

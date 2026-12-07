@@ -263,12 +263,12 @@ func TestPipelineDirectExecuteAndWriteError(t *testing.T) {
 		t.Fatalf("empty Execute = (%v, %v)", res, err)
 	}
 
-	// Pre-cancelled context fails immediately without writing.
-	cancelledCtx, cancel := context.WithCancel(context.Background())
+	// Pre-canceled context fails immediately without writing.
+	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := p.Execute(cancelledCtx, []string{"!gas1"}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled Execute err = %v, want context.Canceled", err)
+	if _, err := p.Execute(canceledCtx, []string{"!gas1"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Execute err = %v, want context.Canceled", err)
 	}
 
 	// Normal round-trip through net.Pipe.

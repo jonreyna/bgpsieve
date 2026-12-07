@@ -79,7 +79,7 @@ func (b *backendPolite) do(ctx context.Context, req *BatchRequest, next Querier)
 
 	completed := false
 	defer func() {
-		// If a half-open probe is cancelled before finishing, release the probe
+		// If a half-open probe is canceled before finishing, release the probe
 		// slot so the next caller can retry without waiting a full OpenDuration.
 		if isProbe && !completed {
 			b.abortHalfOpen(ctx, epoch)

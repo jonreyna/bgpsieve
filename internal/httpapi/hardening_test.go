@@ -322,7 +322,7 @@ func TestCacheMiddlewareCancellationStaleFilterAndL2Coalescing(t *testing.T) {
 
 	t.Parallel()
 
-	t.Run("precancelled_context_never_calls_upstream", func(t *testing.T) {
+	t.Run("precanceled_context_never_calls_upstream", func(t *testing.T) {
 		t.Parallel()
 
 		var calls atomic.Int32
@@ -345,7 +345,7 @@ func TestCacheMiddlewareCancellationStaleFilterAndL2Coalescing(t *testing.T) {
 		// Give any mistakenly spawned detached goroutine a brief scheduling window to prove it did not run.
 		time.Sleep(15 * time.Millisecond)
 		if calls.Load() != 0 {
-			t.Fatalf("upstream called %d times on pre-cancelled context, want 0", calls.Load())
+			t.Fatalf("upstream called %d times on pre-canceled context, want 0", calls.Load())
 		}
 	})
 
@@ -909,7 +909,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		}
 	})
 
-	t.Run("memory_cache_defaults_to_128mib_budget_and_batch_worker_cancelled_ctx", func(t *testing.T) {
+	t.Run("memory_cache_defaults_to_128mib_budget_and_batch_worker_canceled_ctx", func(t *testing.T) {
 		t.Parallel()
 
 		if got := httpapi.NewMemoryCache(100, time.Minute, 2*time.Minute).MaxBytes(); got != 128<<20 {
@@ -942,7 +942,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 
 		time.Sleep(15 * time.Millisecond)
 		if got := calls.Load(); got != 0 {
-			t.Fatalf("cancelled batch called upstream %d times, want 0", got)
+			t.Fatalf("canceled batch called upstream %d times, want 0", got)
 		}
 	})
 }
