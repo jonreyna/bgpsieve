@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default IRRd server in native `bgpsieve` mode changed to `rr.ntt.net:43` (matching `bgpq4` and `bgpsieved`). `bgpq3` compatibility mode retains `whois.radb.net:43`.
 - Security reporting policy published in [SECURITY.md](SECURITY.md).
 - `bgpsieved` caps the prefixes one request emits, and the prefixes a batch's items emit together, at `limits.max_prefixes` (`BGPSIEVE_MAX_PREFIXES`, default 500000). A request's `max_prefixes` can lower the cap but not raise it; going past it is a `422 limit_exceeded`.
+- Native mode, the library's zero-value `Compat`, and the HTTP API keep 32-bit ASNs instead of folding them into AS23456, as `bgpq4` does. `-3` and the API's `asn32` now matter only in `bgpq3` mode, and the web UI drops its 32-bit ASN checkbox.
+- `rpki.LoadFile` and `rpki.LoadSLURMFile` take a `context.Context`.
 
 ### Fixed
 - `bgpsieved` resets the connection when a streamed response fails after its `200` status line is sent, instead of ending the body early, so a complete `200` always carries the whole filter. This covers render errors and the size caps for `text/plain`, JSON, and batch responses.
@@ -36,3 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RPKI flags given without `--rpki-drop-invalid`, `--rpki-drop-invalid` with an AS-path, AS-set, or AS-list mode, and `--rpki-max-age` with `--rpki-irr-source` are usage errors instead of doing nothing.
 - SLURM files with members RFC 8416 doesn't define are rejected, `maxPrefixLength` errors say what is wrong, and `SLURMAdded` counts only assertions that add a VRP.
 - When `--fail-on-missing` is set and RPKI pruning drops every prefix, the error says so (`ErrAllInvalid`) instead of reporting a missing object. A VRP URL that can't be reached exits `7` instead of `2`, which means the IRR server is unreachable.
+- Native mode writes Cisco IOS and Arista EOS `-f 0` lists as `^([0-9]+_)*(...)$`, so a list holding AS100 no longer also matches AS1100. `bgpq3` mode keeps C `bgpq3`'s `^.*(...)$`.
+- Huawei XPL `-f 0` matches paths whose origin is in the set; it used to anchor on AS0 and match nothing. Native mode also drops the comma that `bgpq4` 1.17 leaves after the `as-path-list` name.
+- Native mode rejects `-n2` and `-H <number>`, which in `bgpq4` mean Nokia SR Linux and an origin as-list but in native mode would quietly mean SR OS MD-CLI with AS23456 and hyper-aggregation.
+- `--previous` treats a missing file as empty, so a first run exits `3` instead of failing. It refuses anything but a regular file of at most 256 MiB, reports output whose lines only moved as `reordered`, and `--timeout` covers reading it and the VRP and SLURM files.
+- Every renderer in package `format` checks `Name` and `Match`, not only `Request.Validate`. Newlines, braces, semicolons, and comment starts in `Match` need the new `AllowMatchDelimiters` option, which the CLI sets.

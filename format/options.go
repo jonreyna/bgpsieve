@@ -18,7 +18,8 @@ type Options struct {
 	Generation Generation
 	// Name is the generated list, set, or policy-statement name. Empty defaults
 	// to [DefaultName] ("NN"). For Juniper [GenEACL], "Policy/Term" splits into
-	// policy-statement and term names.
+	// policy-statement and term names. Renderers reject a Name that
+	// [ValidateName] refuses.
 	Name string
 	// IPv6 indicates that the primary address family is IPv6 (used for empty
 	// fallbacks and ip/ipv6 headers when MixedAF is false).
@@ -43,6 +44,7 @@ type Options struct {
 	Sequence bool
 	// Match supplies extra match conditions for Juniper route-filters (-M).
 	// Call [UnescapeMatch] to interpret bgpq3 backslash escapes (\n, \r, \t, \\).
+	// Renderers reject a Match that [ValidateMatch] refuses.
 	Match string
 	// CustomFormat supplies the user-defined format pattern for [VendorFormat] (-F).
 	CustomFormat string
@@ -58,8 +60,20 @@ type Options struct {
 	NoDelete bool
 	// Bgpq4Format selects bgpq4 formatting details where bgpq4 intentionally
 	// differs from bgpq3 (such as multiline BIRD AS-sets and 1-space Cisco
-	// IOS XR prefix-set indentation).
+	// IOS XR prefix-set indentation), and keeps bgpq4 1.17's stray comma after
+	// the Huawei XPL as-path-list name.
 	Bgpq4Format bool
+	// AllowMatchDelimiters lets Match hold newlines, carriage returns, braces,
+	// semicolons, and comment starts, so it can add several Juniper conditions.
+	// Leave it off when Match comes from someone who shouldn't write router
+	// config, since these characters can close the term, add statements of
+	// their own, or hide the config after them.
+	AllowMatchDelimiters bool
+	// Bgpq3Format reproduces C bgpq3 output where bgpsieve's own output is
+	// safer: with -f 0, Cisco IOS and Arista EOS AS-path lists use bgpq3's
+	// "^.*(...)$" regex, which also matches origins that only end in a listed
+	// ASN (so AS1100 matches a list holding AS100).
+	Bgpq3Format bool
 }
 
 // UnescapeMatch interprets bgpq3's -M escape sequences (\n, \r, \t, \\) and
@@ -105,16 +119,15 @@ func UnescapeMatch(raw string) (string, error) {
 	return b.String(), nil
 }
 
-func normalizeOptions(opts *Options) Options {
+// normalizeOptions fills in defaults and checks Name and Match, which every
+// renderer writes into config verbatim.
+func normalizeOptions(opts *Options) (Options, error) {
 
-	if opts == nil {
-		return Options{
-			Generation: GenPrefixList,
-			Name:       DefaultName,
-		}
+	var o Options
+	if opts != nil {
+		o = *opts
 	}
 
-	o := *opts
 	if o.Generation == "" {
 		o.Generation = GenPrefixList
 	}
@@ -123,7 +136,15 @@ func normalizeOptions(opts *Options) Options {
 		o.Name = DefaultName
 	}
 
-	return o
+	if err := ValidateName(o.Name); err != nil {
+		return Options{}, err
+	}
+
+	if err := ValidateMatch(o.Match, o.AllowMatchDelimiters); err != nil {
+		return Options{}, err
+	}
+
+	return o, nil
 }
 
 func effectiveASWidth(opts *Options, defaultWidth int) int {

@@ -42,7 +42,11 @@ func formatJSON(w io.Writer, res *Result, opts *Options) error {
 		return ErrNilResult
 	}
 
-	o := normalizeOptions(opts)
+	o, err := normalizeOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	ew := newErrWriter(w)
 
 	switch o.Generation {

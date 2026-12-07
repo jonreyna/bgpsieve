@@ -316,14 +316,24 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		vendorHXPL = set.Bool('u', "generate Huawei XPL output")
 	}
 
-	var asnFlags []asnFlagEntry
+	var (
+		asnFlags  []asnFlagEntry
+		ambiguity nativeAmbiguity
+	)
+
 	err := set.Getopt(args, func(opt getopt.Option) bool {
-		switch opt.ShortName() {
+
+		short := opt.ShortName()
+		switch short {
 		case "a", "f", "G":
 			asnFlags = append(asnFlags, asnFlagEntry{
-				flag:  opt.ShortName(),
+				flag:  short,
 				value: opt.String(),
 			})
+		}
+
+		if compat == bgpsieve.CompatNative {
+			ambiguity.see(short)
 		}
 
 		return true
@@ -331,6 +341,12 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 
 	if err != nil {
 		return nil, err
+	}
+
+	if compat == bgpsieve.CompatNative {
+		if ambErr := ambiguity.check(set.Args()); ambErr != nil {
+			return nil, ambErr
+		}
 	}
 
 	if *lf.showHelp {
@@ -388,37 +404,38 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		previousFile: *lf.previousFile,
 		rpki:         tail.rpki,
 		request: bgpsieve.Request{
-			Compat:              compat,
-			Backend:             tail.addr,
-			Addr:                tail.addr,
-			Sources:             tail.sources,
-			Vendor:              vendor,
-			Generation:          gen,
-			AddressFamily:       af,
-			Name:                *name,
-			Objects:             tail.objects,
-			Stoplist:            tail.stoplist,
-			ASNumber:            asNum,
-			ASWidthSet:          set.IsSet('W'),
-			ASDot:               *asdot,
-			Sequence:            sequenceFor(vendor, gen, *sequence),
-			Match:               tail.match,
-			CustomFormat:        *customFmt,
-			Aggregate:           *aggCount > 0,
-			HyperAggregate:      *hyperAgg || *lf.hyper,
-			StripBogons:         *lf.stripBogons,
-			ASN32:               *asn32 || vendor == bgpsieve.VendorOpenBGPD,
-			AllowAS23456:        *allowAS23456,
-			AllowSpecialASNs:    *allowSpecial,
-			ValidateASNs:        *validateASNs,
-			Sequential:          *sequential,
-			MaxPrefixes:         *lf.maxPrefixes,
-			MaxASNs:             *lf.maxASNs,
-			FailOnMissing:       *lf.failOnMissing,
-			NoDelete:            *lf.noDelete,
-			RPKIDropInvalid:     tail.rpki.dropInvalid,
-			UnknownOriginPolicy: tail.rpki.unknownPolicy,
-			UseServerExclude:    compat == bgpsieve.CompatNative,
+			Compat:               compat,
+			Backend:              tail.addr,
+			Addr:                 tail.addr,
+			Sources:              tail.sources,
+			Vendor:               vendor,
+			Generation:           gen,
+			AddressFamily:        af,
+			Name:                 *name,
+			Objects:              tail.objects,
+			Stoplist:             tail.stoplist,
+			ASNumber:             asNum,
+			ASWidthSet:           set.IsSet('W'),
+			ASDot:                *asdot,
+			Sequence:             sequenceFor(vendor, gen, *sequence),
+			Match:                tail.match,
+			AllowMatchDelimiters: true,
+			CustomFormat:         *customFmt,
+			Aggregate:            *aggCount > 0,
+			HyperAggregate:       *hyperAgg || *lf.hyper,
+			StripBogons:          *lf.stripBogons,
+			ASN32:                *asn32 || vendor == bgpsieve.VendorOpenBGPD,
+			AllowAS23456:         *allowAS23456,
+			AllowSpecialASNs:     *allowSpecial,
+			ValidateASNs:         *validateASNs,
+			Sequential:           *sequential,
+			MaxPrefixes:          *lf.maxPrefixes,
+			MaxASNs:              *lf.maxASNs,
+			FailOnMissing:        *lf.failOnMissing,
+			NoDelete:             *lf.noDelete,
+			RPKIDropInvalid:      tail.rpki.dropInvalid,
+			UnknownOriginPolicy:  tail.rpki.unknownPolicy,
+			UseServerExclude:     compat == bgpsieve.CompatNative,
 		},
 	}
 
@@ -554,37 +571,38 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		previousFile: *lf.previousFile,
 		rpki:         tail.rpki,
 		request: bgpsieve.Request{
-			Compat:              bgpsieve.CompatBgpq4,
-			Backend:             tail.addr,
-			Addr:                tail.addr,
-			Sources:             tail.sources,
-			Vendor:              vendor,
-			Generation:          gen,
-			AddressFamily:       af,
-			Name:                *name,
-			Objects:             tail.objects,
-			Stoplist:            tail.stoplist,
-			ASNumber:            asNum,
-			ASWidthSet:          set.IsSet('W'),
-			Sequence:            sequenceFor(vendor, gen, *sequence),
-			Match:               tail.match,
-			CustomFormat:        *customFmt,
-			Aggregate:           *aggCount > 0,
-			HyperAggregate:      *lf.hyper,
-			StripBogons:         *lf.stripBogons,
-			ASN32:               true,
-			AllowAS23456:        *allowSpecial,
-			AllowSpecialASNs:    *allowSpecial,
-			ValidateASNs:        *validateASNs,
-			Sequential:          *sequential,
-			MaxPrefixes:         *lf.maxPrefixes,
-			MaxASNs:             *lf.maxASNs,
-			FailOnMissing:       *lf.failOnMissing,
-			NoDelete:            *lf.noDelete,
-			RPKIDropInvalid:     tail.rpki.dropInvalid,
-			UnknownOriginPolicy: tail.rpki.unknownPolicy,
-			UseAQuery:           !tail.rpki.dropInvalid,
-			UseServerExclude:    true,
+			Compat:               bgpsieve.CompatBgpq4,
+			Backend:              tail.addr,
+			Addr:                 tail.addr,
+			Sources:              tail.sources,
+			Vendor:               vendor,
+			Generation:           gen,
+			AddressFamily:        af,
+			Name:                 *name,
+			Objects:              tail.objects,
+			Stoplist:             tail.stoplist,
+			ASNumber:             asNum,
+			ASWidthSet:           set.IsSet('W'),
+			Sequence:             sequenceFor(vendor, gen, *sequence),
+			Match:                tail.match,
+			AllowMatchDelimiters: true,
+			CustomFormat:         *customFmt,
+			Aggregate:            *aggCount > 0,
+			HyperAggregate:       *lf.hyper,
+			StripBogons:          *lf.stripBogons,
+			ASN32:                true,
+			AllowAS23456:         *allowSpecial,
+			AllowSpecialASNs:     *allowSpecial,
+			ValidateASNs:         *validateASNs,
+			Sequential:           *sequential,
+			MaxPrefixes:          *lf.maxPrefixes,
+			MaxASNs:              *lf.maxASNs,
+			FailOnMissing:        *lf.failOnMissing,
+			NoDelete:             *lf.noDelete,
+			RPKIDropInvalid:      tail.rpki.dropInvalid,
+			UnknownOriginPolicy:  tail.rpki.unknownPolicy,
+			UseAQuery:            !tail.rpki.dropInvalid,
+			UseServerExclude:     true,
 		},
 	}
 

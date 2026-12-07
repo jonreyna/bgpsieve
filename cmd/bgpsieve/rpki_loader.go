@@ -46,14 +46,14 @@ func loadStaticRPKITable(ctx context.Context, rc *rpkiCLIConfig) (*rpki.Table, e
 	if isHTTPURL(rc.vrpsSource) {
 		tbl, err = loadVRPsFromURL(ctx, rc.vrpsSource, opts)
 	} else {
-		tbl, err = rpki.LoadFile(rc.vrpsSource, opts)
+		tbl, err = rpki.LoadFile(ctx, rc.vrpsSource, opts)
 	}
 
 	if err != nil {
 		return nil, err
 	}
 
-	return applyOptionalSLURM(tbl, rc)
+	return applyOptionalSLURM(ctx, tbl, rc)
 }
 
 func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
@@ -93,13 +93,13 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 	return rpki.LoadJSON(resp.Body, opts)
 }
 
-func applyOptionalSLURM(tbl *rpki.Table, rc *rpkiCLIConfig) (*rpki.Table, error) {
+func applyOptionalSLURM(ctx context.Context, tbl *rpki.Table, rc *rpkiCLIConfig) (*rpki.Table, error) {
 
 	if rc.slurmPath == "" {
 		return tbl, nil
 	}
 
-	s, err := rpki.LoadSLURMFile(rc.slurmPath, rc.maxBytes)
+	s, err := rpki.LoadSLURMFile(ctx, rc.slurmPath, rc.maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func newIRRdRPKIGenerator(
 
 		warnMalformedVRPs(stderr, tbl)
 
-		tbl, err = applyOptionalSLURM(tbl, rc)
+		tbl, err = applyOptionalSLURM(ctx, tbl, rc)
 		if err != nil {
 			return nil, err
 		}

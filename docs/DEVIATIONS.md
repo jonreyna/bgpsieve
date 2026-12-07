@@ -26,6 +26,21 @@ a reference C binary is listed below and verified by a dedicated test in
 | `BGPQ4-1` | Juniper `-M` `\n` escape sequence | Upstream `bgpq4` `main.c` checks `*(mc + 1) == '\n'` instead of `'n'`, rejecting valid `\n` escapes in `-M`. `bgpsieve` interprets `\n`, `\r`, `\t`, and `\\` consistently across all personalities. | `TestIntentionalBgpq4Deviations/juniper_match_newline_escape` |
 | `BGPQ4-2` | Arista AS-path generation (`-e -f`, `-e -G`) | Upstream `bgpq4` turns on prefix-list sequence numbers for `-e` and then refuses them outside prefix-list mode, so every Arista AS-path request fails. `bgpsieve` adds sequence numbers for Arista only in prefix modes; an explicit `-s` with an AS-path mode is still rejected. | `TestIntentionalBgpq4Deviations/arista_as_path_without_sequence` |
 
+## Native mode
+
+`bgpsieve`'s own personality (`--compat native`, the default) fixes a few C
+behaviors that `bgpq3` and `bgpq4` modes keep for byte-for-byte parity. Run
+`bgpsieve --compat bgpq3` or `--compat bgpq4` (or call it through a `bgpq3` or
+`bgpq4` symlink) to get the C output.
+
+| ID | Summary | Reason | Verifying Test |
+|---|---|---|---|
+| `NATIVE-1` | Cisco IOS and Arista EOS `-f 0` regex | C `bgpq3` writes `^.*(100\|200)$`, which also matches a path whose origin only ends in a listed ASN, such as AS1100. Native mode writes `^([0-9]+_)*(100\|200)$` (`[0-9.]+` with `-D`), the form Cisco IOS XR output already uses. | `TestNativeModeDeviations/cisco_arista_f0_matches_whole_asns` |
+| `NATIVE-2` | Huawei XPL `as-path-list` comma | C `bgpq4` 1.17 prints a comma after the list name when the peer ASN isn't in the set (`xpl as-path-list NN,`). Native mode leaves it out. Native mode also accepts `-u -f 0`, which matches any path whose origin is in the set (`^.*_(`), where `bgpq4` refuses `-f 0`. | `TestNativeModeDeviations/huawei_xpl_as_path_list_without_stray_comma` |
+| `NATIVE-3` | 32-bit ASNs by default | C `bgpq3` folds 32-bit ASNs into AS23456 unless `-3` is given, which drops 32-bit customers from filters for vendors such as Arista, Huawei XPL, MikroTik, and Nokia SR Linux that `bgpq3` never supported. Native mode always keeps them, as `bgpq4` does, and `-3` has no effect. | `TestNativeModeDeviations/asn32_by_default` |
+| `NATIVE-4` | `-n2` and `-H <asn>` rejected | In `bgpq4`, `-n2` selects Nokia SR Linux and `-H` takes an ASN. In native mode they would quietly read as `-n -2` (SR OS MD-CLI, allow AS23456) and as `-H` (hyper-aggregation) with the ASN as an object. Native mode fails with a message naming `--vendor nokia-srl` or `--compat bgpq4`; `-2n` still works. | `TestNativeModeDeviations/bgpq4_only_flag_forms_rejected` |
+| `NATIVE-5` | Options after objects (all modes) | glibc's `getopt` moves options written after the objects to the front, so `bgpq4 AS-FOO -J` works. `bgpsieve` stops at the first object in every mode, so `-J` there is read as an object and rejected. | `TestNativeModeDeviations/arguments_after_first_object_not_permuted` |
+
 ## Deviations from Debian Stable `bgpq4` 1.12 (targeting `1.17`)
 
 `bgpsieve` in `bgpq4` compatibility mode targets `bgpq4` 1.17 byte-for-byte.

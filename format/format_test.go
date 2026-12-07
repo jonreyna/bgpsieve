@@ -165,6 +165,18 @@ func TestGoldenMatrix(t *testing.T) {
 			opts:   &format.Options{Generation: format.GenASPath, Name: "RS_IN", ASNumber: 0},
 		},
 		{
+			name:   "cisco_aspath_zero_asdot",
+			vendor: format.VendorCisco,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "RS_IN", ASDot: true},
+		},
+		{
+			name:   "cisco_aspath_zero_bgpq3",
+			vendor: format.VendorCisco,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "RS_IN", Bgpq3Format: true},
+		},
+		{
 			name:   "cisco_oaspath_asdot",
 			vendor: format.VendorCisco,
 			res:    &format.Result{ASNs: asnsBasic},
@@ -456,6 +468,101 @@ func TestGoldenMatrix(t *testing.T) {
 			opts:   &format.Options{Generation: format.GenOASPath, Name: "HW_OUT", ASNumber: 100, ASWidth: 3},
 		},
 
+		// Arista EOS
+		{
+			name:   "arista_prefix_v4_agg",
+			vendor: format.VendorArista,
+			res:    &format.Result{V4: v4Agg},
+			opts:   &format.Options{Generation: format.GenPrefixList, Name: "AR_PL"},
+		},
+		{
+			name:   "arista_eacl_v4_agg",
+			vendor: format.VendorArista,
+			res:    &format.Result{V4: v4Agg},
+			opts:   &format.Options{Generation: format.GenEACL, Name: "AR_ACL"},
+		},
+		{
+			name:   "arista_aspath_peer",
+			vendor: format.VendorArista,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "AR_IN", ASNumber: 100},
+		},
+		{
+			name:   "arista_aspath_zero",
+			vendor: format.VendorArista,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "AR_IN"},
+		},
+		{
+			name:   "arista_oaspath",
+			vendor: format.VendorArista,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenOASPath, Name: "AR_OUT", ASNumber: 100},
+		},
+		// Huawei XPL
+		{
+			name:   "huaweixpl_prefix_v6_agg",
+			vendor: format.VendorHuaweiXPL,
+			res:    &format.Result{V6: v6Agg},
+			opts:   &format.Options{Generation: format.GenPrefixList, Name: "XPL6", IPv6: true},
+		},
+		{
+			name:   "huaweixpl_aspath_zero",
+			vendor: format.VendorHuaweiXPL,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "XPL_IN"},
+		},
+		{
+			name:   "huaweixpl_aspath_peer_absent_bgpq4",
+			vendor: format.VendorHuaweiXPL,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "XPL_IN", ASNumber: 999, Bgpq4Format: true},
+		},
+		{
+			name:   "huaweixpl_oaspath",
+			vendor: format.VendorHuaweiXPL,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenOASPath, Name: "XPL_OUT", ASNumber: 100},
+		},
+		// MikroTik RouterOS
+		{
+			name:   "mikrotik6_prefix_v4_agg",
+			vendor: format.VendorMikroTik6,
+			res:    &format.Result{V4: v4Agg},
+			opts:   &format.Options{Generation: format.GenPrefixList, Name: "MT6"},
+		},
+		{
+			name:   "mikrotik7_prefix_v6_agg",
+			vendor: format.VendorMikroTik7,
+			res:    &format.Result{V6: v6Agg},
+			opts:   &format.Options{Generation: format.GenPrefixList, Name: "MT7", IPv6: true},
+		},
+		// Nokia SR Linux
+		{
+			name:   "nokiasrl_prefix_v6_agg",
+			vendor: format.VendorNokiaSRL,
+			res:    &format.Result{V6: v6Agg},
+			opts:   &format.Options{Generation: format.GenPrefixList, Name: "SRL6", IPv6: true},
+		},
+		{
+			name:   "nokiasrl_eacl_v4_agg",
+			vendor: format.VendorNokiaSRL,
+			res:    &format.Result{V4: v4Agg},
+			opts:   &format.Options{Generation: format.GenEACL, Name: "SRL_ACL"},
+		},
+		// AS-sets
+		{
+			name:   "bird_asset",
+			vendor: format.VendorBIRD,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASSet, Name: "BIRD_SET"},
+		},
+		{
+			name:   "json_asset",
+			vendor: format.VendorJSON,
+			res:    &format.Result{ASNs: asnsBasic},
+			opts:   &format.Options{Generation: format.GenASSet, Name: "JSON_SET"},
+		},
 		// Custom Format (-F)
 		{
 			name:   "custom_format_all_specifiers",

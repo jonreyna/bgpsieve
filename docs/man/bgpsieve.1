@@ -18,6 +18,10 @@ BIRD, OpenBGPD, Nokia SR OS (classic and MD-CLI), Nokia SR Linux, Huawei VRP,
 Huawei XPL, MikroTik RouterOS (v6 and v7), JSON, custom format strings, and
 startup Go templates.
 .PP
+Options must come before the first object. Unlike C bgpq3 and bgpq4 built with
+glibc, \fBbgpsieve\fR doesn't move options written after the objects to the
+front, so a trailing \fB\-J\fR is read as an object and rejected.
+.PP
 .B bgpsieve
 can run in three CLI personalities selected in priority order:
 .IP 1. 4
@@ -35,9 +39,13 @@ default.
 .B \-2
 In \fBnative\fR and \fBbgpq3\fR modes: allow routes belonging to AS23456.
 In \fBbgpq4\fR mode: modifier immediately following \fB\-n\fR to select Nokia SR Linux (\fB\-n2\fR).
+Native mode rejects \fB\-2\fR after \fB\-n\fR, since a bgpq4 \fB\-n2\fR would
+otherwise quietly mean SR OS MD-CLI with AS23456; use \fB\-\-vendor nokia\-srl\fR,
+or put \fB\-2\fR first.
 .TP
 .B \-3
-Assume target router supports 32-bit ASNs (always enabled in \fBbgpq4\fR mode and OpenBGPD).
+In \fBbgpq3\fR mode: keep 32-bit ASNs instead of folding them into AS23456.
+Native and \fBbgpq4\fR modes, and OpenBGPD output, always keep them.
 .TP
 .B \-4
 Generate IPv4 filters (default).
@@ -73,7 +81,10 @@ Generate extended ACL (Cisco/Arista), route-filter (Juniper), prefix-list match-
 Generate Arista EOS output (\fBnative\fR and \fBbgpq4\fR modes).
 .TP
 .B \-F \fIfmt\fR
-Generate output in user-defined format (\fB%n\fR, \fB%l\fR, \fB%a\fR, \fB%A\fR, \fB%N\fR, \fB%i\fR, \fB%I\fR, \fB%r\fR, \fB%R\fR).
+Generate output in user-defined format. Specifiers: \fB%n\fR (or \fB%r\fR) network address,
+\fB%l\fR prefix length, \fB%a\fR and \fB%A\fR lowest and highest accepted length,
+\fB%N\fR list name, \fB%m\fR netmask, \fB%i\fR inverse (wildcard) mask, and \fB%%\fR a literal percent sign.
+Escapes \fB\\n\fR, \fB\\t\fR, and \fB\\\\\fR are interpreted; any other specifier is an error.
 .TP
 .B \-f \fIasn\fR
 Generate inbound AS-path filter.
@@ -84,6 +95,7 @@ Generate outbound AS-path filter.
 .B \-H \fR[\fIasn\fR]
 In \fBnative\fR and \fBbgpq3\fR modes: hyper-aggregation (supernets only).
 In \fBbgpq4\fR mode: generate Juniper origin \fBas-list-group\fR for \fIasn\fR.
+Native mode rejects \fB\-H\fR followed by a bare number.
 .TP
 .B \-h \fIhost[:port]\fR
 Target IRRd server (default \fBrr.ntt.net:43\fR in \fBnative\fR and \fBbgpq4\fR modes; \fBwhois.radb.net:43\fR in \fBbgpq3\fR mode).
@@ -194,6 +206,9 @@ Omit leading vendor deletion or replace lines (such as \fBno ip prefix-list\fR o
 .TP
 .B \-\-previous \fIFILE\fR
 Compare newly generated output with \fIFILE\fR, report \fB+added \-removed lines\fR to stderr, write new output to stdout, and exit \fB3\fR if output changed.
+Lines are compared regardless of order, so output whose lines only moved reports \fB+0 \-0 lines, reordered\fR and still exits \fB3\fR.
+A missing \fIFILE\fR compares as empty, as on a first run.
+\fIFILE\fR must be a regular file of at most 256 MiB, and \fB\-\-timeout\fR covers reading it.
 .TP
 .B \-\-rpki\-vrps \fIPATH|URL\fR
 Load Validated ROA Payloads (VRPs) from a validator JSON file or HTTP(S) URL (\fBrpki-client -j\fR, Routinator \fBjson\fR/\fBjsonext\fR, or RIPE format).

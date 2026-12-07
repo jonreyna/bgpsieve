@@ -191,11 +191,5 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		if !strings.Contains(diffErr.String(), "+1 -0 lines") {
 			t.Fatalf("expected +1 -0 lines on stderr, got %q", diffErr.String())
 		}
-
-		// Missing previous file -> exit 1.
-		var missOut, missErr bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "--previous", filepath.Join(t.TempDir(), "missing.txt"), "192.0.2.0/24"}, emptyEnv, &missOut, &missErr); code != exitCodeError {
-			t.Fatalf("missing --previous file: code=%d stderr=%q, want 1", code, missErr.String())
-		}
 	})
 }

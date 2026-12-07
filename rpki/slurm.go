@@ -2,13 +2,15 @@ package rpki
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
 	"strings"
+
+	"github.com/jonreyna/bgpsieve/internal/ctxfile"
 )
 
 // SLURM represents an RFC 8416 Simplified Local Internet Number Resource
@@ -70,20 +72,19 @@ type rawSLURMPrefixAssertion struct {
 }
 
 // LoadSLURMFile opens and parses an RFC 8416 SLURM JSON file from path.
-func LoadSLURMFile(path string, maxBytes int64) (s *SLURM, err error) {
+// Reading stops with ctx's error when ctx ends.
+func LoadSLURMFile(ctx context.Context, path string, maxBytes int64) (*SLURM, error) {
 
-	f, err := os.Open(path) //nolint:gosec // User-specified SLURM file path.
-	if err != nil {
-		return nil, fmt.Errorf("open SLURM file %q: %w", path, err)
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
 	}
 
-	defer func() {
-		if closeErr := f.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("close SLURM file %q: %w", path, closeErr)
-		}
-	}()
+	data, _, err := ctxfile.ReadFile(ctx, path, maxBytes, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read SLURM file %q: %w", path, err)
+	}
 
-	return LoadSLURM(f, maxBytes)
+	return LoadSLURM(bytes.NewReader(data), maxBytes)
 }
 
 // LoadSLURM parses an RFC 8416 SLURM JSON document from r. A member RFC 8416

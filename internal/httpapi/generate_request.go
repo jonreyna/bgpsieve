@@ -69,7 +69,8 @@ type GenerateRequest struct {
 	MaxLength uint8 `json:"max_length,omitempty"`
 	// MaxDepth limits client-side AS-SET recursion depth (-L).
 	MaxDepth int `json:"max_depth,omitempty"`
-	// ASN32 enables 32-bit ASN output (-3).
+	// ASN32 keeps 32-bit ASNs in bgpq3 compat mode (-3). Native and bgpq4
+	// modes always keep them.
 	ASN32 bool `json:"asn32,omitempty"`
 	// AllowAS23456 retains transition AS23456 (-2).
 	AllowAS23456 bool `json:"allow_as23456,omitempty"`

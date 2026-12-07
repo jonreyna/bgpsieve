@@ -243,7 +243,7 @@ func (m *RPKIManager) loadTable(ctx context.Context) (*rpki.Table, error) {
 		tbl, err = m.fetchURL(ctx, strings.TrimSpace(m.cfg.VRPsURL), loadOpts)
 	} else {
 		loadOpts.Source = "file"
-		tbl, err = rpki.LoadFile(strings.TrimSpace(m.cfg.VRPsPath), loadOpts)
+		tbl, err = rpki.LoadFile(ctx, strings.TrimSpace(m.cfg.VRPsPath), loadOpts)
 	}
 
 	if err != nil {
@@ -251,7 +251,7 @@ func (m *RPKIManager) loadTable(ctx context.Context) (*rpki.Table, error) {
 	}
 
 	if slurmPath := strings.TrimSpace(m.cfg.SLURMPath); slurmPath != "" {
-		s, sErr := rpki.LoadSLURMFile(slurmPath, m.cfg.MaxBytes)
+		s, sErr := rpki.LoadSLURMFile(ctx, slurmPath, m.cfg.MaxBytes)
 		if sErr != nil {
 			return nil, sErr
 		}

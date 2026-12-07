@@ -408,7 +408,9 @@ func TestCOracleDifferentialSuite(t *testing.T) {
 	t.Parallel()
 
 	cBin := resolveCBinary(t)
-	goBin := buildGoCLI(t)
+	// Native mode differs from C bgpq3 on purpose (see docs/DEVIATIONS.md), so
+	// compare bgpq3 mode, which a bgpq3 symlink selects.
+	goBin := buildGoCLISymlink(t, buildGoCLI(t), "bgpq3")
 	srv := setupOracleServer(t)
 
 	cases := buildDifferentialCases()

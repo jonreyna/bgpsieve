@@ -62,7 +62,11 @@ func (f *TemplateFormatter) Format(w io.Writer, res *Result, opts *Options) erro
 		return ErrNilResult
 	}
 
-	o := normalizeOptions(opts)
+	o, err := normalizeOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	data := buildTemplateData(res, &o)
 	lw := &limitedWriter{
 		w:         w,

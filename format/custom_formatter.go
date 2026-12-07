@@ -165,7 +165,11 @@ func (f *CustomFormatter) Format(w io.Writer, res *Result, opts *Options) error 
 		return ErrNilResult
 	}
 
-	o := normalizeOptions(opts)
+	o, err := normalizeOptions(opts)
+	if err != nil {
+		return err
+	}
+
 	if o.Generation != GenPrefixList {
 		return fmt.Errorf("%w: custom format does not support %q", ErrUnsupportedGeneration, o.Generation)
 	}
@@ -244,7 +248,12 @@ func customFormatSpec() VendorSpec {
 		SupportedGenerations: []Generation{GenPrefixList},
 		SupportsMixedAF:      true,
 		Formatter: Func(func(w io.Writer, res *Result, opts *Options) error {
-			o := normalizeOptions(opts)
+
+			o, err := normalizeOptions(opts)
+			if err != nil {
+				return err
+			}
+
 			cf, err := CompileCustom(o.CustomFormat)
 			if err != nil {
 				return err
