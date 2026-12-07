@@ -17,7 +17,10 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 
 	t.Parallel()
 
-	h := webui.NewHandler(docs.OpenAPISpec)
+	h, err := webui.NewHandler(docs.OpenAPISpec)
+	if err != nil {
+		t.Fatalf("NewHandler() error = %v", err)
+	}
 
 	cases := []struct {
 		name        string
@@ -147,7 +150,10 @@ func TestWebUINoBackgroundPolling(t *testing.T) {
 
 	t.Parallel()
 
-	h := webui.NewHandler(docs.OpenAPISpec)
+	h, err := webui.NewHandler(docs.OpenAPISpec)
+	if err != nil {
+		t.Fatalf("NewHandler() error = %v", err)
+	}
 
 	for _, asset := range []string{"/static/app.js", "/static/docs.js"} {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, asset, http.NoBody)
@@ -174,7 +180,10 @@ func TestWebUICommandPreviewCoversEveryGeneration(t *testing.T) {
 
 	t.Parallel()
 
-	h := webui.NewHandler(docs.OpenAPISpec)
+	h, err := webui.NewHandler(docs.OpenAPISpec)
+	if err != nil {
+		t.Fatalf("NewHandler() error = %v", err)
+	}
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.js", http.NoBody)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

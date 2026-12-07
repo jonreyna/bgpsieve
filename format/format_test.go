@@ -3,6 +3,7 @@ package format_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -596,7 +597,7 @@ func TestGoldenMatrix(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			if err := spec.Formatter.Format(&buf, tc.res, tc.opts); err != nil {
+			if err := spec.Formatter.Format(context.Background(), &buf, tc.res, tc.opts); err != nil {
 				t.Fatalf("Format failed: %v", err)
 			}
 
@@ -618,7 +619,7 @@ func TestBIRDEmptyAndUnlimitedWidth(t *testing.T) {
 	bird, _ := reg.Lookup(format.VendorBIRD)
 
 	var buf bytes.Buffer
-	if err := bird.Formatter.Format(&buf, &format.Result{V4: radix.NewTree(false)}, &format.Options{
+	if err := bird.Formatter.Format(context.Background(), &buf, &format.Result{V4: radix.NewTree(false)}, &format.Options{
 		Generation: format.GenPrefixList,
 		Name:       "EMPTY",
 	}); err != nil {
@@ -629,7 +630,7 @@ func TestBIRDEmptyAndUnlimitedWidth(t *testing.T) {
 		t.Fatalf("expected 0 bytes for empty BIRD prefix-list, got %q", buf.String())
 	}
 
-	if err := bird.Formatter.Format(&buf, &format.Result{ASNs: asn.NewSet()}, &format.Options{
+	if err := bird.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: asn.NewSet()}, &format.Options{
 		Generation: format.GenASSet,
 		Name:       "EMPTY_AS",
 	}); err != nil {
@@ -642,7 +643,7 @@ func TestBIRDEmptyAndUnlimitedWidth(t *testing.T) {
 
 	// Explicit unlimited width (-W 0 via ASWidth: 0, ASWidthSet: true).
 	cisco, _ := reg.Lookup(format.VendorCisco)
-	if err := cisco.Formatter.Format(&buf, &format.Result{ASNs: buildASNSet(1, 2, 3, 4, 5, 6)}, &format.Options{
+	if err := cisco.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: buildASNSet(1, 2, 3, 4, 5, 6)}, &format.Options{
 		Generation: format.GenASPath,
 		Name:       "UNLIM",
 		ASNumber:   100,
@@ -686,7 +687,7 @@ func TestCustomFormatErrorsAndShortPatterns(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		if err := cf.Format(&buf, res, &format.Options{}); err != nil {
+		if err := cf.Format(context.Background(), &buf, res, &format.Options{}); err != nil {
 			t.Fatalf("Format(%q) unexpected err: %v", pat, err)
 		}
 
@@ -697,11 +698,11 @@ func TestCustomFormatErrorsAndShortPatterns(t *testing.T) {
 
 	// Unsupported generation mode on CustomFormatter.
 	cf, _ := format.CompileCustom("%n/%l\n")
-	if err := cf.Format(&bytes.Buffer{}, res, &format.Options{Generation: format.GenASPath}); !errors.Is(err, format.ErrUnsupportedGeneration) {
+	if err := cf.Format(context.Background(), &bytes.Buffer{}, res, &format.Options{Generation: format.GenASPath}); !errors.Is(err, format.ErrUnsupportedGeneration) {
 		t.Fatalf("expected ErrUnsupportedGeneration, got %v", err)
 	}
 
-	if err := cf.Format(&bytes.Buffer{}, nil, nil); !errors.Is(err, format.ErrNilResult) {
+	if err := cf.Format(context.Background(), &bytes.Buffer{}, nil, nil); !errors.Is(err, format.ErrNilResult) {
 		t.Fatalf("expected ErrNilResult, got %v", err)
 	}
 }
@@ -780,7 +781,7 @@ asrange {{ . }} ({{ asdot .First }}..{{ asplain .Last }})
 	}
 
 	var buf bytes.Buffer
-	if fmtErr := specs[0].Formatter.Format(&buf, res, &format.Options{
+	if fmtErr := specs[0].Formatter.Format(context.Background(), &buf, res, &format.Options{
 		Name:    "ARISTA_LIST",
 		MixedAF: true,
 	}); fmtErr != nil {
@@ -806,7 +807,7 @@ asrange {{ . }} ({{ asdot .First }}..{{ asplain .Last }})
 		t.Fatalf("NewTemplateFormatter failed: %v", err)
 	}
 
-	if err := limited.Format(&bytes.Buffer{}, res, &format.Options{Name: "OVERFLOW"}); !errors.Is(err, format.ErrOutputLimitExceeded) {
+	if err := limited.Format(context.Background(), &bytes.Buffer{}, res, &format.Options{Name: "OVERFLOW"}); !errors.Is(err, format.ErrOutputLimitExceeded) {
 		t.Fatalf("expected ErrOutputLimitExceeded, got %v", err)
 	}
 
@@ -885,7 +886,7 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	customSpec := format.VendorSpec{
 		Vendor:    "custom-test",
-		Formatter: format.Func(func(io.Writer, *format.Result, *format.Options) error { return nil }),
+		Formatter: format.Func(func(context.Context, io.Writer, *format.Result, *format.Options) error { return nil }),
 	}
 
 	if err := cp.Register(&customSpec); err != nil {
@@ -898,11 +899,11 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	// Nil result and unsupported generation on every built-in vendor.
 	for _, spec := range list {
-		if err := spec.Formatter.Format(&bytes.Buffer{}, nil, nil); !errors.Is(err, format.ErrNilResult) {
+		if err := spec.Formatter.Format(context.Background(), &bytes.Buffer{}, nil, nil); !errors.Is(err, format.ErrNilResult) {
 			t.Errorf("%s nil result err = %v, want ErrNilResult", spec.Vendor, err)
 		}
 
-		if err := spec.Formatter.Format(&bytes.Buffer{}, &format.Result{}, &format.Options{
+		if err := spec.Formatter.Format(context.Background(), &bytes.Buffer{}, &format.Result{}, &format.Options{
 			Generation: format.Generation("bogus"),
 		}); !errors.Is(err, format.ErrUnsupportedGeneration) {
 			t.Errorf("%s bogus generation err = %v, want ErrUnsupportedGeneration", spec.Vendor, err)
@@ -911,7 +912,7 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	// Cisco EACL rejects IPv6.
 	cisco, _ := reg.Lookup(format.VendorCisco)
-	if err := cisco.Formatter.Format(&bytes.Buffer{}, &format.Result{}, &format.Options{
+	if err := cisco.Formatter.Format(context.Background(), &bytes.Buffer{}, &format.Result{}, &format.Options{
 		Generation: format.GenEACL,
 		IPv6:       true,
 	}); !errors.Is(err, format.ErrUnsupportedGeneration) {
@@ -920,13 +921,13 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 
 	// Write error propagation and pre-buffered bufio.Writer path.
 	wantErr := errors.New("broken pipe")
-	if err := cisco.Formatter.Format(errFailingWriter{err: wantErr}, &format.Result{V4: buildV4Tree(t, false, "192.0.2.0/24")}, nil); !errors.Is(err, wantErr) {
+	if err := cisco.Formatter.Format(context.Background(), errFailingWriter{err: wantErr}, &format.Result{V4: buildV4Tree(t, false, "192.0.2.0/24")}, nil); !errors.Is(err, wantErr) {
 		t.Fatalf("write error propagation got %v, want %v", err, wantErr)
 	}
 
 	var buf bytes.Buffer
 	bw := bufio.NewWriter(&buf)
-	if err := cisco.Formatter.Format(bw, &format.Result{V4: buildV4Tree(t, false, "192.0.2.0/24")}, nil); err != nil {
+	if err := cisco.Formatter.Format(context.Background(), bw, &format.Result{V4: buildV4Tree(t, false, "192.0.2.0/24")}, nil); err != nil {
 		t.Fatalf("bufio.Writer Format failed: %v", err)
 	}
 
@@ -980,7 +981,7 @@ func TestCollapseASNRangesAndConcurrentStateless(t *testing.T) {
 					CustomFormat: "%n/%l\n",
 				}
 
-				if err := s.Formatter.Format(&buf, res, opts); err != nil {
+				if err := s.Formatter.Format(context.Background(), &buf, res, opts); err != nil {
 					t.Errorf("concurrent %s failed: %v", s.Vendor, err)
 				}
 			}(spec)
@@ -1017,7 +1018,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 	v4Refined := buildV4Tree(t, false, "192.0.2.0/24")
 	v4Refined.Refine(32)
 	var buf bytes.Buffer
-	if err := cisco.Formatter.Format(&buf, &format.Result{V4: v4Refined}, &format.Options{
+	if err := cisco.Formatter.Format(context.Background(), &buf, &format.Result{V4: v4Refined}, &format.Options{
 		Generation: format.GenEACL,
 		Name:       "REFINE_ACL",
 	}); err != nil {
@@ -1029,7 +1030,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := cisco.Formatter.Format(&buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{
+	if err := cisco.Formatter.Format(context.Background(), &buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{
 		Generation: format.GenPrefixList,
 		IPv6:       true,
 	}); err != nil {
@@ -1042,7 +1043,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	// Cisco & Huawei empty OASPath, Huawei IPv6 non-empty, Nokia MD peer ASPath, Juniper wrap & empty v4 reject.
 	buf.Reset()
-	if err := cisco.Formatter.Format(&buf, &format.Result{ASNs: asn.NewSet()}, &format.Options{
+	if err := cisco.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: asn.NewSet()}, &format.Options{
 		Generation: format.GenOASPath,
 		ASNumber:   100,
 	}); err != nil || !strings.Contains(buf.String(), "deny .*") {
@@ -1051,7 +1052,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	huawei, _ := reg.Lookup(format.VendorHuawei)
 	buf.Reset()
-	if err := huawei.Formatter.Format(&buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{
+	if err := huawei.Formatter.Format(context.Background(), &buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{
 		Generation: format.GenPrefixList,
 		IPv6:       true,
 	}); err != nil || !strings.Contains(buf.String(), "ip ipv6-prefix NN permit 2001:db8:: 32") {
@@ -1059,7 +1060,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := huawei.Formatter.Format(&buf, &format.Result{ASNs: asn.NewSet()}, &format.Options{
+	if err := huawei.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: asn.NewSet()}, &format.Options{
 		Generation: format.GenOASPath,
 		ASNumber:   100,
 	}); err != nil || !strings.Contains(buf.String(), "deny .*") {
@@ -1068,7 +1069,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	nokiaMD, _ := reg.Lookup(format.VendorNokiaMD)
 	buf.Reset()
-	if err := nokiaMD.Formatter.Format(&buf, &format.Result{ASNs: buildASNSet(100, 200, 300)}, &format.Options{
+	if err := nokiaMD.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: buildASNSet(100, 200, 300)}, &format.Options{
 		Generation: format.GenASPath,
 		ASNumber:   100,
 		ASWidth:    2,
@@ -1078,7 +1079,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	juniper, _ := reg.Lookup(format.VendorJuniper)
 	buf.Reset()
-	if err := juniper.Formatter.Format(&buf, &format.Result{V4: radix.NewTree(false)}, &format.Options{
+	if err := juniper.Formatter.Format(context.Background(), &buf, &format.Result{V4: radix.NewTree(false)}, &format.Options{
 		Generation: format.GenEACL,
 	}); err != nil || !strings.Contains(buf.String(), "route-filter 0.0.0.0/0 orlonger reject;") {
 		t.Fatalf("Juniper empty v4 eacl failed: %v %q", err, buf.String())
@@ -1086,7 +1087,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	// Juniper AS-list wrapping immediately after closing a range (width=2: 100-102 takes 2 slots -> wraps before 200).
 	buf.Reset()
-	if err := juniper.Formatter.Format(&buf, &format.Result{ASNs: buildASNSet(100, 101, 102, 200, 201)}, &format.Options{
+	if err := juniper.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: buildASNSet(100, 101, 102, 200, 201)}, &format.Options{
 		Generation: format.GenASSet,
 		ASWidth:    2,
 	}); err != nil || !strings.Contains(buf.String(), "a0000 members [ 100-102 ];") || !strings.Contains(buf.String(), "a0001 members [ 200-201 ];") {
@@ -1095,7 +1096,7 @@ func TestAdditionalFormatBranches(t *testing.T) {
 
 	// Juniper AS-path wrapping across multiple lines.
 	buf.Reset()
-	if err := juniper.Formatter.Format(&buf, &format.Result{ASNs: buildASNSet(10, 20, 30)}, &format.Options{
+	if err := juniper.Formatter.Format(context.Background(), &buf, &format.Result{ASNs: buildASNSet(10, 20, 30)}, &format.Options{
 		Generation: format.GenASPath,
 		ASNumber:   0,
 		ASWidth:    2,
@@ -1109,12 +1110,12 @@ func TestAdditionalFormatBranches(t *testing.T) {
 		t.Fatalf("NewTemplateFormatter failed: %v", err)
 	}
 
-	if err := tf.Format(&buf, nil, nil); !errors.Is(err, format.ErrNilResult) {
+	if err := tf.Format(context.Background(), &buf, nil, nil); !errors.Is(err, format.ErrNilResult) {
 		t.Fatalf("TemplateFormatter nil result err = %v, want ErrNilResult", err)
 	}
 
 	buf.Reset()
-	if err := tf.Format(&buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{IPv6: true}); err != nil || buf.String() != "2001:db8::\n" {
+	if err := tf.Format(context.Background(), &buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{IPv6: true}); err != nil || buf.String() != "2001:db8::\n" {
 		t.Fatalf("TemplateFormatter v6only = %q, err = %v", buf.String(), err)
 	}
 

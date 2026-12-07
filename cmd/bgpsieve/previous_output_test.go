@@ -99,7 +99,7 @@ func TestRunPreviousFileHandling(t *testing.T) {
 
 			var out, errBuf bytes.Buffer
 			args := []string{"bgpsieve", "-l", "CUST", "--previous", path, "192.0.2.0/24", "198.51.100.0/24"}
-			code := run(context.Background(), args, emptyEnv, &out, &errBuf)
+			code := runWithExitCode(context.Background(), args, emptyEnv, &out, &errBuf)
 			if code != tc.wantCode || !strings.Contains(errBuf.String(), tc.wantStderr) {
 				t.Fatalf("code=%d stderr=%q; want %d with %q", code, errBuf.String(), tc.wantCode, tc.wantStderr)
 			}

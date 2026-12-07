@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -33,7 +34,11 @@ func huaweiSpec() VendorSpec {
 	}
 }
 
-func formatHuawei(w io.Writer, res *Result, opts *Options) error {
+func formatHuawei(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult

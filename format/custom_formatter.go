@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -159,7 +160,11 @@ func parseBackslashEscape(esc byte) byte {
 
 // Format implements [Interface], rendering all prefixes in res according to f's
 // compiled pattern. Only [GenPrefixList] is supported.
-func (f *CustomFormatter) Format(w io.Writer, res *Result, opts *Options) error {
+func (f *CustomFormatter) Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult
@@ -175,21 +180,34 @@ func (f *CustomFormatter) Format(w io.Writer, res *Result, opts *Options) error 
 	}
 
 	ew := newErrWriter(w)
-	writeTree := func(tree *radix.Tree) {
+	writeTree := func(tree *radix.Tree) error {
 		if tree == nil {
-			return
+			return nil
 		}
 
 		for e := range tree.Entries() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
 			f.writeEntry(ew, e, o.Name)
 		}
+
+		return nil
 	}
 
 	if o.MixedAF {
-		writeTree(res.V4)
-		writeTree(res.V6)
+		if err := writeTree(res.V4); err != nil {
+			return err
+		}
+
+		if err := writeTree(res.V6); err != nil {
+			return err
+		}
 	} else {
-		writeTree(res.primaryTree(o.IPv6))
+		if err := writeTree(res.primaryTree(o.IPv6)); err != nil {
+			return err
+		}
 	}
 
 	if !f.endsInNewline {
@@ -247,7 +265,7 @@ func customFormatSpec() VendorSpec {
 		DisplayName:          "User-Defined Format (-F)",
 		SupportedGenerations: []Generation{GenPrefixList},
 		SupportsMixedAF:      true,
-		Formatter: Func(func(w io.Writer, res *Result, opts *Options) error {
+		Formatter: Func(func(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
 
 			o, err := normalizeOptions(opts)
 			if err != nil {
@@ -259,7 +277,7 @@ func customFormatSpec() VendorSpec {
 				return err
 			}
 
-			return cf.Format(w, res, &o)
+			return cf.Format(ctx, w, res, &o)
 		}),
 	}
 }

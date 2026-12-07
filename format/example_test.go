@@ -2,6 +2,7 @@ package format_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/netip"
 
@@ -20,7 +21,7 @@ func ExampleDefaultRegistry() {
 	spec, _ := format.DefaultRegistry().Lookup(format.VendorJuniper)
 
 	var out bytes.Buffer
-	err := spec.Formatter.Format(&out, &format.Result{V4: tree}, &format.Options{
+	err := spec.Formatter.Format(context.Background(), &out, &format.Result{V4: tree}, &format.Options{
 		Generation: format.GenEACL,
 		Name:       "eltel/specifics",
 		Match:      "community blackhole",

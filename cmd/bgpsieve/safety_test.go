@@ -37,35 +37,35 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 
 		// Without --fail-on-missing, missing set still exits 0.
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeOK {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeOK {
 			t.Fatalf("without flag: code=%d stderr=%q, want 0", code, errBuf.String())
 		}
 
 		// Missing set with --fail-on-missing -> exit 4 in native mode.
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeMissing {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeMissing {
 			t.Fatalf("missing set native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeMissing)
 		}
 
 		// Mixed existing + missing set -> exit 4 in native mode.
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-DEMO", "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeMissing {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-DEMO", "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeMissing {
 			t.Fatalf("partial missing native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeMissing)
 		}
 
 		// Empty existing set -> exit 4 in native mode.
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-EMPTY"}, emptyEnv, &out, &errBuf); code != exitCodeMissing {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-EMPTY"}, emptyEnv, &out, &errBuf); code != exitCodeMissing {
 			t.Fatalf("empty set native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeMissing)
 		}
 
 		// Missing set in bgpq4 compat mode -> exit 1.
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpq4", "-h", srv.Addr(), "--fail-on-missing", "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeError {
+		if code := runWithExitCode(context.Background(), []string{"bgpq4", "-h", srv.Addr(), "--fail-on-missing", "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeError {
 			t.Fatalf("missing set bgpq4: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeError)
 		}
 	})
@@ -74,25 +74,25 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "--max-prefixes", "1", "192.0.2.0/24", "198.51.100.0/24"}, emptyEnv, &out, &errBuf); code != exitCodeCapExceeded {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "--max-prefixes", "1", "192.0.2.0/24", "198.51.100.0/24"}, emptyEnv, &out, &errBuf); code != exitCodeCapExceeded {
 			t.Fatalf("--max-prefixes native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeCapExceeded)
 		}
 
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--max-asns", "2", "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeCapExceeded {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--max-asns", "2", "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeCapExceeded {
 			t.Fatalf("--max-asns native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeCapExceeded)
 		}
 
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--max-asns", "3", "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeOK {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "--max-asns", "3", "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeOK {
 			t.Fatalf("--max-asns within cap: code=%d stderr=%q, want 0", code, errBuf.String())
 		}
 
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpq4", "-h", srv.Addr(), "--max-asns", "2", "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeError {
+		if code := runWithExitCode(context.Background(), []string{"bgpq4", "-h", srv.Addr(), "--max-asns", "2", "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeError {
 			t.Fatalf("--max-asns bgpq4: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeError)
 		}
 	})
@@ -111,13 +111,13 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		slowSrv.SetFaults(irrdtest.FaultConfig{PipelineDelay: 250 * time.Millisecond})
 
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "-h", slowSrv.Addr(), "--timeout", "25ms", "AS-SLOW"}, emptyEnv, &out, &errBuf); code != exitCodeIRRUnreachable {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", slowSrv.Addr(), "--timeout", "25ms", "AS-SLOW"}, emptyEnv, &out, &errBuf); code != exitCodeIRRUnreachable {
 			t.Fatalf("--timeout native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeIRRUnreachable)
 		}
 
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpq4", "-h", slowSrv.Addr(), "--timeout", "25ms", "AS-SLOW"}, emptyEnv, &out, &errBuf); code != exitCodeError {
+		if code := runWithExitCode(context.Background(), []string{"bgpq4", "-h", slowSrv.Addr(), "--timeout", "25ms", "AS-SLOW"}, emptyEnv, &out, &errBuf); code != exitCodeError {
 			t.Fatalf("--timeout bgpq4: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeError)
 		}
 
@@ -132,7 +132,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "-h", deadAddr, "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeIRRUnreachable {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", deadAddr, "AS-DEMO"}, emptyEnv, &out, &errBuf); code != exitCodeIRRUnreachable {
 			t.Fatalf("unreachable native: code=%d stderr=%q, want %d", code, errBuf.String(), exitCodeIRRUnreachable)
 		}
 	})
@@ -141,7 +141,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "--no-delete", "-l", "CUST", "192.0.2.0/24"}, emptyEnv, &out, &errBuf); code != exitCodeOK {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "--no-delete", "-l", "CUST", "192.0.2.0/24"}, emptyEnv, &out, &errBuf); code != exitCodeOK {
 			t.Fatalf("--no-delete: code=%d stderr=%q", code, errBuf.String())
 		}
 
@@ -156,7 +156,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		prevPath := filepath.Join(t.TempDir(), "prev.txt")
 
 		var firstOut, firstErr bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "-l", "CUST", "192.0.2.0/24"}, emptyEnv, &firstOut, &firstErr); code != exitCodeOK {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-l", "CUST", "192.0.2.0/24"}, emptyEnv, &firstOut, &firstErr); code != exitCodeOK {
 			t.Fatalf("initial run failed: code=%d stderr=%q", code, firstErr.String())
 		}
 
@@ -166,7 +166,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 
 		// Identical output -> exit 0, +0 -0 lines.
 		var sameOut, sameErr bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "-l", "CUST", "--previous", prevPath, "192.0.2.0/24"}, emptyEnv, &sameOut, &sameErr); code != exitCodeOK {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-l", "CUST", "--previous", prevPath, "192.0.2.0/24"}, emptyEnv, &sameOut, &sameErr); code != exitCodeOK {
 			t.Fatalf("unchanged --previous: code=%d stderr=%q, want 0", code, sameErr.String())
 		}
 
@@ -180,7 +180,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 
 		// Changed output -> exit 3, +1 -0 lines (also works in bgpq4 mode).
 		var diffOut, diffErr bytes.Buffer
-		if code := run(context.Background(), []string{"bgpq4", "-l", "CUST", "--previous", prevPath, "192.0.2.0/24", "198.51.100.0/24"}, emptyEnv, &diffOut, &diffErr); code != exitCodeChanged {
+		if code := runWithExitCode(context.Background(), []string{"bgpq4", "-l", "CUST", "--previous", prevPath, "192.0.2.0/24", "198.51.100.0/24"}, emptyEnv, &diffOut, &diffErr); code != exitCodeChanged {
 			t.Fatalf("changed --previous: code=%d stderr=%q, want %d", code, diffErr.String(), exitCodeChanged)
 		}
 

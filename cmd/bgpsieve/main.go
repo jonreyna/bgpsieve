@@ -31,31 +31,29 @@ func runMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return run(ctx, os.Args, os.Getenv, os.Stdout, os.Stderr)
+	return exitCodeFromError(run(ctx, os.Args, os.Getenv, os.Stdout, os.Stderr), os.Stderr)
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 
 	cfg, err := parseCLIArgs(args, getenv)
 	if err != nil {
 		if errors.Is(err, errShowHelp) {
 			writeUsage(stdout)
-			return 0
+			return nil
 		}
 
 		if errors.Is(err, errShowVersion) {
 			writeVersion(stdout)
-			return 0
+			return nil
 		}
 
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
-		return 1
+		return err
 	}
 
 	reg, err := buildRegistry(cfg.templateDir)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
-		return 1
+		return err
 	}
 
 	if cfg.timeout > 0 {
@@ -64,16 +62,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		defer cancel()
 	}
 
-	if code, ok := prepareRequest(ctx, cfg, reg, stderr); !ok {
-		return code
+	if prepErr := prepareRequest(ctx, cfg, reg, stderr); prepErr != nil {
+		return prepErr
 	}
 
 	var prev *previousOutput
 	if cfg.previousFile != "" {
 		prev, err = readPreviousOutput(ctx, cfg.previousFile)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieve: read --previous %q: %v\n", cfg.previousFile, err)
-			return exitCodeError
+			return fmt.Errorf("read --previous %q: %w", cfg.previousFile, err)
 		}
 	}
 
@@ -100,13 +97,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return executeGenerate(ctx, cfg, gen, prev, stdout, stderr)
 }
 
-func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, stderr io.Writer) (int, bool) {
+func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, stderr io.Writer) error {
 
 	if cfg.rpki.vrpsSource != "" {
 		tbl, rpkiErr := loadStaticRPKITable(ctx, &cfg.rpki)
 		if rpkiErr != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", rpkiErr)
-			return exitCodeForRPKILoad(cfg.compat, rpkiErr), false
+			return errorWithCode(exitCodeForRPKILoad(cfg.compat, rpkiErr), rpkiErr)
 		}
 
 		warnMalformedVRPs(stderr, tbl)
@@ -115,11 +111,10 @@ func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, s
 
 	if !cfg.rpki.useIRRSource {
 		if valErr := cfg.request.Validate(reg); valErr != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
-			return exitCodeError, false
+			return valErr
 		}
 
-		return exitCodeOK, true
+		return nil
 	}
 
 	// The IRR source loads the real table after expansion, so validate with
@@ -127,11 +122,10 @@ func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, s
 	checkReq := cfg.request
 	checkReq.RPKITable = rpki.NewTable(nil, nil)
 	if valErr := checkReq.Validate(reg); valErr != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
-		return exitCodeError, false
+		return valErr
 	}
 
-	return exitCodeOK, true
+	return nil
 }
 
 func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry, pool *irrd.Pool, stderr io.Writer) bgpsieve.Generator {
@@ -143,7 +137,7 @@ func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry,
 	return bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
 }
 
-func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) int {
+func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) error {
 
 	if prev == nil {
 		return executeStreaming(ctx, cfg, gen, stdout, stderr)
@@ -152,58 +146,54 @@ func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator
 	return executeWithPrevious(ctx, cfg, gen, prev, stdout, stderr)
 }
 
-func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) int {
+func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) error {
 
 	bw := bufio.NewWriterSize(stdout, 64*1024)
 	res, err := gen.Generate(ctx, &cfg.request, bw)
 	if err != nil {
 		if errors.Is(err, syscall.EPIPE) {
-			return exitCodeOK
+			return nil
 		}
 
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
-		return exitCodeForError(cfg.compat, err)
+		return errorWithCode(exitCodeForError(cfg.compat, err), err)
 	}
 
 	logRPKIDebugStats(stderr, cfg, res)
 
 	if err := bw.Flush(); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
-			return exitCodeOK
+			return nil
 		}
 
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: write output: %v\n", err)
-		return exitCodeError
+		return fmt.Errorf("write output: %w", err)
 	}
 
-	return exitCodeOK
+	return nil
 }
 
-func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) int {
+func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) error {
 
 	var buf bytes.Buffer
 	res, err := gen.Generate(ctx, &cfg.request, &buf)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
-		return exitCodeForError(cfg.compat, err)
+		return errorWithCode(exitCodeForError(cfg.compat, err), err)
 	}
 
 	logRPKIDebugStats(stderr, cfg, res)
 
 	if _, err := stdout.Write(buf.Bytes()); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
-			return exitCodeOK
+			return nil
 		}
 
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: write output: %v\n", err)
-		return exitCodeError
+		return fmt.Errorf("write output: %w", err)
 	}
 
 	if prev.report(stderr, buf.Bytes()) {
-		return exitCodeChanged
+		return errorWithCode(exitCodeChanged, nil)
 	}
 
-	return exitCodeOK
+	return nil
 }
 
 // warnMalformedVRPs reports the VRP entries a loader skipped, since a

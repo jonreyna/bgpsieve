@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -33,7 +34,11 @@ func birdSpec() VendorSpec {
 	}
 }
 
-func formatBIRD(w io.Writer, res *Result, opts *Options) error {
+func formatBIRD(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult

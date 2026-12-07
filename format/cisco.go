@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -39,7 +40,11 @@ func ciscoSpec() VendorSpec {
 	}
 }
 
-func formatCisco(w io.Writer, res *Result, opts *Options) error {
+func formatCisco(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult

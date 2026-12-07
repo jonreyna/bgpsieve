@@ -59,7 +59,7 @@ func NewRenderer(reg *format.Registry) Renderer {
 			return fmt.Errorf("%w: %q", format.ErrUnsupportedVendor, vendor)
 		}
 
-		return spec.Formatter.Format(w, &format.Result{
+		return spec.Formatter.Format(ctx, w, &format.Result{
 			V4:   res.V4,
 			V6:   res.V6,
 			ASNs: res.ASNs,

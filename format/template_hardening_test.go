@@ -1,6 +1,8 @@
 package format
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,5 +30,23 @@ func TestLoadTemplateFileRejectsSymlink(t *testing.T) {
 
 	if _, err := LoadTemplateDir(dir); !errors.Is(err, ErrInvalidTemplate) {
 		t.Fatalf("LoadTemplateDir(with symlink) err = %v, want ErrInvalidTemplate", err)
+	}
+}
+
+func TestTemplateFormatterRespectsContextCancel(t *testing.T) {
+
+	t.Parallel()
+
+	formatter, err := NewTemplateFormatter("cancel", "{{.Name}}\n", 0)
+	if err != nil {
+		t.Fatalf("NewTemplateFormatter() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var output bytes.Buffer
+	if err := formatter.Format(ctx, &output, &Result{}, &Options{Name: "NN"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Format(canceled) error = %v, want context.Canceled", err)
 	}
 }

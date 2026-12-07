@@ -401,7 +401,7 @@ func TestBgpq4EndToEndViaRun(t *testing.T) {
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpq4", "-h", srv.Addr(), "-Ael", "DEMO", "AS-DEMO",
 		}, emptyEnv, &stdout, &stderr)
 
@@ -419,7 +419,7 @@ func TestBgpq4EndToEndViaRun(t *testing.T) {
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpq4", "-h", srv.Addr(), "-AF", `%n/%l\n`, "AS-DEMO",
 		}, emptyEnv, &stdout, &stderr)
 
@@ -436,7 +436,7 @@ func TestBgpq4EndToEndViaRun(t *testing.T) {
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpq4", "-h", srv.Addr(), "-J", "-H", "100", "-l", "ORIGIN", "AS-DEMO",
 		}, emptyEnv, &stdout, &stderr)
 

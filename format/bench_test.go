@@ -1,6 +1,7 @@
 package format_test
 
 import (
+	"context"
 	"io"
 	"net/netip"
 	"testing"
@@ -48,7 +49,7 @@ func BenchmarkFormatVendors10kPrefixes(b *testing.B) {
 		b.Run(string(v), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := spec.Formatter.Format(io.Discard, res, opts); err != nil {
+				if err := spec.Formatter.Format(context.Background(), io.Discard, res, opts); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -72,7 +73,7 @@ func BenchmarkFormatJuniperASList5kASNs(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := spec.Formatter.Format(io.Discard, res, opts); err != nil {
+		if err := spec.Formatter.Format(context.Background(), io.Discard, res, opts); err != nil {
 			b.Fatal(err)
 		}
 	}
