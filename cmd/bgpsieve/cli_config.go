@@ -31,28 +31,6 @@ type cliConfig struct {
 	rpki         rpkiCLIConfig
 }
 
-type longFlags struct {
-	hyper         *bool
-	showHelp      *bool
-	showVersion   *bool
-	stripBogons   *bool
-	maxPrefixes   *int
-	maxASNs       *int
-	failOnMissing *bool
-	noDelete      *bool
-	timeoutRaw    *string
-	previousFile  *string
-	templateDir   *string
-	vendor        *string
-	rpkiVRPs      *string
-	rpkiSLURM     *string
-	rpkiIRRSource *bool
-	rpkiMaxAgeRaw *string
-	rpkiMaxBytes  *string
-	rpkiDropInv   *bool
-	unknownOrigin *string
-}
-
 func registerLongFlags(set *getopt.Set, compat bgpsieve.Compat) *longFlags {
 
 	_ = set.StringLong("compat", 0, string(compat), "compatibility mode: native, bgpq3, or bgpq4")
@@ -77,16 +55,6 @@ func registerLongFlags(set *getopt.Set, compat bgpsieve.Compat) *longFlags {
 		rpkiDropInv:   set.BoolLong("rpki-drop-invalid", 0, "prune RPKI-Invalid prefixes before refinement and aggregation"),
 		unknownOrigin: set.StringLong("unknown-origin", 0, "", "policy for origin-unknown prefixes during RPKI pruning: keep, drop, or lookup"),
 	}
-}
-
-type parsedCommonTail struct {
-	match    string
-	sources  []string
-	timeout  time.Duration
-	objects  []string
-	stoplist []string
-	addr     string
-	rpki     rpkiCLIConfig
 }
 
 func resolveCommonTail(set *getopt.Set, lf *longFlags, matchRaw, sourcesRaw, serverHost string, getenv func(string) string) (parsedCommonTail, error) {
@@ -231,11 +199,6 @@ func parseTimeoutFlag(raw string) (time.Duration, error) {
 	}
 
 	return d, nil
-}
-
-type asnFlagEntry struct {
-	flag  string
-	value string
 }
 
 func parseCLIArgs(args []string, getenv func(string) string) (*cliConfig, error) {
@@ -683,21 +646,6 @@ func finalizeBgpq4Vendor(shortVendor bgpsieve.Vendor, longVendor string) (bgpsie
 	}
 
 	return shortVendor, nil
-}
-
-type vendorSelections struct {
-	vendorLong string
-	bird       bool
-	openbgpd   bool
-	juniper    bool
-	json       bool
-	nokia      bool
-	nokiaMD    bool
-	huawei     bool
-	huaweiXPL  bool
-	ciscoXR    bool
-	arista     bool
-	mikrotik6  bool
 }
 
 func resolveVendorFlag(set *getopt.Set, sel vendorSelections) (bgpsieve.Vendor, error) {

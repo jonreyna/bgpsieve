@@ -7,16 +7,6 @@ import (
 	"github.com/jonreyna/bgpsieve/asn"
 )
 
-type objectKind uint8
-
-const (
-	kindASSet objectKind = iota + 1
-	kindRouteSet
-	kindASN
-	kindPrefix
-	kindPrefixRange
-)
-
 type classifiedObject struct {
 	kind   objectKind
 	source string

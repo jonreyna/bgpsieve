@@ -77,11 +77,6 @@ func generationFlags(gens ...Generation) map[Generation]bool {
 	return m
 }
 
-type widthDefault struct {
-	gen   Generation
-	width int
-}
-
 func asWidthDefaults(pairs ...widthDefault) map[Generation]int {
 
 	m := make(map[Generation]int, len(pairs))

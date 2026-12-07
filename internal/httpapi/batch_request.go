@@ -33,58 +33,6 @@ type BatchRequest struct {
 	Requests []GenerateRequest `json:"requests"`
 }
 
-// BatchResponse is the HTTP JSON payload returned by POST /v1/generate/batch.
-type BatchResponse struct {
-	// Results contains one outcome entry per input request in the original order.
-	Results []BatchItemResult `json:"results"`
-}
-
-// BatchItemResult pairs an input index with either a rendered [GenerateResponse]
-// or a structured RFC 9457 [BatchProblem] when that item failed.
-type BatchItemResult struct {
-	// Index is the zero-based position of the item in [BatchRequest.Requests].
-	Index int `json:"index"`
-	// ETag is the computed entity tag for the rendered item when it succeeded.
-	ETag string `json:"etag,omitempty"`
-	// CacheStatus reports HIT, MISS, or STALE for the item's raw IRR expansion.
-	CacheStatus string `json:"cache_status,omitempty"`
-	// Result holds the generated filter payload when the item succeeded.
-	Result *GenerateResponse `json:"result,omitempty"`
-	// Error holds RFC 9457 problem details when the item failed.
-	Error *BatchProblem `json:"error,omitempty"`
-
-	// filter supplies Result's prefix entries, which are streamed when the
-	// batch is encoded; nil for failed items and AS-mode results.
-	filter *bgpsieve.Result
-}
-
-// BatchProblem describes an RFC 9457 error scoped to a single batch item.
-type BatchProblem struct {
-	// Type is the problem type URI, a link to its section in docs/problems.md.
-	Type string `json:"type"`
-	// Title is the HTTP status phrase for Status.
-	Title string `json:"title"`
-	// Status is the equivalent HTTP status code for this item failure.
-	Status int `json:"status"`
-	// Detail explains why the item failed.
-	Detail string `json:"detail"`
-}
-
-type endpointBatchItem struct {
-	index   int
-	request *endpointGenerateRequest
-	err     error
-}
-
-type endpointBatchRequest struct {
-	items   []endpointBatchItem
-	isAdmin bool
-}
-
-type endpointBatchResponse struct {
-	results []BatchItemResult
-}
-
 func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 
 	return func(_ context.Context, r *http.Request) (any, error) {
@@ -146,41 +94,6 @@ func resolveBatchLimit(deps *ServerDeps, isAdmin bool) int {
 	}
 
 	return limit
-}
-
-type batchTotals struct {
-	mu       sync.Mutex
-	v4       int
-	v6       int
-	asns     int
-	queries  int
-	anyHit   bool
-	anyStale bool
-	anyMiss  bool
-}
-
-func (b *batchTotals) add(out *BatchItemResult) {
-
-	if out.Result == nil {
-		return
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.v4 += out.Result.Stats.IPv4Prefixes
-	b.v6 += out.Result.Stats.IPv6Prefixes
-	b.asns += out.Result.Stats.ASNs
-	b.queries += out.Result.Stats.IRRdQueries
-	switch out.CacheStatus {
-	case "HIT":
-		b.anyHit = true
-
-	case "STALE":
-		b.anyStale = true
-
-	default:
-		b.anyMiss = true
-	}
 }
 
 // makeBatchEndpoint runs batch items on up to maxBatchItemWorkers goroutines.

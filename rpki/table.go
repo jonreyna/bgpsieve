@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-type trieNode struct {
-	child [2]*trieNode
-	vrps  []VRP
-}
-
 // Table is an immutable, concurrency-safe VRP lookup structure implementing
 // RFC 6811 Route Origin Validation for IPv4 and IPv6.
 type Table struct {

@@ -2,8 +2,6 @@ package httpapi
 
 import "context"
 
-type telemetryKeyType struct{}
-
 type requestTelemetry struct {
 	vendor      string
 	generation  string

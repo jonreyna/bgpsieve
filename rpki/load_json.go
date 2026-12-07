@@ -14,24 +14,6 @@ import (
 	"github.com/jonreyna/bgpsieve/internal/ctxfile"
 )
 
-type rawVRPDocument struct {
-	Metadata *rawVRPMetadata `json:"metadata"`
-	ROAs     []rawROAEntry   `json:"roas"`
-}
-
-type rawVRPMetadata struct {
-	BuildTime     string          `json:"buildtime"`
-	GeneratedTime string          `json:"generatedTime"`
-	Generated     json.RawMessage `json:"generated"`
-}
-
-type rawROAEntry struct {
-	ASN       json.RawMessage `json:"asn"`
-	Prefix    string          `json:"prefix"`
-	MaxLength *int            `json:"maxLength"`
-	TA        string          `json:"ta"`
-}
-
 // LoadFile opens path, parses validator VRP JSON (rpki-client -j, Routinator
 // json/jsonext, or RIPE validator format), uses the file's modification time
 // as a fallback timestamp when the JSON omits metadata timestamps, and checks

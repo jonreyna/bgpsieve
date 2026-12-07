@@ -11,12 +11,6 @@ import (
 	"golang.org/x/time/rate"
 )
 
-type ipBucket struct {
-	ip      string
-	std     *rate.Limiter
-	noCache *rate.Limiter
-}
-
 // IPRateLimit enforces bounded per-client-IP token-bucket rate limits for both
 // normal requests and Cache-Control: no-cache bypass requests, evicting the
 // least-recently-used IP entry when MaxTrackedIPs is reached. IPv6 clients are
@@ -190,8 +184,6 @@ func normalizeRateLimitKey(ip string) string {
 
 	return addr.String()
 }
-
-type baseTokenChargedKeyType struct{}
 
 func withBaseTokenCharged(ctx context.Context) context.Context {
 	return context.WithValue(ctx, baseTokenChargedKeyType{}, true)

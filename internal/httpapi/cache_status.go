@@ -43,16 +43,6 @@ func (s CacheStatus) HeaderValue() string {
 	}
 }
 
-type (
-	cacheBypassKeyType struct{}
-	cacheInfoKeyType   struct{}
-)
-
-type cacheCallInfo struct {
-	status   CacheStatus
-	revision string
-}
-
 // WithCacheBypass marks ctx so [ExpanderMiddlewareCache] bypasses fresh cache
 // lookups (honoring Cache-Control: no-cache) while still populating cache on success.
 func WithCacheBypass(ctx context.Context, bypass bool) context.Context {

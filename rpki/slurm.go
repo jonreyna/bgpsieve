@@ -22,55 +22,6 @@ type SLURM struct {
 	PrefixAssertions []VRP
 }
 
-// SLURMPrefixFilter represents a single RFC 8416 prefixFilter rule.
-// At least one of HasPrefix or HasASN is true; when both are true, both must
-// match for a VRP to be filtered out.
-type SLURMPrefixFilter struct {
-	// Prefix filters VRPs equal to or more-specific than Prefix when HasPrefix is true.
-	Prefix netip.Prefix
-	// HasPrefix reports whether Prefix was specified in the filter.
-	HasPrefix bool
-	// ASN filters VRPs matching ASN when HasASN is true.
-	ASN uint32
-	// HasASN reports whether ASN was specified in the filter.
-	HasASN bool
-	// Comment is the optional human-readable RFC 8416 comment field.
-	Comment string
-}
-
-type rawSLURMDoc struct {
-	SLURMVersion            int                      `json:"slurmVersion"`
-	ValidationOutputFilters rawSLURMValidationFilter `json:"validationOutputFilters"`
-	LocallyAddedAssertions  rawSLURMAddedAssertions  `json:"locallyAddedAssertions"`
-}
-
-type rawSLURMValidationFilter struct {
-	PrefixFilters []rawSLURMPrefixFilter `json:"prefixFilters"`
-	// BGPsecFilters is accepted so RFC 8416 documents parse, and ignored,
-	// since route origin validation has no use for it.
-	BGPsecFilters []json.RawMessage `json:"bgpsecFilters"`
-}
-
-type rawSLURMPrefixFilter struct {
-	Prefix  string          `json:"prefix"`
-	ASN     json.RawMessage `json:"asn"`
-	Comment string          `json:"comment"`
-}
-
-type rawSLURMAddedAssertions struct {
-	PrefixAssertions []rawSLURMPrefixAssertion `json:"prefixAssertions"`
-	// BGPsecAssertions is accepted so RFC 8416 documents parse, and ignored,
-	// since route origin validation has no use for it.
-	BGPsecAssertions []json.RawMessage `json:"bgpsecAssertions"`
-}
-
-type rawSLURMPrefixAssertion struct {
-	ASN             json.RawMessage `json:"asn"`
-	Prefix          string          `json:"prefix"`
-	MaxPrefixLength *int            `json:"maxPrefixLength"`
-	Comment         string          `json:"comment"`
-}
-
 // LoadSLURMFile opens and parses an RFC 8416 SLURM JSON file from path.
 // Reading stops with ctx's error when ctx ends.
 func LoadSLURMFile(ctx context.Context, path string, maxBytes int64) (*SLURM, error) {
@@ -215,26 +166,6 @@ func parseSLURMAssertions(raw []rawSLURMPrefixAssertion) ([]VRP, error) {
 	}
 
 	return out, nil
-}
-
-// Matches reports whether f matches v under RFC 8416 Section 3.3.1.
-func (f SLURMPrefixFilter) Matches(v VRP) bool {
-
-	if f.HasASN && v.ASN != f.ASN {
-		return false
-	}
-
-	if f.HasPrefix {
-		if f.Prefix.Addr().Is6() != v.Prefix.Addr().Is6() {
-			return false
-		}
-
-		if f.Prefix.Bits() > v.Prefix.Bits() || !f.Prefix.Contains(v.Prefix.Addr()) {
-			return false
-		}
-	}
-
-	return f.HasASN || f.HasPrefix
 }
 
 // ApplySLURM applies s's prefixFilters and prefixAssertions to t and returns a

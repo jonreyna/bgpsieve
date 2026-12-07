@@ -10,24 +10,6 @@ import (
 	"time"
 )
 
-type poolKey struct {
-	addr    string
-	sources string
-}
-
-type pooledConn struct {
-	key      poolKey
-	backend  string
-	client   *Client
-	lastUsed time.Time
-	lruElem  *list.Element
-}
-
-type backendCounts struct {
-	active int
-	idle   int
-}
-
 // Pool is a concurrency-safe, source-aware persistent IRRd connection pool.
 //
 // Because IRRd's !s<sources> handshake mutates session state, idle connections
@@ -195,14 +177,6 @@ func (p *Pool) acquire(ctx context.Context, key poolKey, backend string, rawSour
 			return nil, false, ctx.Err()
 		}
 	}
-}
-
-type evictedConn struct {
-	pc      *pooledConn
-	reason  string
-	backend string
-	active  int
-	idle    int
 }
 
 func (p *Pool) tryAcquireLocked(key poolKey, backend string) (pc *pooledConn, evicted []evictedConn, needDial bool, waitCh <-chan struct{}, err error) {

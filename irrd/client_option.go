@@ -17,18 +17,6 @@ const (
 	DefaultIdentify = "bgpsieve (+https://github.com/jonreyna/bgpsieve)"
 )
 
-type clientConfig struct {
-	sources         []string
-	identify        string
-	disableIdentify bool
-	localAddr       string
-	dialTimeout     time.Duration
-	ioTimeout       time.Duration
-	pipelineWindow  int
-	maxPayloadBytes int
-	sequential      bool
-}
-
 func defaultClientConfig() clientConfig {
 
 	return clientConfig{
