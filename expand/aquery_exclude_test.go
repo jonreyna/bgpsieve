@@ -15,6 +15,7 @@ func TestEngineAQueryAndServerExcludeEquivalence(t *testing.T) {
 	t.Parallel()
 
 	setup := func(t *testing.T, faults irrdtest.FaultConfig) *irrdtest.Server {
+
 		t.Helper()
 
 		srv, err := irrdtest.NewServer()
@@ -95,11 +96,12 @@ func TestEngineAQueryAndServerExcludeEquivalence(t *testing.T) {
 		},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			srv := setup(t, tc.faults)
+			srv := setup(t, test.faults)
 			client := irrd.NewClient(srv.Addr())
 			t.Cleanup(func() { _ = client.Close() })
 
@@ -107,12 +109,12 @@ func TestEngineAQueryAndServerExcludeEquivalence(t *testing.T) {
 			res, err := eng.Expand(context.Background(), &expand.Query{
 				Addr:             srv.Addr(),
 				Objects:          []string{"AS-TOP"},
-				Stoplist:         tc.stoplist,
-				IncludeV4:        !tc.includeV6,
-				IncludeV6:        tc.includeV6,
+				Stoplist:         test.stoplist,
+				IncludeV4:        !test.includeV6,
+				IncludeV6:        test.includeV6,
 				ExpandPrefixes:   true,
-				UseAQuery:        tc.useAQuery,
-				UseServerExclude: tc.useServerExclude,
+				UseAQuery:        test.useAQuery,
+				UseServerExclude: test.useServerExclude,
 			})
 			if err != nil {
 				t.Fatalf("Expand: %v", err)
@@ -125,8 +127,8 @@ func TestEngineAQueryAndServerExcludeEquivalence(t *testing.T) {
 				}
 			}
 
-			if !slices.Equal(gotV4, tc.wantV4) {
-				t.Fatalf("V4 = %v, want %v", gotV4, tc.wantV4)
+			if !slices.Equal(gotV4, test.wantV4) {
+				t.Fatalf("V4 = %v, want %v", gotV4, test.wantV4)
 			}
 
 			var gotV6 []string
@@ -136,13 +138,13 @@ func TestEngineAQueryAndServerExcludeEquivalence(t *testing.T) {
 				}
 			}
 
-			if !slices.Equal(gotV6, tc.wantV6) {
-				t.Fatalf("V6 = %v, want %v", gotV6, tc.wantV6)
+			if !slices.Equal(gotV6, test.wantV6) {
+				t.Fatalf("V6 = %v, want %v", gotV6, test.wantV6)
 			}
 
 			queries := srv.RecordedQueries()
-			if !slices.Contains(queries, tc.wantQuerySubstr) {
-				t.Fatalf("expected wire command %q in %v", tc.wantQuerySubstr, queries)
+			if !slices.Contains(queries, test.wantQuerySubstr) {
+				t.Fatalf("expected wire command %q in %v", test.wantQuerySubstr, queries)
 			}
 		})
 	}

@@ -47,6 +47,7 @@ type ExpansionStats struct {
 }
 
 func computeSuggestedMaxPrefix(total int) int {
+
 	if total <= 0 {
 		return 0
 	}

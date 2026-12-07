@@ -43,16 +43,16 @@ func NewIPRateLimit(stdRPM, noCacheRPM, maxTracked int) *IPRateLimit {
 
 // Allow reports whether a single request from ip (optionally requesting noCache)
 // is within its token-bucket allowance.
-func (l *IPRateLimit) Allow(ip string, noCache bool) bool {
-	return l.AllowN(ip, noCache, 1)
+func (limiter *IPRateLimit) Allow(ip string, noCache bool) bool {
+	return limiter.AllowN(ip, noCache, 1)
 }
 
 // AllowN atomically checks and deducts n tokens from the standard bucket (and
 // the noCache bucket when noCache is true), canceling any partial reservation
 // if either bucket rejects so scarce noCache tokens are never leaked.
-func (l *IPRateLimit) AllowN(ip string, noCache bool, n int) bool {
+func (limiter *IPRateLimit) AllowN(ip string, noCache bool, n int) bool {
 
-	_, ok := l.TakeN(ip, noCache, n)
+	_, ok := limiter.TakeN(ip, noCache, n)
 	return ok
 }
 
@@ -61,27 +61,27 @@ func (l *IPRateLimit) AllowN(ip string, noCache bool, n int) bool {
 // hold n tokens again, which callers report to clients as Retry-After. A
 // request larger than a bucket's burst can never be allowed, so it reports a
 // full minute, the time any bucket takes to refill completely.
-func (l *IPRateLimit) TakeN(ip string, noCache bool, n int) (wait time.Duration, ok bool) {
+func (limiter *IPRateLimit) TakeN(addr string, noCache bool, count int) (wait time.Duration, ok bool) {
 
-	if l == nil || (l.stdRPM <= 0 && (!noCache || l.noCacheRPM <= 0)) {
+	if limiter == nil || (limiter.stdRPM <= 0 && (!noCache || limiter.noCacheRPM <= 0)) {
 		return 0, true
 	}
 
-	if n <= 0 {
-		n = 1
+	if count <= 0 {
+		count = 1
 	}
 
-	key := normalizeRateLimitKey(ip)
-	b := l.getOrCreate(key)
+	key := normalizeRateLimitKey(addr)
+	second := limiter.getOrCreate(key)
 	now := time.Now()
 
 	var stdRes, ncRes *rate.Reservation
-	if b.std != nil {
-		stdRes = b.std.ReserveN(now, n)
+	if second.std != nil {
+		stdRes = second.std.ReserveN(now, count)
 	}
 
-	if noCache && b.noCache != nil {
-		ncRes = b.noCache.ReserveN(now, n)
+	if noCache && second.noCache != nil {
+		ncRes = second.noCache.ReserveN(now, count)
 	}
 
 	wait = max(reservationWait(stdRes, now), reservationWait(ncRes, now))
@@ -116,65 +116,65 @@ func reservationWait(res *rate.Reservation, now time.Time) time.Duration {
 }
 
 // TrackedIPs returns the current number of tracked client IP buckets.
-func (l *IPRateLimit) TrackedIPs() int {
+func (limiter *IPRateLimit) TrackedIPs() int {
 
-	if l == nil {
+	if limiter == nil {
 		return 0
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.order.Len()
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	return limiter.order.Len()
 }
 
-func (l *IPRateLimit) getOrCreate(ip string) *ipBucket {
+func (limiter *IPRateLimit) getOrCreate(addr string) *ipBucket {
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
 
-	if elem, ok := l.buckets[ip]; ok {
-		l.order.MoveToFront(elem)
+	if elem, ok := limiter.buckets[addr]; ok {
+		limiter.order.MoveToFront(elem)
 		if b, bOK := elem.Value.(*ipBucket); bOK {
 			return b
 		}
 	}
 
-	for l.order.Len() >= l.maxTracked {
-		oldest := l.order.Back()
+	for limiter.order.Len() >= limiter.maxTracked {
+		oldest := limiter.order.Back()
 		if oldest == nil {
 			break
 		}
 
 		if oldBucket, bOK := oldest.Value.(*ipBucket); bOK {
-			delete(l.buckets, oldBucket.ip)
+			delete(limiter.buckets, oldBucket.ip)
 		}
 
-		l.order.Remove(oldest)
+		limiter.order.Remove(oldest)
 	}
 
-	b := &ipBucket{ip: ip}
-	if l.stdRPM > 0 {
-		b.std = rate.NewLimiter(rate.Limit(float64(l.stdRPM)/60.0), max(l.stdRPM, 1))
+	second := &ipBucket{ip: addr}
+	if limiter.stdRPM > 0 {
+		second.std = rate.NewLimiter(rate.Limit(float64(limiter.stdRPM)/60.0), max(limiter.stdRPM, 1))
 	}
 
-	if l.noCacheRPM > 0 {
-		b.noCache = rate.NewLimiter(rate.Limit(float64(l.noCacheRPM)/60.0), max(l.noCacheRPM, 1))
+	if limiter.noCacheRPM > 0 {
+		second.noCache = rate.NewLimiter(rate.Limit(float64(limiter.noCacheRPM)/60.0), max(limiter.noCacheRPM, 1))
 	}
 
-	elem := l.order.PushFront(b)
-	l.buckets[ip] = elem
-	return b
+	elem := limiter.order.PushFront(second)
+	limiter.buckets[addr] = elem
+	return second
 }
 
-func normalizeRateLimitKey(ip string) string {
+func normalizeRateLimitKey(clientIP string) string {
 
-	if ip == "" {
+	if clientIP == "" {
 		return "unknown"
 	}
 
-	addr, err := netip.ParseAddr(ip)
+	addr, err := netip.ParseAddr(clientIP)
 	if err != nil {
-		return ip
+		return clientIP
 	}
 
 	addr = addr.Unmap()
@@ -203,12 +203,14 @@ func isBaseTokenCharged(ctx context.Context) bool {
 func MiddlewareEndpointRateLimit(limiter *IPRateLimit) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
+
 		if limiter == nil {
 			return next
 		}
 
 		return func(ctx context.Context, req any) (any, error) {
-			ip := ClientIPFromContext(ctx)
+
+			addr := ClientIPFromContext(ctx)
 			noCache := isCacheBypass(ctx)
 			cost := 1
 			if breq, ok := req.(*endpointBatchRequest); ok && breq != nil && !breq.isAdmin && len(breq.items) > 1 {
@@ -220,7 +222,7 @@ func MiddlewareEndpointRateLimit(limiter *IPRateLimit) endpoint.Middleware {
 			}
 
 			if cost > 0 {
-				if wait, ok := limiter.TakeN(ip, noCache, cost); !ok {
+				if wait, ok := limiter.TakeN(addr, noCache, cost); !ok {
 					return nil, &errorRateLimited{retryAfter: wait}
 				}
 			}

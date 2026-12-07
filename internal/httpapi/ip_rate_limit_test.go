@@ -31,25 +31,25 @@ func TestPerIPLimiterTakeN(t *testing.T) {
 		{name: "over_burst_reports_a_minute", stdRPM: 6, n: 7, wantMin: time.Minute, wantMax: time.Minute},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
-			lim := httpapi.NewIPRateLimit(tc.stdRPM, tc.noCacheRPM, 10)
-			const ip = "198.51.100.7"
-			if tc.spend > 0 {
-				if _, ok := lim.TakeN(ip, tc.noCache, tc.spend); !ok {
-					t.Fatalf("TakeN(%d) to empty the bucket was rejected", tc.spend)
+			lim := httpapi.NewIPRateLimit(test.stdRPM, test.noCacheRPM, 10)
+			const clientIP = "198.51.100.7"
+			if test.spend > 0 {
+				if _, ok := lim.TakeN(clientIP, test.noCache, test.spend); !ok {
+					t.Fatalf("TakeN(%d) to empty the bucket was rejected", test.spend)
 				}
 			}
 
-			wait, ok := lim.TakeN(ip, tc.noCache, tc.n)
-			if ok != tc.wantOK {
-				t.Fatalf("TakeN ok = %v, want %v (wait %v)", ok, tc.wantOK, wait)
+			wait, ok := lim.TakeN(clientIP, test.noCache, test.n)
+			if ok != test.wantOK {
+				t.Fatalf("TakeN ok = %v, want %v (wait %v)", ok, test.wantOK, wait)
 			}
 
-			if wait < tc.wantMin || wait > tc.wantMax {
-				t.Fatalf("TakeN wait = %v, want between %v and %v", wait, tc.wantMin, tc.wantMax)
+			if wait < test.wantMin || wait > test.wantMax {
+				t.Fatalf("TakeN wait = %v, want between %v and %v", wait, test.wantMin, test.wantMax)
 			}
 		})
 	}

@@ -7,16 +7,17 @@ import (
 
 func BenchmarkSetAddAndIterate(b *testing.B) {
 
-	for _, n := range []int{100, 10_000, 100_000} {
-		asns := make([]ASN, n)
-		for i := range n {
+	for _, count := range []int{100, 10_000, 100_000} {
+		asns := make([]ASN, count)
+		for i := range count {
 			// Mix 16-bit and 32-bit ASNs across several sparse high-16 blocks.
 			block := uint32(i%8) << 16
 			lo := uint32((i * 7) % 65535)
 			asns[i] = ASN(block | lo)
 		}
 
-		b.Run(fmt.Sprintf("Add_%d", n), func(b *testing.B) {
+		b.Run(fmt.Sprintf("Add_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
 				s := NewSet()
@@ -31,7 +32,8 @@ func BenchmarkSetAddAndIterate(b *testing.B) {
 			populated.Add(a)
 		}
 
-		b.Run(fmt.Sprintf("Iterate_%d", n), func(b *testing.B) {
+		b.Run(fmt.Sprintf("Iterate_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			var sum uint64
 			for b.Loop() {

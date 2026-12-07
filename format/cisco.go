@@ -40,7 +40,7 @@ func ciscoSpec() VendorSpec {
 	}
 }
 
-func formatCisco(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatCisco(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -50,71 +50,71 @@ func formatCisco(ctx context.Context, w io.Writer, res *Result, opts *Options) e
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeCiscoPrefixList(ew, res, &o)
+		writeCiscoPrefixList(writeBuf, res, &options)
 
 	case GenEACL:
-		if o.IPv6 {
+		if options.IPv6 {
 			return fmt.Errorf("%w: Cisco IOS extended ACLs do not support IPv6", ErrUnsupportedGeneration)
 		}
 
-		writeCiscoEACL(ew, res, &o)
+		writeCiscoEACL(writeBuf, res, &options)
 
 	case GenASPath:
-		writeCiscoASPath(ew, res, &o)
+		writeCiscoASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeCiscoOASPath(ew, res, &o)
+		writeCiscoOASPath(writeBuf, res, &options)
 
 	case GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Cisco IOS does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Cisco IOS does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Cisco IOS does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Cisco IOS does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeCiscoPrefixList(ew *writeState, res *Result, o *Options) {
+func writeCiscoPrefixList(writer *writeState, res *Result, options *Options) {
 
 	afProto := "ip"
 	emptyPrefix := "0.0.0.0/0"
-	if o.IPv6 {
+	if options.IPv6 {
 		afProto = "ipv6"
 		emptyPrefix = "::/0"
 	}
 
-	if !o.NoDelete {
-		ew.printf("no %s prefix-list %s\n", afProto, o.Name)
+	if !options.NoDelete {
+		writer.printf("no %s prefix-list %s\n", afProto, options.Name)
 	}
 
-	tree := res.primaryTree(o.IPv6)
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
 		seqStr := ""
-		if o.Sequence {
+		if options.Sequence {
 			seqStr = " seq 1"
 		}
 
-		ew.printf("! generated prefix-list %s is empty\n", o.Name)
-		ew.printf("%s prefix-list %s%s deny %s\n", afProto, o.Name, seqStr, emptyPrefix)
+		writer.printf("! generated prefix-list %s is empty\n", options.Name)
+		writer.printf("%s prefix-list %s%s deny %s\n", afProto, options.Name, seqStr, emptyPrefix)
 		return
 	}
 
 	seq := 0
-	if o.Sequence {
+	if options.Sequence {
 		seq = 1
 	}
 
-	for e := range tree.Entries() {
+	for entry := range tree.Entries() {
 		seqStr := ""
 		if seq > 0 {
 			seqStr = fmt.Sprintf(" seq %d", seq)
@@ -122,78 +122,78 @@ func writeCiscoPrefixList(ew *writeState, res *Result, o *Options) {
 		}
 
 		entryAF := "ip"
-		if e.Prefix.Addr().Is6() {
+		if entry.Prefix.Addr().Is6() {
 			entryAF = "ipv6"
 		}
 
-		writeCiscoPrefixEntry(ew, entryAF, o.Name, seqStr, e)
+		writeCiscoPrefixEntry(writer, entryAF, options.Name, seqStr, entry)
 	}
 }
 
-func writeCiscoPrefixEntry(ew *writeState, afProto, name, seqStr string, e radix.Entry) {
+func writeCiscoPrefixEntry(writer *writeState, afProto, name, seqStr string, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("%s prefix-list %s%s permit %s\n", afProto, name, seqStr, e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("%s prefix-list %s%s permit %s\n", afProto, name, seqStr, entry.Prefix)
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("%s prefix-list %s%s permit %s ge %d le %d\n",
-			afProto, name, seqStr, e.Prefix, e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("%s prefix-list %s%s permit %s ge %d le %d\n",
+			afProto, name, seqStr, entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("%s prefix-list %s%s permit %s le %d\n",
-		afProto, name, seqStr, e.Prefix, e.AggregateHi)
+	writer.printf("%s prefix-list %s%s permit %s le %d\n",
+		afProto, name, seqStr, entry.Prefix, entry.AggregateHi)
 }
 
-func writeCiscoEACL(ew *writeState, res *Result, o *Options) {
+func writeCiscoEACL(writer *writeState, res *Result, options *Options) {
 
-	if !o.NoDelete {
-		ew.printf("no ip access-list extended %s\n", o.Name)
+	if !options.NoDelete {
+		writer.printf("no ip access-list extended %s\n", options.Name)
 	}
 
 	tree := res.V4
 	if isTreeEmpty(tree) {
-		ew.printf("! generated access-list %s is empty\n", o.Name)
+		writer.printf("! generated access-list %s is empty\n", options.Name)
 		//nolint:dupword // Cisco IOS extended ACL syntax requires "deny any any".
-		ew.printf("ip access-list extended %s deny any any\n", o.Name)
+		writer.printf("ip access-list extended %s deny any any\n", options.Name)
 		return
 	}
 
-	ew.printf("ip access-list extended %s\n", o.Name)
+	writer.printf("ip access-list extended %s\n", options.Name)
 	for e := range tree.Entries() {
-		writeCiscoEACLEntry(ew, e)
+		writeCiscoEACLEntry(writer, e)
 	}
 }
 
-func writeCiscoEACLEntry(ew *writeState, e radix.Entry) {
+func writeCiscoEACLEntry(writer *writeState, entry radix.Entry) {
 
-	if !e.IsAggregate {
+	if !entry.IsAggregate {
 		// Uses radix.PrefixMask so /0 -> 0.0.0.0 and /32 -> 255.255.255.255
 		// (fixing C bgpq3's /32 netmask bug).
-		ew.printf(" permit ip host %s host %s\n", e.Prefix.Addr(), radix.PrefixMask(e.Prefix))
+		writer.printf(" permit ip host %s host %s\n", entry.Prefix.Addr(), radix.PrefixMask(entry.Prefix))
 		return
 	}
 
-	pLen := uint32(e.Prefix.Bits()) //nolint:gosec // IPv4 prefix Bits is 0..32.
-	lo := uint32(e.AggregateLow)
-	hi := uint32(e.AggregateHi)
+	pLen := uint32(entry.Prefix.Bits()) //nolint:gosec // IPv4 prefix Bits is 0..32.
+	lo := uint32(entry.AggregateLow)
+	hi := uint32(entry.AggregateHi)
 
 	wildAddr := ipv4SuffixMask(pLen) &^ ipv4SuffixMask(hi)
 	netmask := ipv4PrefixMask(lo)
 	wildMask := ipv4SuffixMask(lo) &^ ipv4SuffixMask(hi)
 
 	if wildAddr != 0 {
-		ew.printf(" permit ip %s %s ", e.Prefix.Addr(), uint32ToIPv4(wildAddr))
+		writer.printf(" permit ip %s %s ", entry.Prefix.Addr(), uint32ToIPv4(wildAddr))
 	} else {
-		ew.printf(" permit ip host %s ", e.Prefix.Addr())
+		writer.printf(" permit ip host %s ", entry.Prefix.Addr())
 	}
 
 	if wildMask != 0 {
-		ew.printf("%s %s\n", uint32ToIPv4(netmask), uint32ToIPv4(wildMask))
+		writer.printf("%s %s\n", uint32ToIPv4(netmask), uint32ToIPv4(wildMask))
 	} else {
-		ew.printf("host %s\n", uint32ToIPv4(netmask))
+		writer.printf("host %s\n", uint32ToIPv4(netmask))
 	}
 }
 
@@ -211,6 +211,7 @@ func ipv4PrefixMask(bits uint32) uint32 {
 }
 
 func ipv4SuffixMask(bits uint32) uint32 {
+
 	if bits >= 32 {
 		return 0
 	}
@@ -224,42 +225,42 @@ func uint32ToIPv4(v uint32) netip.Addr {
 	return netip.AddrFrom4(b)
 }
 
-func writeCiscoASPath(ew *writeState, res *Result, o *Options) {
+func writeCiscoASPath(writer *writeState, res *Result, options *Options) {
 
-	if !o.NoDelete {
-		ew.printf("no ip as-path access-list %s\n", o.Name)
+	if !options.NoDelete {
+		writer.printf("no ip as-path access-list %s\n", options.Name)
 	}
 
-	width := effectiveASWidth(o, ciscoDefaultASPathWidth)
+	width := effectiveASWidth(options, ciscoDefaultASPathWidth)
 	empty := true
-	peerStr := formatCiscoASN(o.ASNumber, o.ASDot)
+	peerStr := formatCiscoASN(options.ASNumber, options.ASDot)
 
-	if o.ASNumber > 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("ip as-path access-list %s permit ^%s(_%s)*$\n", o.Name, peerStr, peerStr)
+	if options.ASNumber > 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("ip as-path access-list %s permit ^%s(_%s)*$\n", options.Name, peerStr, peerStr)
 		empty = false
 	}
 
-	linePrefix := ciscoAnyOriginLinePrefix(o)
-	if o.ASNumber > 0 {
-		linePrefix = fmt.Sprintf("ip as-path access-list %s permit ^%s(_[0-9]+)*_(", o.Name, peerStr)
+	linePrefix := ciscoAnyOriginLinePrefix(options)
+	if options.ASNumber > 0 {
+		linePrefix = fmt.Sprintf("ip as-path access-list %s permit ^%s(_[0-9]+)*_(", options.Name, peerStr)
 	}
 
-	nc := 0
-	for a := range res.ASNs.All() {
-		if o.ASNumber > 0 && a == o.ASNumber {
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if options.ASNumber > 0 && first == options.ASNumber {
 			continue
 		}
 
 		empty = false
-		writeCiscoASPathToken(ew, linePrefix, formatCiscoASN(a, o.ASDot), &nc, width)
+		writeCiscoASPathToken(writer, linePrefix, formatCiscoASN(first, options.ASDot), &lineCount, width)
 	}
 
-	if nc > 0 {
-		ew.writeString(")$\n")
+	if lineCount > 0 {
+		writer.writeString(")$\n")
 	}
 
 	if empty {
-		ew.printf("ip as-path access-list %s deny .*\n", o.Name)
+		writer.printf("ip as-path access-list %s deny .*\n", options.Name)
 	}
 }
 
@@ -267,77 +268,78 @@ func writeCiscoASPath(ew *writeState, res *Result, o *Options) {
 // any path whose origin is in the list. Each ASN before the origin must be
 // whole, so AS1100 doesn't match a list holding AS100. Bgpq3Format keeps C
 // bgpq3's "^.*(" form, which does match it.
-func ciscoAnyOriginLinePrefix(o *Options) string {
+func ciscoAnyOriginLinePrefix(options *Options) string {
 
-	if o.Bgpq3Format {
-		return fmt.Sprintf("ip as-path access-list %s permit ^.*(", o.Name)
+	if options.Bgpq3Format {
+		return fmt.Sprintf("ip as-path access-list %s permit ^.*(", options.Name)
 	}
 
 	// Asdot paths hold dotted ASNs such as 3.10.
 	digits := "[0-9]+"
-	if o.ASDot {
+	if options.ASDot {
 		digits = "[0-9.]+"
 	}
 
-	return fmt.Sprintf("ip as-path access-list %s permit ^(%s_)*(", o.Name, digits)
+	return fmt.Sprintf("ip as-path access-list %s permit ^(%s_)*(", options.Name, digits)
 }
 
-func writeCiscoOASPath(ew *writeState, res *Result, o *Options) {
+func writeCiscoOASPath(writer *writeState, res *Result, options *Options) {
 
-	if !o.NoDelete {
-		ew.printf("no ip as-path access-list %s\n", o.Name)
+	if !options.NoDelete {
+		writer.printf("no ip as-path access-list %s\n", options.Name)
 	}
 
-	width := effectiveASWidth(o, ciscoDefaultOASPathWidth)
+	width := effectiveASWidth(options, ciscoDefaultOASPathWidth)
 	empty := true
-	peerStr := formatCiscoASN(o.ASNumber, o.ASDot)
+	peerStr := formatCiscoASN(options.ASNumber, options.ASDot)
 
-	if o.ASNumber > 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("ip as-path access-list %s permit ^(_%s)*$\n", o.Name, peerStr)
+	if options.ASNumber > 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("ip as-path access-list %s permit ^(_%s)*$\n", options.Name, peerStr)
 		empty = false
 	}
 
-	linePrefix := fmt.Sprintf("ip as-path access-list %s permit ^(_[0-9]+)*_(", o.Name)
-	nc := 0
-	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+	linePrefix := fmt.Sprintf("ip as-path access-list %s permit ^(_[0-9]+)*_(", options.Name)
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if first == options.ASNumber {
 			continue
 		}
 
 		empty = false
-		writeCiscoASPathToken(ew, linePrefix, formatCiscoASN(a, o.ASDot), &nc, width)
+		writeCiscoASPathToken(writer, linePrefix, formatCiscoASN(first, options.ASDot), &lineCount, width)
 	}
 
-	if nc > 0 {
-		ew.writeString(")$\n")
+	if lineCount > 0 {
+		writer.writeString(")$\n")
 	}
 
 	if empty {
-		ew.printf("ip as-path access-list %s deny .*\n", o.Name)
+		writer.printf("ip as-path access-list %s deny .*\n", options.Name)
 	}
 }
 
-func writeCiscoASPathToken(ew *writeState, linePrefix, token string, nc *int, width int) {
+func writeCiscoASPathToken(writer *writeState, linePrefix, token string, lineCount *int, width int) {
 
-	if *nc == 0 {
-		ew.writeString(linePrefix)
-		ew.writeString(token)
+	if *lineCount == 0 {
+		writer.writeString(linePrefix)
+		writer.writeString(token)
 	} else {
-		ew.writeByte('|')
-		ew.writeString(token)
+		writer.writeByte('|')
+		writer.writeString(token)
 	}
 
-	*nc++
-	if width > 0 && *nc == width {
-		ew.writeString(")$\n")
-		*nc = 0
+	*lineCount++
+	if width > 0 && *lineCount == width {
+		writer.writeString(")$\n")
+		*lineCount = 0
 	}
 }
 
-func formatCiscoASN(a asn.ASN, asdot bool) string {
+func formatCiscoASN(value asn.ASN, asdot bool) string {
+
 	if asdot {
-		return a.FormatAsdot()
+		return value.FormatAsdot()
 	}
 
-	return a.FormatAsplain()
+	return value.FormatAsplain()
 }

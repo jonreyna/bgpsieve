@@ -27,6 +27,7 @@ func generatePairwiseCases(axes []pairwiseAxis, validFn func([]string) bool) [][
 	cur := make([]string, len(axes))
 	var build func(idx int)
 	build = func(idx int) {
+
 		if idx == len(axes) {
 			if validFn(cur) {
 				candidates = append(candidates, slices.Clone(cur))
@@ -97,6 +98,7 @@ func TestPairwiseOracleCoverage(t *testing.T) {
 	goBin := buildGoCLI(t)
 
 	t.Run("bgpq3_pairwise", func(t *testing.T) {
+
 		t.Parallel()
 
 		cBin := resolveCBinary(t)
@@ -125,6 +127,7 @@ func TestPairwiseOracleCoverage(t *testing.T) {
 		for i, tuple := range tuples {
 			name := fmt.Sprintf("case_%02d_%s", i, strings.Join(tuple, "_"))
 			t.Run(name, func(t *testing.T) {
+
 				t.Parallel()
 				args := buildPairwiseArgs(srv.Addr(), tuple)
 				cOut, cErr, cCode := runCLI(t, cBin, args, nil)
@@ -147,6 +150,7 @@ func TestPairwiseOracleCoverage(t *testing.T) {
 	})
 
 	t.Run("bgpq4_pairwise", func(t *testing.T) {
+
 		t.Parallel()
 
 		cBin := resolveBgpq4Binary(t, "BGPQ4_BIN", "bgpq4")
@@ -174,6 +178,7 @@ func TestPairwiseOracleCoverage(t *testing.T) {
 		for i, tuple := range tuples {
 			name := fmt.Sprintf("case_%02d_%s", i, strings.Join(tuple, "_"))
 			t.Run(name, func(t *testing.T) {
+
 				t.Parallel()
 				args := buildPairwiseArgs(srv.Addr(), tuple)
 				cOut, cErr, cCode := runCLI(t, cBin, args, nil)
@@ -198,8 +203,8 @@ func TestPairwiseOracleCoverage(t *testing.T) {
 
 func buildPairwiseArgs(addr string, tuple []string) []string {
 
-	vendor, af, agg, maxlen, target := tuple[0], tuple[1], tuple[2], tuple[3], tuple[4]
-	args := []string{"-h", addr, af, "-l", "PW"}
+	vendor, family, agg, maxlen, target := tuple[0], tuple[1], tuple[2], tuple[3], tuple[4]
+	args := []string{"-h", addr, family, "-l", "PW"}
 
 	switch vendor {
 	case "ciscoxr":
@@ -247,7 +252,7 @@ func buildPairwiseArgs(addr string, tuple []string) []string {
 	}
 
 	if maxlen != "" {
-		if af == "-6" {
+		if family == "-6" {
 			args = append(args, "-m", "48")
 		} else {
 			args = append(args, "-m", "24")

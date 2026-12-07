@@ -54,11 +54,11 @@ type PoolConfig struct {
 	OnEvict func(backend, reason string)
 }
 
-func (c *PoolConfig) withDefaults() PoolConfig {
+func (config *PoolConfig) withDefaults() PoolConfig {
 
 	var out PoolConfig
-	if c != nil {
-		out = *c
+	if config != nil {
+		out = *config
 	}
 
 	if out.MaxIdlePerKey <= 0 {

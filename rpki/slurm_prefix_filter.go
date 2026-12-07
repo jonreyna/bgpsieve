@@ -21,21 +21,21 @@ type SLURMPrefixFilter struct {
 }
 
 // Matches reports whether f matches v under RFC 8416 Section 3.3.1.
-func (f SLURMPrefixFilter) Matches(v VRP) bool {
+func (filter SLURMPrefixFilter) Matches(value VRP) bool {
 
-	if f.HasASN && v.ASN != f.ASN {
+	if filter.HasASN && value.ASN != filter.ASN {
 		return false
 	}
 
-	if f.HasPrefix {
-		if f.Prefix.Addr().Is6() != v.Prefix.Addr().Is6() {
+	if filter.HasPrefix {
+		if filter.Prefix.Addr().Is6() != value.Prefix.Addr().Is6() {
 			return false
 		}
 
-		if f.Prefix.Bits() > v.Prefix.Bits() || !f.Prefix.Contains(v.Prefix.Addr()) {
+		if filter.Prefix.Bits() > value.Prefix.Bits() || !filter.Prefix.Contains(value.Prefix.Addr()) {
 			return false
 		}
 	}
 
-	return f.HasASN || f.HasPrefix
+	return filter.HasASN || filter.HasPrefix
 }

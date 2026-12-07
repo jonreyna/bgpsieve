@@ -22,21 +22,21 @@ type Entry struct {
 // Matches reports whether candidate prefix q is matched by e.
 // Both IPv4 and IPv6 prefixes are canonicalized via [netip.Prefix.Masked]
 // before comparison.
-func (e Entry) Matches(q netip.Prefix) bool {
+func (entry Entry) Matches(query netip.Prefix) bool {
 
-	if !e.Prefix.IsValid() || !q.IsValid() {
+	if !entry.Prefix.IsValid() || !query.IsValid() {
 		return false
 	}
 
-	q = q.Masked()
-	if !e.IsAggregate {
-		return q == e.Prefix
+	query = query.Masked()
+	if !entry.IsAggregate {
+		return query == entry.Prefix
 	}
 
-	qBits := q.Bits()
-	if qBits < e.Prefix.Bits() || qBits < int(e.AggregateLow) || qBits > int(e.AggregateHi) {
+	qBits := query.Bits()
+	if qBits < entry.Prefix.Bits() || qBits < int(entry.AggregateLow) || qBits > int(entry.AggregateHi) {
 		return false
 	}
 
-	return e.Prefix.Contains(q.Addr())
+	return entry.Prefix.Contains(query.Addr())
 }

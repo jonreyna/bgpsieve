@@ -35,40 +35,40 @@ type Server struct {
 func NewServer() (*Server, error) {
 
 	var lc net.ListenConfig
-	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	listener, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen mock irrd: %w", err)
 	}
 
-	s := &Server{
-		ln:       ln,
+	server := &Server{
+		ln:       listener,
 		fixtures: make(map[fixtureKey][]string),
 		conns:    make(map[net.Conn]struct{}),
 	}
 
-	s.wg.Add(1)
-	go s.acceptLoop()
-	return s, nil
+	server.wg.Add(1)
+	go server.acceptLoop()
+	return server, nil
 }
 
 // Addr returns the listener's host:port address (for example, "127.0.0.1:54321").
-func (s *Server) Addr() string {
-	return s.ln.Addr().String()
+func (server *Server) Addr() string {
+	return server.ln.Addr().String()
 }
 
 // SetFixture registers tokens to return for (source, query).
 // Pass source == "" to register a default fixture used when no source filter is
 // active or as fallback. Query keys are matched case-insensitively.
-func (s *Server) SetFixture(source, query string, tokens ...string) {
+func (server *Server) SetFixture(source, query string, tokens ...string) {
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	server.mu.Lock()
+	defer server.mu.Unlock()
 	k := fixtureKey{
 		source: strings.ToUpper(strings.TrimSpace(source)),
 		query:  strings.ToUpper(strings.TrimSpace(query)),
 	}
 
-	s.fixtures[k] = append([]string(nil), tokens...)
+	server.fixtures[k] = append([]string(nil), tokens...)
 }
 
 // SetRouteObject registers an RPSL route or route6 object under source. Like
@@ -77,63 +77,63 @@ func (s *Server) SetFixture(source, query string, tokens ...string) {
 // "!mroute,<prefix><origin>" (or "!mroute6,") returns the object with that
 // key, while a key without the origin is not found. A fixture set with
 // [Server.SetFixture] for the same command takes precedence.
-func (s *Server) SetRouteObject(source, rpsl string) error {
+func (server *Server) SetRouteObject(source, rpsl string) error {
 
 	obj, err := parseRouteObject(source, rpsl)
 	if err != nil {
 		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.routes = append(s.routes, obj)
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.routes = append(server.routes, obj)
 	return nil
 }
 
 // SetFaults replaces the server's active fault injection configuration.
-func (s *Server) SetFaults(cfg FaultConfig) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.faults = cfg
+func (server *Server) SetFaults(cfg FaultConfig) {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.faults = cfg
 }
 
 // RecordedQueries returns a copy of all wire commands received by the server
 // across all connections in receipt order.
-func (s *Server) RecordedQueries() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.queries...)
+func (server *Server) RecordedQueries() []string {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	return append([]string(nil), server.queries...)
 }
 
 // ResetRecordedQueries clears all previously recorded wire commands.
-func (s *Server) ResetRecordedQueries() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.queries = nil
+func (server *Server) ResetRecordedQueries() {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.queries = nil
 }
 
 // ConnectionCount returns the total number of TCP connections accepted by s.
-func (s *Server) ConnectionCount() int {
-	return int(s.connCount.Load())
+func (server *Server) ConnectionCount() int {
+	return int(server.connCount.Load())
 }
 
 // Close shuts down the listener and closes all active client connections,
 // blocking until every handler goroutine has exited.
-func (s *Server) Close() error {
+func (server *Server) Close() error {
 
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	server.mu.Lock()
+	if server.closed {
+		server.mu.Unlock()
 		return nil
 	}
 
-	s.closed = true
-	conns := make([]net.Conn, 0, len(s.conns))
-	for conn := range s.conns {
+	server.closed = true
+	conns := make([]net.Conn, 0, len(server.conns))
+	for conn := range server.conns {
 		conns = append(conns, conn)
 	}
 
-	s.mu.Unlock()
+	server.mu.Unlock()
 
 	var firstErr error
 	for _, conn := range conns {
@@ -142,70 +142,71 @@ func (s *Server) Close() error {
 		}
 	}
 
-	if err := s.ln.Close(); err != nil && firstErr == nil {
+	if err := server.ln.Close(); err != nil && firstErr == nil {
 		firstErr = err
 	}
 
-	s.wg.Wait()
+	server.wg.Wait()
 	return firstErr
 }
 
-func (s *Server) acceptLoop() {
+func (server *Server) acceptLoop() {
 
-	defer s.wg.Done()
+	defer server.wg.Done()
 	for {
-		conn, err := s.ln.Accept()
+		conn, err := server.ln.Accept()
 		if err != nil {
 			return
 		}
 
-		s.connCount.Add(1)
-		s.mu.Lock()
-		if s.closed {
-			s.mu.Unlock()
+		server.connCount.Add(1)
+		server.mu.Lock()
+		if server.closed {
+			server.mu.Unlock()
 			closeConnIgnoreErr(conn)
 			return
 		}
 
-		s.conns[conn] = struct{}{}
-		s.mu.Unlock()
+		server.conns[conn] = struct{}{}
+		server.mu.Unlock()
 
-		s.wg.Add(1)
-		go s.handleConn(conn)
+		server.wg.Add(1)
+		go server.handleConn(conn)
 	}
 }
 
-func (s *Server) handleConn(conn net.Conn) {
+func (server *Server) handleConn(conn net.Conn) {
 
-	defer s.wg.Done()
+	defer server.wg.Done()
 	defer func() {
-		s.mu.Lock()
-		delete(s.conns, conn)
-		s.mu.Unlock()
+
+		server.mu.Lock()
+		delete(server.conns, conn)
+		server.mu.Unlock()
 		closeConnIgnoreErr(conn)
 	}()
 
-	br := bufio.NewReader(conn)
+	reader := bufio.NewReader(conn)
 	var (
 		activeSources []string
 		excludedSets  []string
 	)
 
 	for {
-		rawLine, err := br.ReadString('\n')
+		rawLine, err := reader.ReadString('\n')
 		if err != nil {
 			return
 		}
 
 		cmd := strings.TrimRight(rawLine, "\r\n")
-		s.recordQuery(cmd)
-		if !s.dispatchCommand(conn, cmd, &activeSources, &excludedSets) {
+		server.recordQuery(cmd)
+		if !server.dispatchCommand(conn, cmd, &activeSources, &excludedSets) {
 			return
 		}
 	}
 }
 
-func (s *Server) dispatchCommand(conn net.Conn, cmd string, activeSources, excludedSets *[]string) bool {
+func (server *Server) dispatchCommand(conn net.Conn, cmd string, activeSources, excludedSets *[]string) bool {
 
 	switch {
 	case cmd == "!!":
@@ -215,24 +216,24 @@ func (s *Server) dispatchCommand(conn net.Conn, cmd string, activeSources, exclu
 		return false
 
 	case strings.HasPrefix(cmd, "!s"):
-		return s.writeBytes(conn, []byte(s.handleSources(cmd[2:], activeSources))) == nil
+		return server.writeBytes(conn, []byte(server.handleSources(cmd[2:], activeSources))) == nil
 
 	case strings.HasPrefix(cmd, "!e"):
-		return s.writeBytes(conn, []byte(s.handleExclude(cmd[2:], excludedSets))) == nil
+		return server.writeBytes(conn, []byte(server.handleExclude(cmd[2:], excludedSets))) == nil
 
 	case strings.HasPrefix(cmd, "!n"):
-		return s.writeBytes(conn, []byte("C\n")) == nil
+		return server.writeBytes(conn, []byte("C\n")) == nil
 
 	default:
-		return s.handleQuery(conn, cmd, *activeSources, *excludedSets)
+		return server.handleQuery(conn, cmd, *activeSources, *excludedSets)
 	}
 }
 
-func (s *Server) handleExclude(raw string, excludedSets *[]string) string {
+func (server *Server) handleExclude(raw string, excludedSets *[]string) string {
 
-	s.mu.Lock()
-	disabled := s.faults.DisableEQuery
-	s.mu.Unlock()
+	server.mu.Lock()
+	disabled := server.faults.DisableEQuery
+	server.mu.Unlock()
 
 	if disabled {
 		return "F Unrecognised command: e\n"
@@ -265,7 +266,7 @@ func (s *Server) handleExclude(raw string, excludedSets *[]string) string {
 	return "C\n"
 }
 
-func (s *Server) handleSources(raw string, activeSources *[]string) string {
+func (server *Server) handleSources(raw string, activeSources *[]string) string {
 
 	trimmed := strings.TrimSpace(raw)
 	if strings.EqualFold(trimmed, "-lc") {
@@ -282,9 +283,9 @@ func (s *Server) handleSources(raw string, activeSources *[]string) string {
 		return "C\n"
 	}
 
-	s.mu.Lock()
-	rejectMap := s.faults.RejectSources
-	s.mu.Unlock()
+	server.mu.Lock()
+	rejectMap := server.faults.RejectSources
+	server.mu.Unlock()
 
 	upper := strings.ToUpper(trimmed)
 	if msg, bad := rejectMap[upper]; bad {
@@ -303,35 +304,35 @@ func (s *Server) handleSources(raw string, activeSources *[]string) string {
 	return "C\n"
 }
 
-func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources, excludedSets []string) bool {
+func (server *Server) handleQuery(conn net.Conn, cmd string, activeSources, excludedSets []string) bool {
 
-	s.mu.Lock()
-	faults := s.faults
-	s.mu.Unlock()
+	server.mu.Lock()
+	faults := server.faults
+	server.mu.Unlock()
 
 	if faults.PipelineDelay > 0 {
 		time.Sleep(faults.PipelineDelay)
 	}
 
 	if rawReply, ok := faults.ErrorReplies[cmd]; ok {
-		return s.writeBytes(conn, []byte(rawReply+"\n")) == nil
+		return server.writeBytes(conn, []byte(rawReply+"\n")) == nil
 	}
 
 	if reply, handled := checkAQuerySpecialReply(cmd, faults.DisableAQuery); handled {
-		return s.writeBytes(conn, []byte(reply)) == nil
+		return server.writeBytes(conn, []byte(reply)) == nil
 	}
 
-	tokens, found := s.lookupTokens(cmd, activeSources, excludedSets)
+	tokens, found := server.lookupTokens(cmd, activeSources, excludedSets)
 	if !found {
-		return s.writeBytes(conn, []byte("D\n")) == nil
+		return server.writeBytes(conn, []byte("D\n")) == nil
 	}
 
 	if len(tokens) == 0 {
-		return s.writeBytes(conn, []byte("C\n")) == nil
+		return server.writeBytes(conn, []byte("C\n")) == nil
 	}
 
 	if faults.InjectMalformedA != "" {
-		if err := s.writeBytes(conn, []byte(faults.InjectMalformedA)); err != nil {
+		if err := server.writeBytes(conn, []byte(faults.InjectMalformedA)); err != nil {
 			return false
 		}
 
@@ -348,7 +349,7 @@ func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources, excludedS
 	header := fmt.Sprintf("A%d\n", len(payload))
 	if faults.DropMidPayload {
 		half := max(len(payload)/2, 1)
-		if err := s.writeBytes(conn, []byte(header+payload[:half])); err != nil {
+		if err := server.writeBytes(conn, []byte(header+payload[:half])); err != nil {
 			return false
 		}
 
@@ -356,65 +357,65 @@ func (s *Server) handleQuery(conn net.Conn, cmd string, activeSources, excludedS
 	}
 
 	wire := header + payload + "C\n"
-	return s.writeBytes(conn, []byte(wire)) == nil
+	return server.writeBytes(conn, []byte(wire)) == nil
 }
 
-func (s *Server) lookupTokens(cmd string, activeSources, excludedSets []string) ([]string, bool) {
+func (server *Server) lookupTokens(cmd string, activeSources, excludedSets []string) ([]string, bool) {
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	server.mu.Lock()
+	defer server.mu.Unlock()
 
-	q := strings.ToUpper(strings.TrimSpace(cmd))
+	query := strings.ToUpper(strings.TrimSpace(cmd))
 
-	if len(q) > 3 && strings.HasPrefix(q, "!A") && (q[2] == '4' || q[2] == '6') {
-		if toks, ok := s.lookupDirectLocked(q, activeSources, true); ok {
+	if len(query) > 3 && strings.HasPrefix(query, "!A") && (query[2] == '4' || query[2] == '6') {
+		if toks, ok := server.lookupDirectLocked(query, activeSources, true); ok {
 			return toks, true
 		}
 
-		return s.expandAQueryLocked(q[3:], q[2] == '6', activeSources, excludedSets)
+		return server.expandAQueryLocked(query[3:], query[2] == '6', activeSources, excludedSets)
 	}
 
-	if strings.HasPrefix(q, "!R") && strings.HasSuffix(q, ",O") {
-		if toks, ok := s.lookupDirectLocked(q, activeSources, false); ok {
+	if strings.HasPrefix(query, "!R") && strings.HasSuffix(query, ",O") {
+		if toks, ok := server.lookupDirectLocked(query, activeSources, false); ok {
 			return toks, true
 		}
 
-		return s.lookupRouteOriginsLocked(q[2:len(q)-2], activeSources)
+		return server.lookupRouteOriginsLocked(query[2:len(query)-2], activeSources)
 	}
 
-	if (strings.HasPrefix(q, "!R") && strings.HasSuffix(q, ",L")) || strings.HasPrefix(q, "!M") {
-		if toks, ok := s.lookupDirectLocked(q, activeSources, false); ok {
+	if (strings.HasPrefix(query, "!R") && strings.HasSuffix(query, ",L")) || strings.HasPrefix(query, "!M") {
+		if toks, ok := server.lookupDirectLocked(query, activeSources, false); ok {
 			return toks, true
 		}
 
-		return s.lookupRouteObjectsLocked(q, activeSources)
+		return server.lookupRouteObjectsLocked(query, activeSources)
 	}
 
-	if len(excludedSets) > 0 && strings.HasPrefix(q, "!I") && strings.HasSuffix(q, ",1") {
-		setName := q[2 : len(q)-2]
-		if toks, ok := s.expandSetMembersLocked(setName, activeSources, excludedSets); ok {
+	if len(excludedSets) > 0 && strings.HasPrefix(query, "!I") && strings.HasSuffix(query, ",1") {
+		setName := query[2 : len(query)-2]
+		if toks, ok := server.expandSetMembersLocked(setName, activeSources, excludedSets); ok {
 			return toks, true
 		}
 	}
 
-	return s.lookupDirectLocked(q, activeSources, strings.HasPrefix(q, "!I"))
+	return server.lookupDirectLocked(query, activeSources, strings.HasPrefix(query, "!I"))
 }
 
-func (s *Server) lookupDirectLocked(q string, activeSources []string, shadowBySource bool) ([]string, bool) {
+func (server *Server) lookupDirectLocked(query string, activeSources []string, shadowBySource bool) ([]string, bool) {
 
 	if len(activeSources) == 0 {
-		toks, ok := s.fixtures[fixtureKey{source: "", query: q}]
+		toks, ok := server.fixtures[fixtureKey{source: "", query: query}]
 		return toks, ok
 	}
 
 	if shadowBySource {
 		for _, src := range activeSources {
-			if toks, ok := s.fixtures[fixtureKey{source: src, query: q}]; ok {
+			if toks, ok := server.fixtures[fixtureKey{source: src, query: query}]; ok {
 				return toks, true
 			}
 		}
 
-		toks, ok := s.fixtures[fixtureKey{source: "", query: q}]
+		toks, ok := server.fixtures[fixtureKey{source: "", query: query}]
 		return toks, ok
 	}
 
@@ -424,7 +425,7 @@ func (s *Server) lookupDirectLocked(q string, activeSources []string, shadowBySo
 	)
 
 	for _, src := range activeSources {
-		if toks, ok := s.fixtures[fixtureKey{source: src, query: q}]; ok {
+		if toks, ok := server.fixtures[fixtureKey{source: src, query: query}]; ok {
 			found = true
 			combined = append(combined, toks...)
 		}
@@ -434,13 +435,14 @@ func (s *Server) lookupDirectLocked(q string, activeSources []string, shadowBySo
 		return combined, true
 	}
 
-	toks, ok := s.fixtures[fixtureKey{source: "", query: q}]
+	toks, ok := server.fixtures[fixtureKey{source: "", query: query}]
 	return toks, ok
 }
 
-func (s *Server) lookupRouteOriginsLocked(prefixUpper string, activeSources []string) ([]string, bool) {
+func (server *Server) lookupRouteOriginsLocked(prefixUpper string, activeSources []string) ([]string, bool) {
 
 	allowedSource := func(src string) bool {
+
 		if len(activeSources) == 0 {
 			return src == ""
 		}
@@ -453,18 +455,18 @@ func (s *Server) lookupRouteOriginsLocked(prefixUpper string, activeSources []st
 	}
 
 	var origins []string
-	for k, routes := range s.fixtures {
-		if !allowedSource(k.source) {
+	for key, routes := range server.fixtures {
+		if !allowedSource(key.source) {
 			continue
 		}
 
 		var asnNum string
 		switch {
-		case strings.HasPrefix(k.query, "!GAS"):
-			asnNum = k.query[4:]
+		case strings.HasPrefix(key.query, "!GAS"):
+			asnNum = key.query[4:]
 
-		case strings.HasPrefix(k.query, "!6AS"):
-			asnNum = k.query[4:]
+		case strings.HasPrefix(key.query, "!6AS"):
+			asnNum = key.query[4:]
 
 		default:
 			continue
@@ -490,14 +492,14 @@ func (s *Server) lookupRouteOriginsLocked(prefixUpper string, activeSources []st
 
 // lookupRouteObjectsLocked answers "!r<prefix>,L" and "!m<class>,<key>" from
 // the objects registered with [Server.SetRouteObject].
-func (s *Server) lookupRouteObjectsLocked(q string, activeSources []string) ([]string, bool) {
+func (server *Server) lookupRouteObjectsLocked(query string, activeSources []string) ([]string, bool) {
 
 	var match func(*routeObject) bool
-	if strings.HasPrefix(q, "!M") {
-		class, key, _ := strings.Cut(q[2:], ",")
+	if strings.HasPrefix(query, "!M") {
+		class, key, _ := strings.Cut(query[2:], ",")
 		match = func(o *routeObject) bool { return o.class == class && o.key() == key }
 	} else {
-		p, err := netip.ParsePrefix(q[2 : len(q)-2])
+		p, err := netip.ParsePrefix(query[2 : len(query)-2])
 		if err != nil {
 			return nil, false
 		}
@@ -510,8 +512,8 @@ func (s *Server) lookupRouteObjectsLocked(q string, activeSources []string) ([]s
 		found  bool
 	)
 
-	for i := range s.routes {
-		if o := &s.routes[i]; o.inSources(activeSources) && match(o) {
+	for i := range server.routes {
+		if o := &server.routes[i]; o.inSources(activeSources) && match(o) {
 			found = true
 			tokens = append(tokens, o.tokens...)
 		}
@@ -520,9 +522,9 @@ func (s *Server) lookupRouteObjectsLocked(q string, activeSources []string) ([]s
 	return tokens, found
 }
 
-func (s *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, excludedSets []string) ([]string, bool) {
+func (server *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, excludedSets []string) ([]string, bool) {
 
-	members, found := s.expandSetMembersLocked(setName, activeSources, excludedSets)
+	members, found := server.expandSetMembersLocked(setName, activeSources, excludedSets)
 	if !found {
 		return nil, false
 	}
@@ -541,25 +543,25 @@ func (s *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, ex
 		}
 
 		routeCmd := prefixCmd + upper[2:]
-		routes, ok := s.lookupDirectLocked(routeCmd, activeSources, false)
+		routes, ok := server.lookupDirectLocked(routeCmd, activeSources, false)
 		if !ok {
 			continue
 		}
 
-		for _, r := range routes {
-			if _, dup := seen[r]; dup {
+		for _, request := range routes {
+			if _, dup := seen[request]; dup {
 				continue
 			}
 
-			seen[r] = struct{}{}
-			out = append(out, r)
+			seen[request] = struct{}{}
+			out = append(out, request)
 		}
 	}
 
 	return out, true
 }
 
-func (s *Server) expandSetMembersLocked(rootSet string, activeSources, excludedSets []string) ([]string, bool) {
+func (server *Server) expandSetMembersLocked(rootSet string, activeSources, excludedSets []string) ([]string, bool) {
 
 	excluded := make(map[string]struct{}, len(excludedSets))
 	for _, ex := range excludedSets {
@@ -568,9 +570,9 @@ func (s *Server) expandSetMembersLocked(rootSet string, activeSources, excludedS
 
 	// Prefer non-recursive BFS over !i<SET> fixtures when present (so exclusions
 	// and nested sets are evaluated accurately); otherwise fall back to !i<SET>,1.
-	rootNonRec, hasNonRec := s.lookupDirectLocked("!I"+rootSet, activeSources, true)
+	rootNonRec, hasNonRec := server.lookupDirectLocked("!I"+rootSet, activeSources, true)
 	if !hasNonRec {
-		toks, ok := s.lookupDirectLocked("!I"+rootSet+",1", activeSources, true)
+		toks, ok := server.lookupDirectLocked("!I"+rootSet+",1", activeSources, true)
 		if !ok {
 			return nil, false
 		}
@@ -586,13 +588,13 @@ func (s *Server) expandSetMembersLocked(rootSet string, activeSources, excludedS
 	for len(queue) > 0 {
 		batch := queue[0]
 		queue = queue[1:]
-		s.processSetBatchLocked(batch, activeSources, excluded, visited, seenMember, &queue, &out)
+		server.processSetBatchLocked(batch, activeSources, excluded, visited, seenMember, &queue, &out)
 	}
 
 	return out, true
 }
 
-func (s *Server) processSetBatchLocked(
+func (server *Server) processSetBatchLocked(
 	batch, activeSources []string,
 	excluded, visited, seenMember map[string]struct{},
 	queue *[][]string,
@@ -602,7 +604,7 @@ func (s *Server) processSetBatchLocked(
 	for _, tok := range batch {
 		upper := strings.ToUpper(tok)
 		if isSetLikeToken(upper) {
-			s.enqueueSubSetLocked(upper, activeSources, excluded, visited, queue)
+			server.enqueueSubSetLocked(upper, activeSources, excluded, visited, queue)
 			continue
 		}
 
@@ -615,7 +617,7 @@ func (s *Server) processSetBatchLocked(
 	}
 }
 
-func (s *Server) enqueueSubSetLocked(
+func (server *Server) enqueueSubSetLocked(
 	upper string,
 	activeSources []string,
 	excluded, visited map[string]struct{},
@@ -631,7 +633,7 @@ func (s *Server) enqueueSubSetLocked(
 	}
 
 	visited[upper] = struct{}{}
-	if sub, ok := s.lookupDirectLocked("!I"+upper, activeSources, true); ok {
+	if sub, ok := server.lookupDirectLocked("!I"+upper, activeSources, true); ok {
 		*queue = append(*queue, sub)
 	}
 }
@@ -672,6 +674,7 @@ func filterExcludedTokens(toks []string, excluded map[string]struct{}) []string 
 }
 
 func isSetLikeToken(upper string) bool {
+
 	if strings.HasPrefix(upper, "AS-") || strings.HasPrefix(upper, "RS-") {
 		return true
 	}
@@ -684,17 +687,17 @@ func isSetLikeToken(upper string) bool {
 	return false
 }
 
-func (s *Server) recordQuery(cmd string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.queries = append(s.queries, cmd)
+func (server *Server) recordQuery(cmd string) {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.queries = append(server.queries, cmd)
 }
 
-func (s *Server) writeBytes(conn net.Conn, data []byte) error {
+func (server *Server) writeBytes(conn net.Conn, data []byte) error {
 
-	s.mu.Lock()
-	chunk := s.faults.ChunkSize
-	s.mu.Unlock()
+	server.mu.Lock()
+	chunk := server.faults.ChunkSize
+	server.mu.Unlock()
 
 	if chunk <= 0 || chunk >= len(data) {
 		_, err := conn.Write(data)
@@ -712,6 +715,7 @@ func (s *Server) writeBytes(conn net.Conn, data []byte) error {
 }
 
 func closeConnIgnoreErr(conn net.Conn) {
+
 	if err := conn.Close(); err != nil {
 		// Mock server teardown may race with client disconnect; safe to ignore.
 		return

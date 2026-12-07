@@ -116,24 +116,24 @@ func TestPipelineFaultsPayloadCapDisconnectAndCancel(t *testing.T) {
 			InjectMalformedA: "A999999999999\n",
 		})
 
-		c, err := Dial(context.Background(), srv.Addr(), WithMaxPayloadBytes(1024))
+		char, err := Dial(context.Background(), srv.Addr(), WithMaxPayloadBytes(1024))
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		defer func() { _ = c.Close() }()
+		defer func() { _ = char.Close() }()
 
-		_, err = c.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}})
+		_, err = char.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}})
 		if !errors.Is(err, ErrPayloadTooLarge) {
 			t.Fatalf("err = %v, want ErrPayloadTooLarge", err)
 		}
 
-		if !c.Broken() {
+		if !char.Broken() {
 			t.Fatal("client should be marked broken after ErrPayloadTooLarge")
 		}
 
 		// Reusing a broken pipeline must immediately error.
-		if _, err = c.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}}); !errors.Is(err, ErrMalformedReply) {
+		if _, err = char.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}}); !errors.Is(err, ErrMalformedReply) {
 			t.Fatalf("broken reuse err = %v, want ErrMalformedReply", err)
 		}
 	})
@@ -151,18 +151,18 @@ func TestPipelineFaultsPayloadCapDisconnectAndCancel(t *testing.T) {
 		srv.SetFixture("", "!gas1", "10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24")
 		srv.SetFaults(irrdtest.FaultConfig{DropMidPayload: true})
 
-		c, err := Dial(context.Background(), srv.Addr())
+		chVal, err := Dial(context.Background(), srv.Addr())
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		defer func() { _ = c.Close() }()
+		defer func() { _ = chVal.Close() }()
 
-		if _, err = c.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}}); err == nil {
+		if _, err = chVal.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}}); err == nil {
 			t.Fatal("expected error on mid-payload drop")
 		}
 
-		if !c.Broken() {
+		if !chVal.Broken() {
 			t.Fatal("client must be broken after mid-payload EOF")
 		}
 	})
@@ -180,22 +180,22 @@ func TestPipelineFaultsPayloadCapDisconnectAndCancel(t *testing.T) {
 		srv.SetFixture("", "!gas1", "10.0.0.0/24")
 		srv.SetFaults(irrdtest.FaultConfig{PipelineDelay: 250 * time.Millisecond})
 
-		c, err := Dial(context.Background(), srv.Addr())
+		client, err := Dial(context.Background(), srv.Addr())
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		defer func() { _ = c.Close() }()
+		defer func() { _ = client.Close() }()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		defer cancel()
 
-		_, err = c.QueryBatch(ctx, &BatchRequest{Commands: []string{"!gas1"}})
+		_, err = client.QueryBatch(ctx, &BatchRequest{Commands: []string{"!gas1"}})
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 		}
 
-		if !c.Broken() {
+		if !client.Broken() {
 			t.Fatal("client must be broken after mid-query timeout")
 		}
 	})
@@ -224,15 +224,15 @@ func TestReadResponseEdgeCases(t *testing.T) {
 		{"header_line_too_long", strings.Repeat("Z", maxHeaderLineBytes+10) + "\n", ErrMalformedReply, 0},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
-			br := bufio.NewReader(strings.NewReader(tc.wire))
+			br := bufio.NewReader(strings.NewReader(test.wire))
 			resp, err := readResponse(br, 1024)
-			if tc.wantErr != nil {
-				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("readResponse err = %v, want %v", err, tc.wantErr)
+			if test.wantErr != nil {
+				if !errors.Is(err, test.wantErr) {
+					t.Fatalf("readResponse err = %v, want %v", err, test.wantErr)
 				}
 
 				return
@@ -242,8 +242,8 @@ func TestReadResponseEdgeCases(t *testing.T) {
 				t.Fatalf("readResponse unexpected err = %v", err)
 			}
 
-			if resp.Code != tc.wantCd {
-				t.Fatalf("Code = %c, want %c", resp.Code, tc.wantCd)
+			if resp.Code != test.wantCd {
+				t.Fatalf("Code = %c, want %c", resp.Code, test.wantCd)
 			}
 		})
 	}
@@ -254,12 +254,12 @@ func TestPipelineDirectExecuteAndWriteError(t *testing.T) {
 	t.Parallel()
 
 	// Exercise NewPipeline defaults (nil bufio, zero window/maxPayload/timeout) and Execute().
-	c1, c2 := net.Pipe()
+	c1, secondClient := net.Pipe()
 	defer func() { _ = c1.Close() }()
-	defer func() { _ = c2.Close() }()
+	defer func() { _ = secondClient.Close() }()
 
-	p := NewPipeline(c1, nil, nil, 0, 0, 0)
-	if res, err := p.Execute(context.Background(), nil); err != nil || res != nil {
+	pipeline := NewPipeline(c1, nil, nil, 0, 0, 0)
+	if res, err := pipeline.Execute(context.Background(), nil); err != nil || res != nil {
 		t.Fatalf("empty Execute = (%v, %v)", res, err)
 	}
 
@@ -267,31 +267,32 @@ func TestPipelineDirectExecuteAndWriteError(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := p.Execute(canceledCtx, []string{"!gas1"}); !errors.Is(err, context.Canceled) {
+	if _, err := pipeline.Execute(canceledCtx, []string{"!gas1"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled Execute err = %v, want context.Canceled", err)
 	}
 
 	// Normal round-trip through net.Pipe.
 	go func() {
-		br := bufio.NewReader(c2)
+
+		br := bufio.NewReader(secondClient)
 		line, _ := br.ReadString('\n')
 		if strings.TrimSpace(line) == "!gas1" {
-			_, _ = c2.Write([]byte("A12\n10.0.0.0/24\nC\n"))
+			_, _ = secondClient.Write([]byte("A12\n10.0.0.0/24\nC\n"))
 		}
 	}()
 
-	res, err := p.Execute(context.Background(), []string{"!gas1"})
+	res, err := pipeline.Execute(context.Background(), []string{"!gas1"})
 	if err != nil || len(res) != 1 || !slices.Equal(res[0].Tokens, []string{"10.0.0.0/24"}) {
 		t.Fatalf("Pipe Execute = (%+v, %v)", res, err)
 	}
 
 	// Closing peer before writing exercises writeLoop error & Broken().
-	_ = c2.Close()
-	if _, err = p.Execute(context.Background(), []string{"!gas1"}); err == nil {
+	_ = secondClient.Close()
+	if _, err = pipeline.Execute(context.Background(), []string{"!gas1"}); err == nil {
 		t.Fatal("expected error writing to closed peer")
 	}
 
-	if !p.Broken() {
+	if !pipeline.Broken() {
 		t.Fatal("pipeline should be broken after peer close")
 	}
 }

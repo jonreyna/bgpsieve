@@ -47,7 +47,7 @@ func juniperSpec() VendorSpec {
 	}
 }
 
-func formatJuniper(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatJuniper(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -57,43 +57,44 @@ func formatJuniper(ctx context.Context, w io.Writer, res *Result, opts *Options)
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeJuniperPrefixList(ew, res, &o)
+		writeJuniperPrefixList(writeBuf, res, &options)
 
 	case GenEACL:
-		writeJuniperRouteFilter(ew, res, &o)
+		writeJuniperRouteFilter(writeBuf, res, &options)
 
 	case GenRouteFilterList:
-		writeJuniperRouteFilterList(ew, res, &o)
+		writeJuniperRouteFilterList(writeBuf, res, &options)
 
 	case GenASPath:
-		writeJuniperASPath(ew, res, &o)
+		writeJuniperASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeJuniperOASPath(ew, res, &o)
+		writeJuniperOASPath(writeBuf, res, &options)
 
 	case GenASSet:
-		writeJuniperASList(ew, res, &o)
+		writeJuniperASList(writeBuf, res, &options)
 
 	case GenASList:
-		writeJuniperOriginASList(ew, res, &o)
+		writeJuniperOriginASList(writeBuf, res, &options)
 
 	default:
-		return fmt.Errorf("%w: Juniper does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Juniper does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
 func juniperReplaceTag(o *Options) string {
+
 	if o.NoDelete {
 		return ""
 	}
@@ -101,306 +102,308 @@ func juniperReplaceTag(o *Options) string {
 	return "replace:\n"
 }
 
-func writeJuniperPrefixList(ew *writeState, res *Result, o *Options) {
+func writeJuniperPrefixList(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("policy-options {\n%s prefix-list %s {\n", juniperReplaceTag(o), o.Name)
+	writer.printf("policy-options {\n%s prefix-list %s {\n", juniperReplaceTag(options), options.Name)
 
 	writeTree := func(tree *radix.Tree) {
+
 		if tree == nil {
 			return
 		}
 
 		for e := range tree.Entries() {
-			ew.printf("    %s;\n", e.Prefix)
+			writer.printf("    %s;\n", e.Prefix)
 		}
 	}
 
-	if o.MixedAF {
+	if options.MixedAF {
 		writeTree(res.V4)
 		writeTree(res.V6)
 	} else {
-		writeTree(res.primaryTree(o.IPv6))
+		writeTree(res.primaryTree(options.IPv6))
 	}
 
-	ew.writeString(" }\n}\n")
+	writer.writeString(" }\n}\n")
 }
 
-func writeJuniperRouteFilter(ew *writeState, res *Result, o *Options) {
+func writeJuniperRouteFilter(writer *writeState, res *Result, options *Options) {
 
-	pol, term, hasSlash := strings.Cut(o.Name, "/")
+	pol, term, hasSlash := strings.Cut(options.Name, "/")
 	if hasSlash {
-		ew.printf("policy-options {\n policy-statement %s {\n  term %s {\n%s   from {\n", pol, term, juniperReplaceTag(o))
+		writer.printf("policy-options {\n policy-statement %s {\n  term %s {\n%s   from {\n", pol, term, juniperReplaceTag(options))
 	} else {
-		ew.printf("policy-options {\n policy-statement %s { \n%s  from {\n", o.Name, juniperReplaceTag(o))
+		writer.printf("policy-options {\n policy-statement %s { \n%s  from {\n", options.Name, juniperReplaceTag(options))
 	}
 
-	if o.Match != "" {
-		ew.printf("    %s;\n", o.Match)
+	if options.Match != "" {
+		writer.printf("    %s;\n", options.Match)
 	}
 
-	if res.isPrefixEmpty(o) {
-		writeJuniperEmptyReject(ew, o, "route-filter ")
+	if res.isPrefixEmpty(options) {
+		writeJuniperEmptyReject(writer, options, "route-filter ")
 	} else {
-		writeJuniperFilterTrees(ew, res, o, "route-filter ")
+		writeJuniperFilterTrees(writer, res, options, "route-filter ")
 	}
 
 	if hasSlash {
-		ew.writeString("   }\n  }\n }\n}\n")
+		writer.writeString("   }\n  }\n }\n}\n")
 	} else {
-		ew.writeString("  }\n }\n}\n")
+		writer.writeString("  }\n }\n}\n")
 	}
 }
 
-func writeJuniperRouteFilterList(ew *writeState, res *Result, o *Options) {
+func writeJuniperRouteFilterList(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("policy-options {\n%s  route-filter-list %s {\n", juniperReplaceTag(o), o.Name)
+	writer.printf("policy-options {\n%s  route-filter-list %s {\n", juniperReplaceTag(options), options.Name)
 
-	if res.isPrefixEmpty(o) {
-		writeJuniperEmptyReject(ew, o, "")
+	if res.isPrefixEmpty(options) {
+		writeJuniperEmptyReject(writer, options, "")
 	} else {
-		writeJuniperFilterTrees(ew, res, o, "")
+		writeJuniperFilterTrees(writer, res, options, "")
 	}
 
-	ew.writeString("  }\n}\n")
+	writer.writeString("  }\n}\n")
 }
 
-func writeJuniperEmptyReject(ew *writeState, o *Options, prefix string) {
+func writeJuniperEmptyReject(writer *writeState, options *Options, prefix string) {
 
-	if o.MixedAF {
-		ew.printf("    %s0.0.0.0/0 orlonger reject;\n", prefix)
-		ew.printf("    %s::/0 orlonger reject;\n", prefix)
+	if options.MixedAF {
+		writer.printf("    %s0.0.0.0/0 orlonger reject;\n", prefix)
+		writer.printf("    %s::/0 orlonger reject;\n", prefix)
 		return
 	}
 
-	if o.IPv6 {
-		ew.printf("    %s::/0 orlonger reject;\n", prefix)
+	if options.IPv6 {
+		writer.printf("    %s::/0 orlonger reject;\n", prefix)
 		return
 	}
 
-	ew.printf("    %s0.0.0.0/0 orlonger reject;\n", prefix)
+	writer.printf("    %s0.0.0.0/0 orlonger reject;\n", prefix)
 }
 
-func writeJuniperFilterTrees(ew *writeState, res *Result, o *Options, itemPrefix string) {
+func writeJuniperFilterTrees(writer *writeState, res *Result, options *Options, itemPrefix string) {
 
 	writeTree := func(tree *radix.Tree) {
+
 		if tree == nil {
 			return
 		}
 
 		for e := range tree.Entries() {
-			writeJuniperFilterEntry(ew, itemPrefix, e)
+			writeJuniperFilterEntry(writer, itemPrefix, e)
 		}
 	}
 
-	if o.MixedAF {
+	if options.MixedAF {
 		writeTree(res.V4)
 		writeTree(res.V6)
 	} else {
-		writeTree(res.primaryTree(o.IPv6))
+		writeTree(res.primaryTree(options.IPv6))
 	}
 }
 
-func writeJuniperFilterEntry(ew *writeState, itemPrefix string, e radix.Entry) {
+func writeJuniperFilterEntry(writer *writeState, itemPrefix string, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("    %s%s exact;\n", itemPrefix, e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("    %s%s exact;\n", itemPrefix, entry.Prefix)
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("    %s%s prefix-length-range /%d-/%d;\n",
-			itemPrefix, e.Prefix, e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("    %s%s prefix-length-range /%d-/%d;\n",
+			itemPrefix, entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("    %s%s upto /%d;\n", itemPrefix, e.Prefix, e.AggregateHi)
+	writer.printf("    %s%s upto /%d;\n", itemPrefix, entry.Prefix, entry.AggregateHi)
 }
 
-func writeJuniperASPath(ew *writeState, res *Result, o *Options) {
+func writeJuniperASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("policy-options {\n%s as-path-group %s {\n", juniperReplaceTag(o), o.Name)
+	writer.printf("policy-options {\n%s as-path-group %s {\n", juniperReplaceTag(options), options.Name)
 
-	width := effectiveASWidth(o, juniperDefaultASPathWidth)
+	width := effectiveASWidth(options, juniperDefaultASPathWidth)
 	lineNo := 0
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  as-path a%d \"^%d(%d)*$\";\n", lineNo, o.ASNumber, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  as-path a%d \"^%d(%d)*$\";\n", lineNo, options.ASNumber, options.ASNumber)
 		lineNo++
 	}
 
 	regexPrefix := "^.*("
-	if o.ASNumber != 0 {
-		regexPrefix = fmt.Sprintf("^%d(.)*(", o.ASNumber)
+	if options.ASNumber != 0 {
+		regexPrefix = fmt.Sprintf("^%d(.)*(", options.ASNumber)
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if o.ASNumber != 0 && a == o.ASNumber {
+		if options.ASNumber != 0 && a == options.ASNumber {
 			continue
 		}
 
-		writeJuniperASPathToken(ew, regexPrefix, uint64(a), &nc, &lineNo, width)
+		writeJuniperASPathToken(writer, regexPrefix, uint64(a), &lineCount, &lineNo, width)
 	}
 
-	finishJuniperASPath(ew, nc, lineNo)
+	finishJuniperASPath(writer, lineCount, lineNo)
 }
 
-func writeJuniperOASPath(ew *writeState, res *Result, o *Options) {
+func writeJuniperOASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("policy-options {\n%s as-path-group %s {\n", juniperReplaceTag(o), o.Name)
+	writer.printf("policy-options {\n%s as-path-group %s {\n", juniperReplaceTag(options), options.Name)
 
-	width := effectiveASWidth(o, juniperDefaultOASPathWidth)
+	width := effectiveASWidth(options, juniperDefaultOASPathWidth)
 	lineNo := 0
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  as-path a%d \"^%d(%d)*$\";\n", lineNo, o.ASNumber, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  as-path a%d \"^%d(%d)*$\";\n", lineNo, options.ASNumber, options.ASNumber)
 		lineNo++
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+		if a == options.ASNumber {
 			continue
 		}
 
-		writeJuniperASPathToken(ew, "^(.)*(", uint64(a), &nc, &lineNo, width)
+		writeJuniperASPathToken(writer, "^(.)*(", uint64(a), &lineCount, &lineNo, width)
 	}
 
-	finishJuniperASPath(ew, nc, lineNo)
+	finishJuniperASPath(writer, lineCount, lineNo)
 }
 
-func writeJuniperASPathToken(ew *writeState, regexPrefix string, a uint64, nc, lineNo *int, width int) {
+func writeJuniperASPathToken(writer *writeState, regexPrefix string, asnNumber uint64, lineCount, lineNo *int, width int) {
 
-	if *nc == 0 {
-		ew.printf("  as-path a%d \"%s%d", *lineNo, regexPrefix, a)
+	if *lineCount == 0 {
+		writer.printf("  as-path a%d \"%s%d", *lineNo, regexPrefix, asnNumber)
 	} else {
-		ew.writeByte('|')
-		ew.writeUint(a)
+		writer.writeByte('|')
+		writer.writeUint(asnNumber)
 	}
 
-	*nc++
-	if width > 0 && *nc == width {
-		ew.writeString(")$\";\n")
-		*nc = 0
+	*lineCount++
+	if width > 0 && *lineCount == width {
+		writer.writeString(")$\";\n")
+		*lineCount = 0
 		*lineNo++
 	}
 }
 
-func finishJuniperASPath(ew *writeState, nc, lineNo int) {
+func finishJuniperASPath(writer *writeState, nc, lineNo int) {
 
 	if nc > 0 {
-		ew.writeString(")$\";\n")
+		writer.writeString(")$\";\n")
 	} else if lineNo == 0 {
-		ew.writeString("  as-path aNone \"!.*\";\n")
+		writer.writeString("  as-path aNone \"!.*\";\n")
 	}
 
-	ew.writeString(" }\n}\n")
+	writer.writeString(" }\n}\n")
 }
 
-func writeJuniperASList(ew *writeState, res *Result, o *Options) {
+func writeJuniperASList(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("policy-options {\n%s as-list-group %s {\n", juniperReplaceTag(o), o.Name)
+	writer.printf("policy-options {\n%s as-list-group %s {\n", juniperReplaceTag(options), options.Name)
 
-	width := effectiveASWidth(o, juniperDefaultASSetWidth)
-	nc, lineNo := 0, 0
+	width := effectiveASWidth(options, juniperDefaultASSetWidth)
+	lineCount, lineNo := 0, 0
 	var first, last asn.ASN
 
-	for a := range res.ASNs.All() {
-		if last != 0 && a == last+1 {
-			last = a
+	for left := range res.ASNs.All() {
+		if last != 0 && left == last+1 {
+			last = left
 			continue
 		}
 
 		if last != 0 && last != first {
-			ew.writeByte('-')
-			ew.writeUint(uint64(last))
-			nc++
-			if width > 0 && nc == width {
-				ew.writeString(" ];\n")
-				nc = 0
+			writer.writeByte('-')
+			writer.writeUint(uint64(last))
+			lineCount++
+			if width > 0 && lineCount == width {
+				writer.writeString(" ];\n")
+				lineCount = 0
 				lineNo++
 			}
 		}
 
-		if nc == 0 {
-			ew.printf("  as-list a%04d members [ ", lineNo)
-			ew.writeUint(uint64(a))
+		if lineCount == 0 {
+			writer.printf("  as-list a%04d members [ ", lineNo)
+			writer.writeUint(uint64(left))
 		} else {
-			ew.writeByte(' ')
-			ew.writeUint(uint64(a))
+			writer.writeByte(' ')
+			writer.writeUint(uint64(left))
 		}
 
-		first, last = a, a
-		nc++
-		if width > 0 && nc == width {
-			ew.writeString(" ];\n")
-			nc = 0
+		first, last = left, left
+		lineCount++
+		if width > 0 && lineCount == width {
+			writer.writeString(" ];\n")
+			lineCount = 0
 			first, last = 0, 0
 			lineNo++
 		}
 	}
 
 	if last != 0 && last != first {
-		ew.writeByte('-')
-		ew.writeUint(uint64(last))
+		writer.writeByte('-')
+		writer.writeUint(uint64(last))
 	}
 
-	finishJuniperASList(ew, nc, lineNo, o.ASNumber)
+	finishJuniperASList(writer, lineCount, lineNo, options.ASNumber)
 }
 
-func finishJuniperASList(ew *writeState, nc, lineNo int, replacement asn.ASN) {
+func finishJuniperASList(writer *writeState, nc, lineNo int, replacement asn.ASN) {
 
 	if nc > 0 {
-		ew.writeString(" ];\n")
+		writer.writeString(" ];\n")
 	} else if lineNo == 0 {
 		if replacement == 0 {
-			ew.writeString("  /* generated as-list is empty, use -a NNN to set replacement asn */\n")
+			writer.writeString("  /* generated as-list is empty, use -a NNN to set replacement asn */\n")
 		} else {
-			ew.printf("  /* generated as-list is empty, using replacement from -a %d */\n", replacement)
-			ew.printf("  as-list aNone members %d;\n", replacement)
+			writer.printf("  /* generated as-list is empty, using replacement from -a %d */\n", replacement)
+			writer.printf("  as-list aNone members %d;\n", replacement)
 		}
 	}
 
-	ew.writeString(" }\n}\n")
+	writer.writeString(" }\n}\n")
 }
 
-func writeJuniperOriginASList(ew *writeState, res *Result, o *Options) {
+func writeJuniperOriginASList(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("policy-options {\n%s as-list-group %s {\n", juniperReplaceTag(o), o.Name)
+	writer.printf("policy-options {\n%s as-list-group %s {\n", juniperReplaceTag(options), options.Name)
 
-	width := effectiveASWidth(o, juniperDefaultASListWidth)
+	width := effectiveASWidth(options, juniperDefaultASListWidth)
 	lineNo := 0
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  as-list a0 members %d;\n", o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  as-list a0 members %d;\n", options.ASNumber)
 		lineNo++
 	}
 
-	nc := 0
-	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if first == options.ASNumber {
 			continue
 		}
 
-		if nc == 0 {
-			ew.printf("  as-list a%d members [", lineNo)
+		if lineCount == 0 {
+			writer.printf("  as-list a%d members [", lineNo)
 		}
 
-		if a != 0 {
-			ew.printf(" %d", a)
+		if first != 0 {
+			writer.printf(" %d", first)
 		}
 
-		nc++
-		if width > 0 && nc == width {
-			ew.writeString(" ];\n")
-			nc = 0
+		lineCount++
+		if width > 0 && lineCount == width {
+			writer.writeString(" ];\n")
+			lineCount = 0
 			lineNo++
 		}
 	}
 
-	if nc > 0 {
-		ew.writeString(" ];\n")
+	if lineCount > 0 {
+		writer.writeString(" ];\n")
 	}
 
-	ew.writeString(" }\n}\n")
+	writer.writeString(" }\n}\n")
 }

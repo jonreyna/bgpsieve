@@ -65,26 +65,26 @@ func TestParseCLIArgsAristaSequence(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			cfg, err := parseCLIArgs(tc.args, emptyEnv)
+			cfg, err := parseCLIArgs(test.args, emptyEnv)
 			if err != nil {
-				t.Fatalf("parseCLIArgs(%q) error: %v", tc.args, err)
+				t.Fatalf("parseCLIArgs(%q) error: %v", test.args, err)
 			}
 
-			if cfg.request.Sequence != tc.wantSeq {
-				t.Errorf("Sequence = %v, want %v", cfg.request.Sequence, tc.wantSeq)
+			if cfg.request.Sequence != test.wantSeq {
+				t.Errorf("Sequence = %v, want %v", cfg.request.Sequence, test.wantSeq)
 			}
 
 			err = cfg.request.Validate(nil)
-			if tc.wantValid && err != nil {
+			if test.wantValid && err != nil {
 				t.Errorf("Validate() error: %v", err)
 			}
 
-			if !tc.wantValid && err == nil {
+			if !test.wantValid && err == nil {
 				t.Error("Validate() succeeded, want a sequence error")
 			}
 		})

@@ -57,7 +57,7 @@ func registerLongFlags(set *getopt.Set, compat bgpsieve.Compat) *longFlags {
 	}
 }
 
-func resolveCommonTail(set *getopt.Set, lf *longFlags, matchRaw, sourcesRaw, serverHost string, getenv func(string) string) (parsedCommonTail, error) {
+func resolveCommonTail(set *getopt.Set, longFlag *longFlags, matchRaw, sourcesRaw, serverHost string, getenv func(string) string) (parsedCommonTail, error) {
 
 	match, err := resolveMatchFlag(set, matchRaw)
 	if err != nil {
@@ -69,12 +69,12 @@ func resolveCommonTail(set *getopt.Set, lf *longFlags, matchRaw, sourcesRaw, ser
 		return parsedCommonTail{}, err
 	}
 
-	timeout, err := parseTimeoutFlag(*lf.timeoutRaw)
+	timeout, err := parseTimeoutFlag(*longFlag.timeoutRaw)
 	if err != nil {
 		return parsedCommonTail{}, err
 	}
 
-	rpkiCfg, err := parseRPKIFlags(lf)
+	rpkiCfg, err := parseRPKIFlags(longFlag)
 	if err != nil {
 		return parsedCommonTail{}, err
 	}
@@ -100,32 +100,32 @@ func resolveCommonTail(set *getopt.Set, lf *longFlags, matchRaw, sourcesRaw, ser
 	}, nil
 }
 
-func parseRPKIFlags(lf *longFlags) (rpkiCLIConfig, error) {
+func parseRPKIFlags(longFlag *longFlags) (rpkiCLIConfig, error) {
 
-	rc := rpkiCLIConfig{
-		vrpsSource:   strings.TrimSpace(*lf.rpkiVRPs),
-		slurmPath:    strings.TrimSpace(*lf.rpkiSLURM),
-		useIRRSource: *lf.rpkiIRRSource,
-		dropInvalid:  *lf.rpkiDropInv,
+	record := rpkiCLIConfig{
+		vrpsSource:   strings.TrimSpace(*longFlag.rpkiVRPs),
+		slurmPath:    strings.TrimSpace(*longFlag.rpkiSLURM),
+		useIRRSource: *longFlag.rpkiIRRSource,
+		dropInvalid:  *longFlag.rpkiDropInv,
 	}
 
-	rawAge := strings.TrimSpace(*lf.rpkiMaxAgeRaw)
-	rawBytes := strings.TrimSpace(*lf.rpkiMaxBytes)
-	rawPolicy := strings.TrimSpace(*lf.unknownOrigin)
-	if err := checkRPKIFlagsNeedDropInvalid(&rc, rawAge, rawBytes, rawPolicy); err != nil {
+	rawAge := strings.TrimSpace(*longFlag.rpkiMaxAgeRaw)
+	rawBytes := strings.TrimSpace(*longFlag.rpkiMaxBytes)
+	rawPolicy := strings.TrimSpace(*longFlag.unknownOrigin)
+	if err := checkRPKIFlagsNeedDropInvalid(&record, rawAge, rawBytes, rawPolicy); err != nil {
 		return rpkiCLIConfig{}, err
 	}
 
-	if rc.vrpsSource != "" && rc.useIRRSource {
+	if record.vrpsSource != "" && record.useIRRSource {
 		return rpkiCLIConfig{}, errors.New("--rpki-vrps and --rpki-irr-source are mutually exclusive")
 	}
 
-	if rc.dropInvalid && rc.vrpsSource == "" && !rc.useIRRSource {
+	if record.dropInvalid && record.vrpsSource == "" && !record.useIRRSource {
 		return rpkiCLIConfig{}, errors.New("--rpki-drop-invalid requires --rpki-vrps or --rpki-irr-source")
 	}
 
 	if rawAge != "" {
-		if rc.useIRRSource {
+		if record.useIRRSource {
 			return rpkiCLIConfig{}, errors.New("--rpki-max-age can't check --rpki-irr-source, whose pseudo-objects carry no timestamp")
 		}
 
@@ -134,11 +134,11 @@ func parseRPKIFlags(lf *longFlags) (rpkiCLIConfig, error) {
 			return rpkiCLIConfig{}, fmt.Errorf("invalid --rpki-max-age duration %q (expected positive Go duration like 24h)", rawAge)
 		}
 
-		rc.maxAge = d
+		record.maxAge = d
 	}
 
 	if rawBytes != "" {
-		if rc.vrpsSource == "" && rc.slurmPath == "" {
+		if record.vrpsSource == "" && record.slurmPath == "" {
 			return rpkiCLIConfig{}, errors.New("--rpki-max-bytes limits only the --rpki-vrps and --rpki-slurm inputs")
 		}
 
@@ -147,39 +147,39 @@ func parseRPKIFlags(lf *longFlags) (rpkiCLIConfig, error) {
 			return rpkiCLIConfig{}, fmt.Errorf("invalid --rpki-max-bytes %q (expected a positive number of bytes)", rawBytes)
 		}
 
-		rc.maxBytes = n
+		record.maxBytes = n
 	}
 
-	rc.unknownPolicy = bgpsieve.UnknownOriginPolicy(strings.ToLower(rawPolicy))
-	if !rc.unknownPolicy.IsValid() {
-		return rpkiCLIConfig{}, fmt.Errorf("invalid --unknown-origin policy %q (expected keep, drop, or lookup)", *lf.unknownOrigin)
+	record.unknownPolicy = bgpsieve.UnknownOriginPolicy(strings.ToLower(rawPolicy))
+	if !record.unknownPolicy.IsValid() {
+		return rpkiCLIConfig{}, fmt.Errorf("invalid --unknown-origin policy %q (expected keep, drop, or lookup)", *longFlag.unknownOrigin)
 	}
 
-	return rc, nil
+	return record, nil
 }
 
 // checkRPKIFlagsNeedDropInvalid rejects RPKI flags given without
 // --rpki-drop-invalid, which would otherwise do nothing and leave the user
 // believing the output was validated.
-func checkRPKIFlagsNeedDropInvalid(rc *rpkiCLIConfig, rawAge, rawBytes, rawPolicy string) error {
+func checkRPKIFlagsNeedDropInvalid(record *rpkiCLIConfig, rawAge, rawBytes, rawPolicy string) error {
 
-	if rc.dropInvalid {
+	if record.dropInvalid {
 		return nil
 	}
 
-	for _, f := range []struct {
+	for _, file := range []struct {
 		name string
 		set  bool
 	}{
-		{"--rpki-vrps", rc.vrpsSource != ""},
-		{"--rpki-irr-source", rc.useIRRSource},
-		{"--rpki-slurm", rc.slurmPath != ""},
+		{"--rpki-vrps", record.vrpsSource != ""},
+		{"--rpki-irr-source", record.useIRRSource},
+		{"--rpki-slurm", record.slurmPath != ""},
 		{"--rpki-max-age", rawAge != ""},
 		{"--rpki-max-bytes", rawBytes != ""},
 		{"--unknown-origin", rawPolicy != ""},
 	} {
-		if f.set {
-			return fmt.Errorf("%s has no effect without --rpki-drop-invalid", f.name)
+		if file.set {
+			return fmt.Errorf("%s has no effect without --rpki-drop-invalid", file.name)
 		}
 	}
 
@@ -270,7 +270,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		vendorArista = new(bool)
 		vendorMK6    = new(bool)
 		vendorHXPL   = new(bool)
-		lf           = registerLongFlags(set, compat)
+		longFlag     = registerLongFlags(set, compat)
 	)
 
 	if compat == bgpsieve.CompatNative {
@@ -312,16 +312,16 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		}
 	}
 
-	if *lf.showHelp {
+	if *longFlag.showHelp {
 		return nil, errShowHelp
 	}
 
-	if *lf.showVersion {
+	if *longFlag.showVersion {
 		return nil, errShowVersion
 	}
 
 	vendor, err := resolveVendorFlag(set, vendorSelections{
-		vendorLong: *lf.vendor,
+		vendorLong: *longFlag.vendor,
 		bird:       *vendorBIRD,
 		openbgpd:   *vendorOBGP,
 		juniper:    *vendorJun,
@@ -343,7 +343,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		return nil, err
 	}
 
-	af, err := resolveAddressFamilyFlag(*af4, *af6, *afMixed)
+	family, err := resolveAddressFamilyFlag(*af4, *af6, *afMixed)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +353,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		return nil, err
 	}
 
-	tail, err := resolveCommonTail(set, lf, *matchRaw, *sourcesRaw, *serverHost, getenv)
+	tail, err := resolveCommonTail(set, longFlag, *matchRaw, *sourcesRaw, *serverHost, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -362,9 +362,9 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 		compat:       compat,
 		localAddr:    *localAddr,
 		debugLevel:   *debugCount,
-		templateDir:  *lf.templateDir,
+		templateDir:  *longFlag.templateDir,
 		timeout:      tail.timeout,
-		previousFile: *lf.previousFile,
+		previousFile: *longFlag.previousFile,
 		rpki:         tail.rpki,
 		request: bgpsieve.Request{
 			Compat:               compat,
@@ -373,7 +373,7 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 			Sources:              tail.sources,
 			Vendor:               vendor,
 			Generation:           gen,
-			AddressFamily:        af,
+			AddressFamily:        family,
 			Name:                 *name,
 			Objects:              tail.objects,
 			Stoplist:             tail.stoplist,
@@ -385,17 +385,17 @@ func parseStandardArgs(args []string, getenv func(string) string, compat bgpsiev
 			AllowMatchDelimiters: true,
 			CustomFormat:         *customFmt,
 			Aggregate:            *aggCount > 0,
-			HyperAggregate:       *hyperAgg || *lf.hyper,
-			StripBogons:          *lf.stripBogons,
+			HyperAggregate:       *hyperAgg || *longFlag.hyper,
+			StripBogons:          *longFlag.stripBogons,
 			ASN32:                *asn32 || vendor == bgpsieve.VendorOpenBGPD,
 			AllowAS23456:         *allowAS23456,
 			AllowSpecialASNs:     *allowSpecial,
 			ValidateASNs:         *validateASNs,
 			Sequential:           *sequential,
-			MaxPrefixes:          *lf.maxPrefixes,
-			MaxASNs:              *lf.maxASNs,
-			FailOnMissing:        *lf.failOnMissing,
-			NoDelete:             *lf.noDelete,
+			MaxPrefixes:          *longFlag.maxPrefixes,
+			MaxASNs:              *longFlag.maxASNs,
+			FailOnMissing:        *longFlag.failOnMissing,
+			NoDelete:             *longFlag.noDelete,
 			RPKIDropInvalid:      tail.rpki.dropInvalid,
 			UnknownOriginPolicy:  tail.rpki.unknownPolicy,
 			UseServerExclude:     compat == bgpsieve.CompatNative,
@@ -463,7 +463,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		validateASNs = set.Bool('w', "validate ASNs against registered routes")
 		_            = set.Bool('X', "generate Cisco IOS XR output")
 		genRFList    = set.Bool('z', "generate Juniper route-filter-list")
-		lf           = registerLongFlags(set, bgpsieve.CompatBgpq4)
+		longFlag     = registerLongFlags(set, bgpsieve.CompatBgpq4)
 	)
 
 	var (
@@ -473,6 +473,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 	)
 
 	err := set.Getopt(args, func(opt getopt.Option) bool {
+
 		if optErr != nil {
 			return false
 		}
@@ -493,15 +494,15 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		return nil, err
 	}
 
-	if *lf.showHelp {
+	if *longFlag.showHelp {
 		return nil, errShowHelp
 	}
 
-	if *lf.showVersion || *showVerShort {
+	if *longFlag.showVersion || *showVerShort {
 		return nil, errShowVersion
 	}
 
-	vendor, err = finalizeBgpq4Vendor(vendor, *lf.vendor)
+	vendor, err = finalizeBgpq4Vendor(vendor, *longFlag.vendor)
 	if err != nil {
 		return nil, err
 	}
@@ -511,7 +512,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		return nil, err
 	}
 
-	af, err := resolveAddressFamilyFlag(*af4, *af6, false)
+	family, err := resolveAddressFamilyFlag(*af4, *af6, false)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +522,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 		return nil, err
 	}
 
-	tail, err := resolveCommonTail(set, lf, *matchRaw, *sourcesRaw, *serverHost, getenv)
+	tail, err := resolveCommonTail(set, longFlag, *matchRaw, *sourcesRaw, *serverHost, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -529,9 +530,9 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 	cfg := &cliConfig{
 		compat:       bgpsieve.CompatBgpq4,
 		debugLevel:   *debugCount,
-		templateDir:  *lf.templateDir,
+		templateDir:  *longFlag.templateDir,
 		timeout:      tail.timeout,
-		previousFile: *lf.previousFile,
+		previousFile: *longFlag.previousFile,
 		rpki:         tail.rpki,
 		request: bgpsieve.Request{
 			Compat:               bgpsieve.CompatBgpq4,
@@ -540,7 +541,7 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 			Sources:              tail.sources,
 			Vendor:               vendor,
 			Generation:           gen,
-			AddressFamily:        af,
+			AddressFamily:        family,
 			Name:                 *name,
 			Objects:              tail.objects,
 			Stoplist:             tail.stoplist,
@@ -551,17 +552,17 @@ func parseBgpq4Args(args []string, getenv func(string) string) (*cliConfig, erro
 			AllowMatchDelimiters: true,
 			CustomFormat:         *customFmt,
 			Aggregate:            *aggCount > 0,
-			HyperAggregate:       *lf.hyper,
-			StripBogons:          *lf.stripBogons,
+			HyperAggregate:       *longFlag.hyper,
+			StripBogons:          *longFlag.stripBogons,
 			ASN32:                true,
 			AllowAS23456:         *allowSpecial,
 			AllowSpecialASNs:     *allowSpecial,
 			ValidateASNs:         *validateASNs,
 			Sequential:           *sequential,
-			MaxPrefixes:          *lf.maxPrefixes,
-			MaxASNs:              *lf.maxASNs,
-			FailOnMissing:        *lf.failOnMissing,
-			NoDelete:             *lf.noDelete,
+			MaxPrefixes:          *longFlag.maxPrefixes,
+			MaxASNs:              *longFlag.maxASNs,
+			FailOnMissing:        *longFlag.failOnMissing,
+			NoDelete:             *longFlag.noDelete,
 			RPKIDropInvalid:      tail.rpki.dropInvalid,
 			UnknownOriginPolicy:  tail.rpki.unknownPolicy,
 			UseAQuery:            !tail.rpki.dropInvalid,
@@ -792,19 +793,20 @@ func resolveASNumberFlags(entries []asnFlagEntry, allowFZero bool) (asn.ASN, err
 
 func parseFlagASN(raw string, allowZero bool) (asn.ASN, error) {
 
-	a, err := asn.Parse(raw)
+	first, err := asn.Parse(raw)
 	if err != nil {
 		return 0, err
 	}
 
-	if !allowZero && a == 0 {
+	if !allowZero && first == 0 {
 		return 0, asn.ErrInvalidASN
 	}
 
-	return a, nil
+	return first, nil
 }
 
 func resolveMatchFlag(set *getopt.Set, raw string) (string, error) {
+
 	if !set.IsSet('M') {
 		return "", nil
 	}

@@ -38,6 +38,7 @@ func CompileCustom(pattern string) (*Custom, error) {
 	)
 
 	flushLit := func() {
+
 		if lit.Len() > 0 {
 			tokens = append(tokens, customToken{kind: tokLiteral, text: lit.String()})
 			lit.Reset()
@@ -142,7 +143,7 @@ func parseBackslashEscape(esc byte) byte {
 
 // Format implements [Interface], rendering all prefixes in res according to f's
 // compiled pattern. Only [GenPrefixList] is supported.
-func (f *Custom) Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func (custom *Custom) Format(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -152,17 +153,18 @@ func (f *Custom) Format(ctx context.Context, w io.Writer, res *Result, opts *Opt
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	if o.Generation != GenPrefixList {
-		return fmt.Errorf("%w: custom format does not support %q", ErrUnsupportedGeneration, o.Generation)
+	if options.Generation != GenPrefixList {
+		return fmt.Errorf("%w: custom format does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 	writeTree := func(tree *radix.Tree) error {
+
 		if tree == nil {
 			return nil
 		}
@@ -172,13 +174,13 @@ func (f *Custom) Format(ctx context.Context, w io.Writer, res *Result, opts *Opt
 				return err
 			}
 
-			f.writeEntry(ew, e, o.Name)
+			custom.writeEntry(writeBuf, e, options.Name)
 		}
 
 		return nil
 	}
 
-	if o.MixedAF {
+	if options.MixedAF {
 		if err := writeTree(res.V4); err != nil {
 			return err
 		}
@@ -187,55 +189,55 @@ func (f *Custom) Format(ctx context.Context, w io.Writer, res *Result, opts *Opt
 			return err
 		}
 	} else {
-		if err := writeTree(res.primaryTree(o.IPv6)); err != nil {
+		if err := writeTree(res.primaryTree(options.IPv6)); err != nil {
 			return err
 		}
 	}
 
-	if !f.endsInNewline {
-		ew.writeByte('\n')
+	if !custom.endsInNewline {
+		writeBuf.writeByte('\n')
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func (f *Custom) writeEntry(ew *writeState, e radix.Entry, name string) {
+func (custom *Custom) writeEntry(writer *writeState, entry radix.Entry, name string) {
 
-	for _, tok := range f.tokens {
+	for _, tok := range custom.tokens {
 		switch tok.kind {
 		case tokLiteral:
-			ew.writeString(tok.text)
+			writer.writeString(tok.text)
 
 		case tokNetwork:
-			ew.writeString(e.Prefix.Addr().String())
+			writer.writeString(entry.Prefix.Addr().String())
 
 		case tokMaskLen:
-			ew.writeUint(uint64(e.Prefix.Bits())) //nolint:gosec // Prefix Bits is 0..128.
+			writer.writeUint(uint64(entry.Prefix.Bits())) //nolint:gosec // Prefix Bits is 0..128.
 
 		case tokAggLow:
-			aggLow := uint64(e.Prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
-			if e.IsAggregate && uint64(e.AggregateLow) > aggLow {
-				aggLow = uint64(e.AggregateLow)
+			aggLow := uint64(entry.Prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
+			if entry.IsAggregate && uint64(entry.AggregateLow) > aggLow {
+				aggLow = uint64(entry.AggregateLow)
 			}
 
-			ew.writeUint(aggLow)
+			writer.writeUint(aggLow)
 
 		case tokAggHigh:
-			aggHi := uint64(e.Prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
-			if e.IsAggregate {
-				aggHi = uint64(e.AggregateHi)
+			aggHi := uint64(entry.Prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
+			if entry.IsAggregate {
+				aggHi = uint64(entry.AggregateHi)
 			}
 
-			ew.writeUint(aggHi)
+			writer.writeUint(aggHi)
 
 		case tokName:
-			ew.writeString(name)
+			writer.writeString(name)
 
 		case tokMask:
-			ew.writeString(radix.PrefixMask(e.Prefix).String())
+			writer.writeString(radix.PrefixMask(entry.Prefix).String())
 
 		case tokInvMask:
-			ew.writeString(radix.PrefixInverseMask(e.Prefix).String())
+			writer.writeString(radix.PrefixInverseMask(entry.Prefix).String())
 		}
 	}
 }
@@ -247,19 +249,19 @@ func customFormatSpec() VendorSpec {
 		DisplayName:          "User-Defined Format (-F)",
 		SupportedGenerations: []Generation{GenPrefixList},
 		SupportsMixedAF:      true,
-		Formatter: Func(func(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+		Formatter: Func(func(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
-			o, err := normalizeOptions(opts)
+			options, err := normalizeOptions(opts)
 			if err != nil {
 				return err
 			}
 
-			cf, err := CompileCustom(o.CustomFormat)
+			cf, err := CompileCustom(options.CustomFormat)
 			if err != nil {
 				return err
 			}
 
-			return cf.Format(ctx, w, res, &o)
+			return cf.Format(ctx, writer, res, &options)
 		}),
 	}
 }

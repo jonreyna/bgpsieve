@@ -141,13 +141,13 @@ func validateSafeHTTPMatch(match string) error {
 	return nil
 }
 
-func checkAdminAuth(r *http.Request, configuredToken string) error {
+func checkAdminAuth(request *http.Request, configuredToken string) error {
 
 	if configuredToken == "" {
 		return ErrAdminDisabled
 	}
 
-	auth := r.Header.Get("Authorization")
+	auth := request.Header.Get("Authorization")
 	if len(auth) < 7 || !strings.EqualFold(auth[:7], "Bearer ") {
 		return ErrUnauthorized
 	}
@@ -188,20 +188,21 @@ func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 		return next
 	}
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Vary", "Origin")
-		origin := r.Header.Get("Origin")
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+
+		writer.Header().Add("Vary", "Origin")
+		origin := request.Header.Get("Origin")
 		if origin != "" && slices.Contains(allowedOrigins, origin) {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Cache-Control, Content-Type, If-None-Match, traceparent, tracestate")
-			w.Header().Set("Access-Control-Expose-Headers", "ETag, Warning, X-Cache")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
+			writer.Header().Set("Access-Control-Allow-Origin", origin)
+			writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			writer.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Cache-Control, Content-Type, If-None-Match, traceparent, tracestate")
+			writer.Header().Set("Access-Control-Expose-Headers", "ETag, Warning, X-Cache")
+			if request.Method == http.MethodOptions {
+				writer.WriteHeader(http.StatusNoContent)
 				return
 			}
 		}
 
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(writer, request)
 	})
 }

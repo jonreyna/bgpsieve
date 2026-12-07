@@ -34,6 +34,7 @@ func TestOriginAwareExpansion(t *testing.T) {
 	eng := expand.NewEngine(pool)
 
 	t.Run("per_as_expansion_tracks_multiple_origins_and_static_unknown", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, expErr := eng.Expand(context.Background(), &expand.Query{
@@ -60,6 +61,7 @@ func TestOriginAwareExpansion(t *testing.T) {
 	})
 
 	t.Run("require_origins_disables_a_query_shortcut", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, expErr := eng.Expand(context.Background(), &expand.Query{
@@ -81,6 +83,7 @@ func TestOriginAwareExpansion(t *testing.T) {
 	})
 
 	t.Run("resolve_unknown_origins_uses_r_o_query", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, expErr := eng.Expand(context.Background(), &expand.Query{
@@ -108,17 +111,18 @@ func TestOriginAwareExpansion(t *testing.T) {
 	})
 
 	t.Run("origin_index_clone_is_isolated", func(t *testing.T) {
+
 		t.Parallel()
 
 		orig := expand.NewOriginIndex()
-		p := netip.MustParsePrefix("192.0.2.0/24")
-		orig.AddOrigin(p, 100, "RIPE")
+		prefix := netip.MustParsePrefix("192.0.2.0/24")
+		orig.AddOrigin(prefix, 100, "RIPE")
 
 		cloned := orig.Clone()
-		cloned.AddOrigin(p, 200, "RADB")
+		cloned.AddOrigin(prefix, 200, "RADB")
 		cloned.Delete(netip.MustParsePrefix("198.51.100.0/24"))
 
-		gotOrig, _ := orig.Lookup(p)
+		gotOrig, _ := orig.Lookup(prefix)
 		if !slices.Equal(gotOrig.ASNs, []asn.ASN{100}) {
 			t.Fatalf("mutating clone affected original: %+v", gotOrig)
 		}

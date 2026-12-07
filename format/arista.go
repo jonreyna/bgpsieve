@@ -36,7 +36,7 @@ func aristaSpec() VendorSpec {
 	}
 }
 
-func formatArista(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatArista(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -46,79 +46,79 @@ func formatArista(ctx context.Context, w io.Writer, res *Result, opts *Options) 
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeAristaPrefixList(ew, res, &o)
+		writeAristaPrefixList(writeBuf, res, &options)
 
 	case GenEACL:
-		if o.IPv6 {
+		if options.IPv6 {
 			return fmt.Errorf("%w: Arista EOS extended ACLs do not support IPv6", ErrUnsupportedGeneration)
 		}
 
-		writeCiscoEACL(ew, res, &o)
+		writeCiscoEACL(writeBuf, res, &options)
 
 	case GenASPath:
-		writeCiscoASPath(ew, res, &o)
+		writeCiscoASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeCiscoOASPath(ew, res, &o)
+		writeCiscoOASPath(writeBuf, res, &options)
 
 	case GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Arista EOS does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Arista EOS does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Arista EOS does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Arista EOS does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeAristaPrefixList(ew *writeState, res *Result, o *Options) {
+func writeAristaPrefixList(writer *writeState, res *Result, options *Options) {
 
 	afProto := "ip"
 	emptyPrefix := "0.0.0.0/0"
-	if o.IPv6 {
+	if options.IPv6 {
 		afProto = "ipv6"
 		emptyPrefix = "::/0"
 	}
 
-	if !o.NoDelete {
-		ew.printf("no %s prefix-list %s\n", afProto, o.Name)
+	if !options.NoDelete {
+		writer.printf("no %s prefix-list %s\n", afProto, options.Name)
 	}
 
-	tree := res.primaryTree(o.IPv6)
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
-		ew.printf("! generated prefix-list %s is empty\n", o.Name)
-		ew.printf("%s prefix-list %s\n   seq 1 deny %s\n", afProto, o.Name, emptyPrefix)
+		writer.printf("! generated prefix-list %s is empty\n", options.Name)
+		writer.printf("%s prefix-list %s\n   seq 1 deny %s\n", afProto, options.Name, emptyPrefix)
 		return
 	}
 
-	ew.printf("%s prefix-list %s\n", afProto, o.Name)
+	writer.printf("%s prefix-list %s\n", afProto, options.Name)
 	seq := 1
 	for e := range tree.Entries() {
-		writeAristaPrefixEntry(ew, seq, e)
+		writeAristaPrefixEntry(writer, seq, e)
 		seq++
 	}
 }
 
-func writeAristaPrefixEntry(ew *writeState, seq int, e radix.Entry) {
+func writeAristaPrefixEntry(writer *writeState, seq int, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("   seq %d permit %s\n", seq, e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("   seq %d permit %s\n", seq, entry.Prefix)
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("   seq %d permit %s ge %d le %d\n", seq, e.Prefix, e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("   seq %d permit %s ge %d le %d\n", seq, entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("   seq %d permit %s le %d\n", seq, e.Prefix, e.AggregateHi)
+	writer.printf("   seq %d permit %s le %d\n", seq, entry.Prefix, entry.AggregateHi)
 }

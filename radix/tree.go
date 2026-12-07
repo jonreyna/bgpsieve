@@ -35,13 +35,14 @@ func NewTree(ipv6 bool) *Tree {
 }
 
 // IsIPv6 reports whether t stores IPv6 prefixes (false means IPv4).
-func (t *Tree) IsIPv6() bool {
-	return t != nil && t.ipv6
+func (tree *Tree) IsIPv6() bool {
+	return tree != nil && tree.ipv6
 }
 
 // Empty reports whether t contains zero active (non-glue) entries.
-func (t *Tree) Empty() bool {
-	for range t.Entries() {
+func (tree *Tree) Empty() bool {
+
+	for range tree.Entries() {
 		return false
 	}
 
@@ -50,33 +51,34 @@ func (t *Tree) Empty() bool {
 
 // Len returns the number of active (non-glue) entries currently emitted by t,
 // including secondary aggregated range entries.
-func (t *Tree) Len() int {
-	if t == nil || t.root == nil {
+func (tree *Tree) Len() int {
+
+	if tree == nil || tree.root == nil {
 		return 0
 	}
 
-	return countActive(t.root)
+	return countActive(tree.root)
 }
 
-func countActive(n *node) int {
+func countActive(count *node) int {
 
 	total := 0
-	if !n.isGlue {
+	if !count.isGlue {
 		total++
 	}
 
-	for s := n.son; s != nil; s = s.son {
+	for s := count.son; s != nil; s = s.son {
 		if !s.isGlue {
 			total++
 		}
 	}
 
-	if n.left != nil {
-		total += countActive(n.left)
+	if count.left != nil {
+		total += countActive(count.left)
 	}
 
-	if n.right != nil {
-		total += countActive(n.right)
+	if count.right != nil {
+		total += countActive(count.right)
 	}
 
 	return total
@@ -85,42 +87,42 @@ func countActive(n *node) int {
 // Insert adds p (canonicalized via [netip.Prefix.Masked]) to t.
 // It returns true if p was newly added (or promoted from a glue node), and
 // false if p is invalid, has the wrong address family, or was already active.
-func (t *Tree) Insert(p netip.Prefix) bool {
+func (tree *Tree) Insert(prefix netip.Prefix) bool {
 
-	if t == nil || !t.validFamily(p) {
+	if tree == nil || !tree.validFamily(prefix) {
 		return false
 	}
 
-	p = p.Masked()
+	prefix = prefix.Masked()
 
-	if t.root == nil {
-		t.root = &node{prefix: p}
-		t.nodeCount = 1
+	if tree.root == nil {
+		tree.root = &node{prefix: prefix}
+		tree.nodeCount = 1
 		return true
 	}
 
-	slot := &t.root
-	cur := t.root
-	pBits := p.Bits()
+	slot := &tree.root
+	cur := tree.root
+	pBits := prefix.Bits()
 
 	for {
 		curBits := cur.prefix.Bits()
-		eb := eqBits(p, cur.prefix)
+		entryBytes := eqBits(prefix, cur.prefix)
 
 		switch {
-		case eb < pBits && eb < curBits:
-			t.insertGlueSplit(slot, cur, p, eb)
+		case entryBytes < pBits && entryBytes < curBits:
+			tree.insertGlueSplit(slot, cur, prefix, entryBytes)
 			return true
 
-		case eb == pBits && eb < curBits:
-			t.insertSupernet(slot, cur, p, eb)
+		case entryBytes == pBits && entryBytes < curBits:
+			tree.insertSupernet(slot, cur, prefix, entryBytes)
 			return true
 
-		case eb == curBits && eb < pBits:
-			nextSlot := childSlot(cur, p, eb+1)
+		case entryBytes == curBits && entryBytes < pBits:
+			nextSlot := childSlot(cur, prefix, entryBytes+1)
 			if *nextSlot == nil {
-				*nextSlot = &node{prefix: p, parent: cur}
-				t.nodeCount++
+				*nextSlot = &node{prefix: prefix, parent: cur}
+				tree.nodeCount++
 				return true
 			}
 
@@ -138,20 +140,20 @@ func (t *Tree) Insert(p netip.Prefix) bool {
 	}
 }
 
-func (t *Tree) insertGlueSplit(slot **node, cur *node, p netip.Prefix, eb int) {
+func (tree *Tree) insertGlueSplit(slot **node, cur *node, prefix netip.Prefix, entryBytes int) {
 
 	glue := &node{
-		prefix: netip.PrefixFrom(p.Addr(), eb).Masked(),
+		prefix: netip.PrefixFrom(prefix.Addr(), entryBytes).Masked(),
 		parent: cur.parent,
 		isGlue: true,
 	}
 
 	leaf := &node{
-		prefix: p,
+		prefix: prefix,
 		parent: glue,
 	}
 
-	if bitIsSet(p, eb+1) {
+	if bitIsSet(prefix, entryBytes+1) {
 		glue.left = cur
 		glue.right = leaf
 	} else {
@@ -161,28 +163,29 @@ func (t *Tree) insertGlueSplit(slot **node, cur *node, p netip.Prefix, eb int) {
 
 	cur.parent = glue
 	*slot = glue
-	t.nodeCount += 2
+	tree.nodeCount += 2
 }
 
-func (t *Tree) insertSupernet(slot **node, cur *node, p netip.Prefix, eb int) {
+func (tree *Tree) insertSupernet(slot **node, cur *node, p netip.Prefix, entryBytes int) {
 
-	n := &node{
+	count := &node{
 		prefix: p,
 		parent: cur.parent,
 	}
 
-	if bitIsSet(cur.prefix, eb+1) {
-		n.right = cur
+	if bitIsSet(cur.prefix, entryBytes+1) {
+		count.right = cur
 	} else {
-		n.left = cur
+		count.left = cur
 	}
 
-	cur.parent = n
-	*slot = n
-	t.nodeCount++
+	cur.parent = count
+	*slot = count
+	tree.nodeCount++
 }
 
 func childSlot(cur *node, p netip.Prefix, bit1Based int) **node {
+
 	if bitIsSet(p, bit1Based) {
 		return &cur.right
 	}
@@ -193,31 +196,31 @@ func childSlot(cur *node, p netip.Prefix, bit1Based int) **node {
 // Lookup performs a longest-prefix match for p in t, returning the most
 // specific active covering [Entry] and true, or the zero Entry and false if
 // no active prefix in t covers p.
-func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
+func (tree *Tree) Lookup(prefix netip.Prefix) (Entry, bool) {
 
-	if t == nil || t.root == nil || !t.validFamily(p) {
+	if tree == nil || tree.root == nil || !tree.validFamily(prefix) {
 		return Entry{}, false
 	}
 
-	p = p.Masked()
-	pBits := p.Bits()
+	prefix = prefix.Masked()
+	pBits := prefix.Bits()
 
 	var candidate *node
-	cur := t.root
+	cur := tree.root
 
 	for cur != nil {
 		curBits := cur.prefix.Bits()
-		eb := eqBits(p, cur.prefix)
+		entryBytes := eqBits(prefix, cur.prefix)
 
 		switch {
-		case curBits == pBits && eb == curBits:
+		case curBits == pBits && entryBytes == curBits:
 			if !cur.isGlue {
 				return cur.entry(), true
 			}
 
 			return candidateEntry(candidate)
 
-		case eb < curBits:
+		case entryBytes < curBits:
 			return candidateEntry(candidate)
 
 		default: // eb == curBits && eb < pBits
@@ -225,7 +228,7 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 				candidate = cur
 			}
 
-			cur = *childSlot(cur, p, eb+1)
+			cur = *childSlot(cur, prefix, entryBytes+1)
 		}
 	}
 
@@ -233,9 +236,9 @@ func (t *Tree) Lookup(p netip.Prefix) (Entry, bool) {
 }
 
 // LookupExact searches t for an active entry whose prefix equals p exactly.
-func (t *Tree) LookupExact(p netip.Prefix) (Entry, bool) {
+func (tree *Tree) LookupExact(p netip.Prefix) (Entry, bool) {
 
-	n := t.findExactNode(p)
+	n := tree.findExactNode(p)
 	if n == nil || n.isGlue {
 		return Entry{}, false
 	}
@@ -245,84 +248,84 @@ func (t *Tree) LookupExact(p netip.Prefix) (Entry, bool) {
 
 // Delete removes the active prefix p from t and collapses any newly orphaned
 // glue ancestors. It returns true if p was present and active.
-func (t *Tree) Delete(p netip.Prefix) bool {
+func (tree *Tree) Delete(p netip.Prefix) bool {
 
-	n := t.findExactNode(p)
+	n := tree.findExactNode(p)
 	if n == nil || n.isGlue {
 		return false
 	}
 
-	t.unlinkNode(n)
+	tree.unlinkNode(n)
 	return true
 }
 
-func (t *Tree) findExactNode(p netip.Prefix) *node {
+func (tree *Tree) findExactNode(prefix netip.Prefix) *node {
 
-	if t == nil || t.root == nil || !t.validFamily(p) {
+	if tree == nil || tree.root == nil || !tree.validFamily(prefix) {
 		return nil
 	}
 
-	p = p.Masked()
-	pBits := p.Bits()
-	cur := t.root
+	prefix = prefix.Masked()
+	pBits := prefix.Bits()
+	cur := tree.root
 
 	for cur != nil {
 		curBits := cur.prefix.Bits()
-		eb := eqBits(p, cur.prefix)
+		entryBytes := eqBits(prefix, cur.prefix)
 
 		switch {
-		case curBits == pBits && eb == curBits:
+		case curBits == pBits && entryBytes == curBits:
 			return cur
 
-		case eb < curBits:
+		case entryBytes < curBits:
 			return nil
 
 		default:
-			cur = *childSlot(cur, p, eb+1)
+			cur = *childSlot(cur, prefix, entryBytes+1)
 		}
 	}
 
 	return nil
 }
 
-func (t *Tree) unlinkNode(n *node) {
+func (tree *Tree) unlinkNode(count *node) {
 
-	for n != nil {
+	for count != nil {
 		// Drop any secondary range nodes attached to the deleted node.
-		for s := n.son; s != nil; s = s.son {
-			t.nodeCount--
+		for s := count.son; s != nil; s = s.son {
+			tree.nodeCount--
 		}
 
-		n.son = nil
-		n.isAggregate = false
-		n.aggregateLow = 0
-		n.aggregateHi = 0
+		count.son = nil
+		count.isAggregate = false
+		count.aggregateLow = 0
+		count.aggregateHi = 0
 
-		if n.left != nil && n.right != nil {
-			n.isGlue = true
+		if count.left != nil && count.right != nil {
+			count.isGlue = true
 			return
 		}
 
 		var child *node
-		if n.right != nil {
-			child = n.right
-		} else if n.left != nil {
-			child = n.left
+		if count.right != nil {
+			child = count.right
+		} else if count.left != nil {
+			child = count.left
 		}
 
-		parent := n.parent
+		parent := count.parent
 		if child != nil {
-			t.replaceInParent(n, child)
+			tree.replaceInParent(count, child)
 			child.parent = parent
-			t.nodeCount--
+			tree.nodeCount--
 			return
 		}
 
 		// Leaf node: disconnect from parent and collapse glue ancestors.
-		t.replaceInParent(n, nil)
-		t.nodeCount--
+		tree.replaceInParent(count, nil)
+		tree.nodeCount--
 		if parent != nil && parent.isGlue {
-			n = parent
+			count = parent
 			continue
 		}
 
@@ -330,10 +333,10 @@ func (t *Tree) unlinkNode(n *node) {
 	}
 }
 
-func (t *Tree) replaceInParent(oldNode, newNode *node) {
+func (tree *Tree) replaceInParent(oldNode, newNode *node) {
 
 	if oldNode.parent == nil {
-		t.root = newNode
+		tree.root = newNode
 		return
 	}
 
@@ -350,25 +353,25 @@ func (t *Tree) replaceInParent(oldNode, newNode *node) {
 // [Tree.Aggregate], or [Tree.HyperAggregate].
 //
 // If t is nil, Clone returns nil.
-func (t *Tree) Clone() *Tree {
+func (tree *Tree) Clone() *Tree {
 
-	if t == nil {
+	if tree == nil {
 		return nil
 	}
 
-	cp := &Tree{
-		ipv6:      t.ipv6,
-		nodeCount: t.nodeCount,
+	cloned := &Tree{
+		ipv6:      tree.ipv6,
+		nodeCount: tree.nodeCount,
 	}
 
-	if t.root == nil {
-		return cp
+	if tree.root == nil {
+		return cloned
 	}
 
-	slab := make([]node, t.nodeCount)
+	slab := make([]node, tree.nodeCount)
 	idx := 0
-	cp.root = cloneNode(t.root, nil, slab, &idx)
-	return cp
+	cloned.root = cloneNode(tree.root, nil, slab, &idx)
+	return cloned
 }
 
 func cloneNode(src, parent *node, slab []node, idx *int) *node {
@@ -403,26 +406,27 @@ func cloneNode(src, parent *node, slab []node, idx *int) *node {
 // deterministic pre-order (bit-0 child before bit-1 child), matching bgpq3's
 // canonical output ordering. Any secondary aggregated ranges attached to a
 // node are emitted immediately after the node itself.
-func (t *Tree) Entries() iter.Seq[Entry] {
+func (tree *Tree) Entries() iter.Seq[Entry] {
 
 	return func(yield func(Entry) bool) {
-		if t == nil || t.root == nil {
+
+		if tree == nil || tree.root == nil {
 			return
 		}
 
-		walkEntries(t.root, yield)
+		walkEntries(tree.root, yield)
 	}
 }
 
-func walkEntries(n *node, yield func(Entry) bool) bool {
+func walkEntries(count *node, yield func(Entry) bool) bool {
 
-	if !n.isGlue {
-		if !yield(n.entry()) {
+	if !count.isGlue {
+		if !yield(count.entry()) {
 			return false
 		}
 	}
 
-	for s := n.son; s != nil; s = s.son {
+	for s := count.son; s != nil; s = s.son {
 		if !s.isGlue {
 			if !yield(s.entry()) {
 				return false
@@ -430,45 +434,47 @@ func walkEntries(n *node, yield func(Entry) bool) bool {
 		}
 	}
 
-	if n.left != nil && !walkEntries(n.left, yield) {
+	if count.left != nil && !walkEntries(count.left, yield) {
 		return false
 	}
 
-	if n.right != nil && !walkEntries(n.right, yield) {
+	if count.right != nil && !walkEntries(count.right, yield) {
 		return false
 	}
 
 	return true
 }
 
-func (t *Tree) validFamily(p netip.Prefix) bool {
-	if !p.IsValid() || p.Addr().Zone() != "" {
+func (tree *Tree) validFamily(prefix netip.Prefix) bool {
+
+	if !prefix.IsValid() || prefix.Addr().Zone() != "" {
 		return false
 	}
 
-	return p.Addr().Is6() == t.ipv6
+	return prefix.Addr().Is6() == tree.ipv6
 }
 
-func candidateEntry(n *node) (Entry, bool) {
-	if n == nil {
+func candidateEntry(count *node) (Entry, bool) {
+
+	if count == nil {
 		return Entry{}, false
 	}
 
-	return n.entry(), true
+	return count.entry(), true
 }
 
-func eqBits(a, b netip.Prefix) int {
+func eqBits(first, second netip.Prefix) int {
 
-	limit := min(a.Bits(), b.Bits())
-	if a.Addr().Is4() {
-		a4 := a.Addr().As4()
-		b4 := b.Addr().As4()
+	limit := min(first.Bits(), second.Bits())
+	if first.Addr().Is4() {
+		a4 := first.Addr().As4()
+		b4 := second.Addr().As4()
 		diff := binary.BigEndian.Uint32(a4[:]) ^ binary.BigEndian.Uint32(b4[:])
 		return min(bits.LeadingZeros32(diff), limit)
 	}
 
-	a16 := a.Addr().As16()
-	b16 := b.Addr().As16()
+	a16 := first.Addr().As16()
+	b16 := second.Addr().As16()
 	hiDiff := binary.BigEndian.Uint64(a16[:8]) ^ binary.BigEndian.Uint64(b16[:8])
 	if hiDiff != 0 {
 		return min(bits.LeadingZeros64(hiDiff), limit)
@@ -478,14 +484,14 @@ func eqBits(a, b netip.Prefix) int {
 	return min(64+bits.LeadingZeros64(loDiff), limit)
 }
 
-func bitIsSet(p netip.Prefix, bit1Based int) bool {
+func bitIsSet(prefix netip.Prefix, bit1Based int) bool {
 
-	if p.Addr().Is4() {
+	if prefix.Addr().Is4() {
 		if bit1Based < 1 || bit1Based > 32 {
 			return false
 		}
 
-		a4 := p.Addr().As4()
+		a4 := prefix.Addr().As4()
 		v := binary.BigEndian.Uint32(a4[:])
 		return v&(uint32(1)<<(32-bit1Based)) != 0
 	}
@@ -494,7 +500,7 @@ func bitIsSet(p netip.Prefix, bit1Based int) bool {
 		return false
 	}
 
-	a16 := p.Addr().As16()
+	a16 := prefix.Addr().As16()
 	if bit1Based <= 64 {
 		hi := binary.BigEndian.Uint64(a16[:8])
 		return hi&(uint64(1)<<(64-bit1Based)) != 0

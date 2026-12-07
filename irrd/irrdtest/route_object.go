@@ -42,15 +42,15 @@ func parseRouteObject(source, rpsl string) (routeObject, error) {
 		}
 
 		val = strings.TrimSpace(val)
-		switch k := strings.ToUpper(strings.TrimSpace(key)); k {
+		switch lookupKey := strings.ToUpper(strings.TrimSpace(key)); lookupKey {
 		case "ROUTE", "ROUTE6":
-			p, err := netip.ParsePrefix(val)
+			prefix, err := netip.ParsePrefix(val)
 			if err != nil {
 				return routeObject{}, fmt.Errorf("parse route object: %w", err)
 			}
 
-			obj.class = k
-			obj.prefix = p.Masked()
+			obj.class = lookupKey
+			obj.prefix = prefix.Masked()
 
 		case "ORIGIN":
 			obj.origin = strings.ToUpper(val)
@@ -66,15 +66,15 @@ func parseRouteObject(source, rpsl string) (routeObject, error) {
 
 // key returns the object's primary key as IRRd 4 builds it: the prefix and
 // the origin together, such as "192.0.2.0/24AS100".
-func (o *routeObject) key() string { return strings.ToUpper(o.prefix.String()) + o.origin }
+func (route *routeObject) key() string { return strings.ToUpper(route.prefix.String()) + route.origin }
 
 // covers reports whether the object's prefix equals or contains p.
-func (o *routeObject) covers(p netip.Prefix) bool {
-	return o.prefix.Addr().Is4() == p.Addr().Is4() && o.prefix.Bits() <= p.Bits() && o.prefix.Contains(p.Addr())
+func (route *routeObject) covers(p netip.Prefix) bool {
+	return route.prefix.Addr().Is4() == p.Addr().Is4() && route.prefix.Bits() <= p.Bits() && route.prefix.Contains(p.Addr())
 }
 
 // inSources reports whether the object belongs to one of activeSources, or
 // whether no source filter is active.
-func (o *routeObject) inSources(activeSources []string) bool {
-	return len(activeSources) == 0 || slices.Contains(activeSources, o.source)
+func (route *routeObject) inSources(activeSources []string) bool {
+	return len(activeSources) == 0 || slices.Contains(activeSources, route.source)
 }

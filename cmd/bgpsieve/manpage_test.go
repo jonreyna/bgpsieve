@@ -31,6 +31,7 @@ func TestManPagesStayInSyncWithFlags(t *testing.T) {
 	set := getopt.New()
 	_ = registerLongFlags(set, bgpsieve.CompatNative)
 	set.VisitAll(func(opt getopt.Option) {
+
 		longName := opt.LongName()
 		if longName == "" {
 			return

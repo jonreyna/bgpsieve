@@ -59,18 +59,18 @@ func CountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) (int
 //
 // If the base prefix's address family does not match t, InsertRange returns
 // [ErrFamilyMismatch].
-func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded int) (int, error) {
+func InsertRange(tree *Tree, raw string, opts ParseOptions, maxLen uint8, maxExpanded int) (int, error) {
 
-	if t == nil {
+	if tree == nil {
 		return 0, nil
 	}
 
-	base, minLen, maxRangeLen, count, err := parseAndCountRange(s, opts, maxLen, maxExpanded)
+	base, minLen, maxRangeLen, count, err := parseAndCountRange(raw, opts, maxLen, maxExpanded)
 	if err != nil {
 		return 0, err
 	}
 
-	if base.Addr().Is6() != t.ipv6 {
+	if base.Addr().Is6() != tree.ipv6 {
 		return 0, fmt.Errorf("%w: prefix %s does not match tree", ErrFamilyMismatch, base)
 	}
 
@@ -80,7 +80,7 @@ func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded
 
 	inserted := 0
 	emitSpecifics(base, minLen, maxRangeLen, func(p netip.Prefix) {
-		if t.Insert(p) {
+		if tree.Insert(p) {
 			inserted++
 		}
 	})
@@ -88,16 +88,16 @@ func InsertRange(t *Tree, s string, opts ParseOptions, maxLen uint8, maxExpanded
 	return inserted, nil
 }
 
-func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded int) (netip.Prefix, uint8, uint8, int, error) {
+func parseAndCountRange(raw string, opts ParseOptions, maxLen uint8, maxExpanded int) (netip.Prefix, uint8, uint8, int, error) {
 
-	prefixPart, rangePart, hasCaret := strings.Cut(s, "^")
+	prefixPart, rangePart, hasCaret := strings.Cut(raw, "^")
 	if !hasCaret || prefixPart == "" || rangePart == "" {
-		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, s)
+		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, raw)
 	}
 
 	rangePart = strings.TrimRight(rangePart, " \t\r\n")
 	if rangePart == "" {
-		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, s)
+		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q", ErrInvalidRange, raw)
 	}
 
 	base, err := ParsePrefix(prefixPart, opts)
@@ -114,7 +114,7 @@ func parseAndCountRange(s string, opts ParseOptions, maxLen uint8, maxExpanded i
 	baseBits := uint8(base.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	minLen, maxRangeLen, err := parseRangeSpec(rangePart, baseBits, effectiveMax, afMaxBits)
 	if err != nil {
-		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q: %w", ErrInvalidRange, s, err)
+		return netip.Prefix{}, 0, 0, 0, fmt.Errorf("%w: %q: %w", ErrInvalidRange, raw, err)
 	}
 
 	if maxLen > 0 && baseBits > maxLen {
@@ -185,21 +185,21 @@ func parseRangeSpec(spec string, baseBits, effectiveMax, afMaxBits uint8) (uint8
 	return minVal, maxVal, nil
 }
 
-func parseRangeLength(s string) (uint8, error) {
+func parseRangeLength(raw string) (uint8, error) {
 
-	if s == "" {
+	if raw == "" {
 		return 0, errors.New("empty range bound")
 	}
 
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, fmt.Errorf("non-numeric range bound %q", s)
+	for i := range len(raw) {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("non-numeric range bound %q", raw)
 		}
 	}
 
-	v, err := strconv.ParseUint(s, 10, 8)
+	v, err := strconv.ParseUint(raw, 10, 8)
 	if err != nil {
-		return 0, fmt.Errorf("range bound %q out of bounds", s)
+		return 0, fmt.Errorf("range bound %q out of bounds", raw)
 	}
 
 	return uint8(v), nil
@@ -230,11 +230,11 @@ func countRangeExpansion(baseBits, minLen, maxRangeLen uint8, limit int) (int, e
 	return int(total), nil
 }
 
-func emitSpecifics(p netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Prefix)) {
+func emitSpecifics(prefix netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Prefix)) {
 
-	curBits := uint8(p.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
+	curBits := uint8(prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	if curBits >= minLen {
-		emit(p)
+		emit(prefix)
 	}
 
 	if curBits >= maxRangeLen {
@@ -242,10 +242,10 @@ func emitSpecifics(p netip.Prefix, minLen, maxRangeLen uint8, emit func(netip.Pr
 	}
 
 	nextBits := curBits + 1
-	left := netip.PrefixFrom(p.Addr(), int(nextBits))
+	left := netip.PrefixFrom(prefix.Addr(), int(nextBits))
 	emitSpecifics(left, minLen, maxRangeLen, emit)
 
-	right := netip.PrefixFrom(setBit(p.Addr(), nextBits), int(nextBits))
+	right := netip.PrefixFrom(setBit(prefix.Addr(), nextBits), int(nextBits))
 	emitSpecifics(right, minLen, maxRangeLen, emit)
 }
 

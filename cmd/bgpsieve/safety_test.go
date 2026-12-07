@@ -33,6 +33,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 	srv.SetFixture("", "!gas300", "203.0.113.0/24")
 
 	t.Run("fail_on_missing_returns_exit_4_in_native_and_1_in_compat", func(t *testing.T) {
+
 		t.Parallel()
 
 		// Without --fail-on-missing, missing set still exits 0.
@@ -71,6 +72,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 	})
 
 	t.Run("cap_exceeded_returns_exit_5_in_native_and_1_in_compat", func(t *testing.T) {
+
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
@@ -98,6 +100,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 	})
 
 	t.Run("timeout_and_unreachable_return_exit_2_in_native_and_1_in_compat", func(t *testing.T) {
+
 		t.Parallel()
 
 		slowSrv, sErr := irrdtest.NewServer()
@@ -122,13 +125,13 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 		}
 
 		// Allocate and immediately close a loopback listener so the port refuses connections.
-		ln, lErr := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+		listener, lErr := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if lErr != nil {
 			t.Fatalf("listen temp port: %v", lErr)
 		}
 
-		deadAddr := ln.Addr().String()
-		_ = ln.Close()
+		deadAddr := listener.Addr().String()
+		_ = listener.Close()
 
 		out.Reset()
 		errBuf.Reset()
@@ -138,6 +141,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 	})
 
 	t.Run("no_delete_omits_leading_delete_line", func(t *testing.T) {
+
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
@@ -151,6 +155,7 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 	})
 
 	t.Run("previous_diff_exits_0_when_unchanged_and_3_when_changed", func(t *testing.T) {
+
 		t.Parallel()
 
 		prevPath := filepath.Join(t.TempDir(), "prev.txt")

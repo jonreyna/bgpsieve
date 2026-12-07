@@ -34,7 +34,7 @@ func birdSpec() VendorSpec {
 	}
 }
 
-func formatBIRD(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatBIRD(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -44,68 +44,68 @@ func formatBIRD(ctx context.Context, w io.Writer, res *Result, opts *Options) er
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeBIRDPrefixList(ew, res, &o)
+		writeBIRDPrefixList(writeBuf, res, &options)
 
 	case GenASPath, GenASSet:
-		writeBIRDASList(ew, res, &o)
+		writeBIRDASList(writeBuf, res, &options)
 
 	case GenEACL, GenRouteFilterList, GenOASPath, GenASList:
-		return fmt.Errorf("%w: BIRD does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: BIRD does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: BIRD does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: BIRD does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeBIRDPrefixList(ew *writeState, res *Result, o *Options) {
+func writeBIRDPrefixList(writer *writeState, res *Result, options *Options) {
 
-	tree := res.primaryTree(o.IPv6)
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
 		return
 	}
 
-	ew.printf("%s = [", o.Name)
+	writer.printf("%s = [", options.Name)
 
 	needsComma := false
 	for e := range tree.Entries() {
-		writeBIRDPrefixEntry(ew, e, needsComma)
+		writeBIRDPrefixEntry(writer, e, needsComma)
 		needsComma = true
 	}
 
-	ew.writeString("\n];\n")
+	writer.writeString("\n];\n")
 }
 
-func writeBIRDPrefixEntry(ew *writeState, e radix.Entry, needsComma bool) {
+func writeBIRDPrefixEntry(writer *writeState, entry radix.Entry, needsComma bool) {
 
 	comma := ""
 	if needsComma {
 		comma = ","
 	}
 
-	if !e.IsAggregate {
-		ew.printf("%s\n    %s", comma, e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("%s\n    %s", comma, entry.Prefix)
 		return
 	}
 
-	low := max(e.Prefix.Bits(), int(e.AggregateLow))
-	ew.printf("%s\n    %s{%d,%d}", comma, e.Prefix, low, e.AggregateHi)
+	low := max(entry.Prefix.Bits(), int(entry.AggregateLow))
+	writer.printf("%s\n    %s{%d,%d}", comma, entry.Prefix, low, entry.AggregateHi)
 }
 
-func writeBIRDASList(ew *writeState, res *Result, o *Options) {
+func writeBIRDASList(writer *writeState, res *Result, options *Options) {
 
-	if o.Bgpq4Format {
-		writeBIRDASListBgpq4(ew, res, o)
+	if options.Bgpq4Format {
+		writeBIRDASListBgpq4(writer, res, options)
 		return
 	}
 
@@ -114,64 +114,64 @@ func writeBIRDASList(ew *writeState, res *Result, o *Options) {
 	}
 
 	defWidth := birdDefaultASPathWidth
-	if o.Generation == GenASSet {
+	if options.Generation == GenASSet {
 		defWidth = birdDefaultASSetWidth
 	}
 
-	width := effectiveASWidth(o, defWidth)
-	ew.printf("%s = [", o.Name)
+	width := effectiveASWidth(options, defWidth)
+	writer.printf("%s = [", options.Name)
 
 	first := true
-	nc := 0
-	for a := range res.ASNs.All() {
-		if nc == 0 {
+	lineCount := 0
+	for left := range res.ASNs.All() {
+		if lineCount == 0 {
 			if first {
-				ew.printf("%d", a)
+				writer.printf("%d", left)
 				first = false
 			} else {
-				ew.printf(",\n    %d", a)
+				writer.printf(",\n    %d", left)
 			}
 		} else {
-			ew.printf(", %d", a)
+			writer.printf(", %d", left)
 		}
 
-		nc++
-		if width > 0 && nc == width {
-			nc = 0
+		lineCount++
+		if width > 0 && lineCount == width {
+			lineCount = 0
 		}
 	}
 
-	ew.writeString("];\n")
+	writer.writeString("];\n")
 }
 
-func writeBIRDASListBgpq4(ew *writeState, res *Result, o *Options) {
+func writeBIRDASListBgpq4(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("%s = [", o.Name)
+	writer.printf("%s = [", options.Name)
 	if res.ASNs == nil || res.ASNs.Len() == 0 {
-		ew.writeString("];\n")
+		writer.writeString("];\n")
 		return
 	}
 
-	width := effectiveASWidth(o, birdDefaultASSetWidth)
+	width := effectiveASWidth(options, birdDefaultASSetWidth)
 	needsComma := false
-	nc := 0
-	for a := range res.ASNs.All() {
-		if nc == 0 {
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if lineCount == 0 {
 			if needsComma {
-				ew.writeByte(',')
+				writer.writeByte(',')
 			}
 
-			ew.printf("\n    %d", a)
+			writer.printf("\n    %d", first)
 		} else {
-			ew.printf(", %d", a)
+			writer.printf(", %d", first)
 		}
 
 		needsComma = true
-		nc++
-		if width > 0 && nc == width {
-			nc = 0
+		lineCount++
+		if width > 0 && lineCount == width {
+			lineCount = 0
 		}
 	}
 
-	ew.writeString("\n];\n")
+	writer.writeString("\n];\n")
 }

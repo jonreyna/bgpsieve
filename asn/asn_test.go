@@ -37,16 +37,17 @@ func TestParse(t *testing.T) {
 		{"4294836226", 4294836226}, // exceeds C bgpq3's 65535*65535 bug ceiling
 	}
 
-	for _, tc := range valid {
-		t.Run(tc.in, func(t *testing.T) {
+	for _, test := range valid {
+		t.Run(test.in, func(t *testing.T) {
+
 			t.Parallel()
-			got, err := Parse(tc.in)
+			got, err := Parse(test.in)
 			if err != nil {
-				t.Fatalf("Parse(%q) unexpected error: %v", tc.in, err)
+				t.Fatalf("Parse(%q) unexpected error: %v", test.in, err)
 			}
 
-			if got != tc.want {
-				t.Fatalf("Parse(%q) = %d, want %d", tc.in, got, tc.want)
+			if got != test.want {
+				t.Fatalf("Parse(%q) = %d, want %d", test.in, got, test.want)
 			}
 		})
 	}
@@ -81,16 +82,17 @@ func TestParse(t *testing.T) {
 		"١٢٣",   // Arabic-Indic UTF-8 digits
 	}
 
-	for _, in := range invalid {
-		t.Run("invalid_"+in, func(t *testing.T) {
+	for _, input := range invalid {
+		t.Run("invalid_"+input, func(t *testing.T) {
+
 			t.Parallel()
-			got, err := Parse(in)
+			got, err := Parse(input)
 			if err == nil {
-				t.Fatalf("Parse(%q) = %d, want error", in, got)
+				t.Fatalf("Parse(%q) = %d, want error", input, got)
 			}
 
 			if !errors.Is(err, ErrInvalidASN) {
-				t.Fatalf("Parse(%q) error = %v, want ErrInvalidASN", in, err)
+				t.Fatalf("Parse(%q) error = %v, want ErrInvalidASN", input, err)
 			}
 		})
 	}
@@ -115,21 +117,21 @@ func TestFormatting(t *testing.T) {
 		{math.MaxUint32, "4294967295", "65535.65535", true},
 	}
 
-	for _, tc := range cases {
-		if got := tc.a.FormatAsplain(); got != tc.plain {
-			t.Errorf("ASN(%d).FormatAsplain() = %q, want %q", tc.a, got, tc.plain)
+	for _, test := range cases {
+		if got := test.a.FormatAsplain(); got != test.plain {
+			t.Errorf("ASN(%d).FormatAsplain() = %q, want %q", test.a, got, test.plain)
 		}
 
-		if got := tc.a.String(); got != tc.plain {
-			t.Errorf("ASN(%d).String() = %q, want %q", tc.a, got, tc.plain)
+		if got := test.a.String(); got != test.plain {
+			t.Errorf("ASN(%d).String() = %q, want %q", test.a, got, test.plain)
 		}
 
-		if got := tc.a.FormatAsdot(); got != tc.dot {
-			t.Errorf("ASN(%d).FormatAsdot() = %q, want %q", tc.a, got, tc.dot)
+		if got := test.a.FormatAsdot(); got != test.dot {
+			t.Errorf("ASN(%d).FormatAsdot() = %q, want %q", test.a, got, test.dot)
 		}
 
-		if got := tc.a.Is32Bit(); got != tc.bit32 {
-			t.Errorf("ASN(%d).Is32Bit() = %v, want %v", tc.a, got, tc.bit32)
+		if got := test.a.Is32Bit(); got != test.bit32 {
+			t.Errorf("ASN(%d).Is32Bit() = %v, want %v", test.a, got, test.bit32)
 		}
 	}
 }
@@ -165,25 +167,25 @@ func TestClassification(t *testing.T) {
 		{4294967295, false, false, false, true, true},
 	}
 
-	for _, tc := range cases {
-		if got := tc.a.IsTransition(); got != tc.transition {
-			t.Errorf("ASN(%d).IsTransition() = %v, want %v", tc.a, got, tc.transition)
+	for _, test := range cases {
+		if got := test.a.IsTransition(); got != test.transition {
+			t.Errorf("ASN(%d).IsTransition() = %v, want %v", test.a, got, test.transition)
 		}
 
-		if got := tc.a.IsDocumentation(); got != tc.doc {
-			t.Errorf("ASN(%d).IsDocumentation() = %v, want %v", tc.a, got, tc.doc)
+		if got := test.a.IsDocumentation(); got != test.doc {
+			t.Errorf("ASN(%d).IsDocumentation() = %v, want %v", test.a, got, test.doc)
 		}
 
-		if got := tc.a.IsPrivate(); got != tc.priv {
-			t.Errorf("ASN(%d).IsPrivate() = %v, want %v", tc.a, got, tc.priv)
+		if got := test.a.IsPrivate(); got != test.priv {
+			t.Errorf("ASN(%d).IsPrivate() = %v, want %v", test.a, got, test.priv)
 		}
 
-		if got := tc.a.IsReserved(); got != tc.reserved {
-			t.Errorf("ASN(%d).IsReserved() = %v, want %v", tc.a, got, tc.reserved)
+		if got := test.a.IsReserved(); got != test.reserved {
+			t.Errorf("ASN(%d).IsReserved() = %v, want %v", test.a, got, test.reserved)
 		}
 
-		if got := tc.a.IsSpecial(); got != tc.special {
-			t.Errorf("ASN(%d).IsSpecial() = %v, want %v", tc.a, got, tc.special)
+		if got := test.a.IsSpecial(); got != test.special {
+			t.Errorf("ASN(%d).IsSpecial() = %v, want %v", test.a, got, test.special)
 		}
 	}
 }

@@ -14,9 +14,9 @@ type errorRateLimited struct {
 	retryAfter time.Duration
 }
 
-func (e *errorRateLimited) Error() string { return ratelimit.ErrLimited.Error() }
+func (rateErr *errorRateLimited) Error() string { return ratelimit.ErrLimited.Error() }
 
-func (e *errorRateLimited) Unwrap() error { return ratelimit.ErrLimited }
+func (rateErr *errorRateLimited) Unwrap() error { return ratelimit.ErrLimited }
 
 // retryAfterSeconds returns the Retry-After value, in whole seconds, for a 429
 // caused by err: the wait an [errorRateLimited] carries, rounded up so a client

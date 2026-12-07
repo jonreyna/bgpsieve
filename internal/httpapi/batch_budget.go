@@ -18,24 +18,24 @@ type batchBudget struct {
 
 // takePrefixes draws n prefixes from the budget. It fails with
 // [ErrLimitExceeded], and draws nothing, when fewer than n are left.
-func (b *batchBudget) takePrefixes(n int) error {
+func (budget *batchBudget) takePrefixes(count int) error {
 
-	if b.prefixes == nil || n == 0 {
+	if budget.prefixes == nil || count == 0 {
 		return nil
 	}
 
-	if b.prefixes.Add(-int64(n)) < 0 {
-		b.prefixes.Add(int64(n))
-		return fmt.Errorf("%w: batch items together exceed %d prefixes", ErrLimitExceeded, b.maxPrefixes)
+	if budget.prefixes.Add(-int64(count)) < 0 {
+		budget.prefixes.Add(int64(count))
+		return fmt.Errorf("%w: batch items together exceed %d prefixes", ErrLimitExceeded, budget.maxPrefixes)
 	}
 
 	return nil
 }
 
 // returnPrefixes gives back n prefixes an item took but won't emit.
-func (b *batchBudget) returnPrefixes(n int) {
+func (budget *batchBudget) returnPrefixes(n int) {
 
-	if b.prefixes != nil {
-		b.prefixes.Add(int64(n))
+	if budget.prefixes != nil {
+		budget.prefixes.Add(int64(n))
 	}
 }

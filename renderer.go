@@ -21,6 +21,7 @@ type Renderer interface {
 func RendererChain(outer RendererMiddleware, others ...RendererMiddleware) RendererMiddleware {
 
 	return func(next Renderer) Renderer {
+
 		for _, mw := range slices.Backward(others) {
 			next = mw(next)
 		}
@@ -37,12 +38,13 @@ func NewRenderer(reg *format.Registry) RendererFunc {
 		reg = format.DefaultRegistry()
 	}
 
-	return RendererFunc(func(ctx context.Context, w io.Writer, res *Result, vendor Vendor, opts *format.Options) error {
+	return RendererFunc(func(ctx context.Context, writer io.Writer, res *Result, vendor Vendor, opts *format.Options) error {
+
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		if w == nil {
+		if writer == nil {
 			return ErrNilWriter
 		}
 
@@ -59,7 +61,7 @@ func NewRenderer(reg *format.Registry) RendererFunc {
 			return fmt.Errorf("%w: %q", format.ErrUnsupportedVendor, vendor)
 		}
 
-		return spec.Formatter.Format(ctx, w, &format.Result{
+		return spec.Formatter.Format(ctx, writer, &format.Result{
 			V4:   res.V4,
 			V6:   res.V6,
 			ASNs: res.ASNs,

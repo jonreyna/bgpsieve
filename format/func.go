@@ -9,6 +9,6 @@ import (
 type Func func(ctx context.Context, w io.Writer, res *Result, opts *Options) error
 
 // Format implements [Interface] by invoking f.
-func (f Func) Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
-	return f(ctx, w, res, opts)
+func (apply Func) Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+	return apply(ctx, w, res, opts)
 }

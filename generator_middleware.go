@@ -17,11 +17,13 @@ type GeneratorMiddleware func(Generator) Generator
 func GeneratorMiddlewareLog(logger *slog.Logger) GeneratorMiddleware {
 
 	return func(next Generator) Generator {
+
 		if logger == nil {
 			return next
 		}
 
 		return GeneratorFunc(func(ctx context.Context, req *Request, w io.Writer) (*Result, error) {
+
 			start := time.Now()
 			res, err := next.Generate(ctx, req, w)
 			elapsedMs := time.Since(start).Milliseconds()

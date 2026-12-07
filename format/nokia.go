@@ -36,7 +36,7 @@ func nokiaSpec() VendorSpec {
 	}
 }
 
-func formatNokia(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatNokia(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -46,174 +46,178 @@ func formatNokia(ctx context.Context, w io.Writer, res *Result, opts *Options) e
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeNokiaPrefixList(ew, res, &o)
+		writeNokiaPrefixList(writeBuf, res, &options)
 
 	case GenEACL:
-		writeNokiaIPPrefixList(ew, res, &o)
+		writeNokiaIPPrefixList(writeBuf, res, &options)
 
 	case GenASPath:
-		writeNokiaASPath(ew, res, &o)
+		writeNokiaASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeNokiaOASPath(ew, res, &o)
+		writeNokiaOASPath(writeBuf, res, &options)
 
 	case GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Nokia SR OS classic does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Nokia SR OS classic does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Nokia SR OS classic does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Nokia SR OS classic does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeNokiaPrefixList(ew *writeState, res *Result, o *Options) {
+func writeNokiaPrefixList(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("configure router policy-options\nbegin\n")
-	if !o.NoDelete {
-		ew.printf("no prefix-list %q\n", o.Name)
+	writer.writeString("configure router policy-options\nbegin\n")
+	if !options.NoDelete {
+		writer.printf("no prefix-list %q\n", options.Name)
 	}
-	ew.printf("prefix-list %q\n", o.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	writer.printf("prefix-list %q\n", options.Name)
+
+	tree := res.primaryTree(options.IPv6)
 	if tree != nil {
 		for e := range tree.Entries() {
-			writeNokiaPrefixEntry(ew, e)
+			writeNokiaPrefixEntry(writer, e)
 		}
 	}
 
-	ew.writeString("exit\ncommit\n")
+	writer.writeString("exit\ncommit\n")
 }
 
-func writeNokiaPrefixEntry(ew *writeState, e radix.Entry) {
+func writeNokiaPrefixEntry(writer *writeState, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("    prefix %s exact\n", e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("    prefix %s exact\n", entry.Prefix)
 		return
 	}
 
-	low := max(e.Prefix.Bits(), int(e.AggregateLow))
-	ew.printf("    prefix %s prefix-length-range %d-%d\n", e.Prefix, low, e.AggregateHi)
+	low := max(entry.Prefix.Bits(), int(entry.AggregateLow))
+	writer.printf("    prefix %s prefix-length-range %d-%d\n", entry.Prefix, low, entry.AggregateHi)
 }
 
-func writeNokiaIPPrefixList(ew *writeState, res *Result, o *Options) {
+func writeNokiaIPPrefixList(writer *writeState, res *Result, options *Options) {
 
 	afProto := "ip"
-	if o.IPv6 {
+	if options.IPv6 {
 		afProto = "ipv6"
 	}
 
-	ew.writeString("configure filter match-list\n")
-	if !o.NoDelete {
-		ew.printf("no %s-prefix-list %q\n", afProto, o.Name)
+	writer.writeString("configure filter match-list\n")
+	if !options.NoDelete {
+		writer.printf("no %s-prefix-list %q\n", afProto, options.Name)
 	}
-	ew.printf("%s-prefix-list %q create\n", afProto, o.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	writer.printf("%s-prefix-list %q create\n", afProto, options.Name)
+
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
-		ew.printf("# generated ip-prefix-list %s is empty\n", o.Name)
+		writer.printf("# generated ip-prefix-list %s is empty\n", options.Name)
 	} else {
 		for e := range tree.Entries() {
-			ew.printf("    prefix %s\n", e.Prefix)
+			writer.printf("    prefix %s\n", e.Prefix)
 		}
 	}
 
-	ew.writeString("exit\n")
+	writer.writeString("exit\n")
 }
 
-func writeNokiaASPath(ew *writeState, res *Result, o *Options) {
+func writeNokiaASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("configure router policy-options\nbegin\n")
-	if !o.NoDelete {
-		ew.printf("no as-path-group %q\n", o.Name)
+	writer.writeString("configure router policy-options\nbegin\n")
+	if !options.NoDelete {
+		writer.printf("no as-path-group %q\n", options.Name)
 	}
-	ew.printf("as-path-group %q\n", o.Name)
 
-	width := effectiveASWidth(o, nokiaDefaultASPathWidth)
+	writer.printf("as-path-group %q\n", options.Name)
+
+	width := effectiveASWidth(options, nokiaDefaultASPathWidth)
 	lineNo := 1
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  entry %d expression \"%d+\"\n", lineNo, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  entry %d expression \"%d+\"\n", lineNo, options.ASNumber)
 		lineNo++
 	}
 
 	exprPrefix := ".*["
-	if o.ASNumber != 0 {
-		exprPrefix = fmt.Sprintf("%d.*[", o.ASNumber)
+	if options.ASNumber != 0 {
+		exprPrefix = fmt.Sprintf("%d.*[", options.ASNumber)
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if o.ASNumber != 0 && a == o.ASNumber {
+		if options.ASNumber != 0 && a == options.ASNumber {
 			continue
 		}
 
-		writeNokiaASPathToken(ew, exprPrefix, uint64(a), &nc, &lineNo, width)
+		writeNokiaASPathToken(writer, exprPrefix, uint64(a), &lineCount, &lineNo, width)
 	}
 
-	if nc > 0 {
-		ew.writeString("]\"\n")
+	if lineCount > 0 {
+		writer.writeString("]\"\n")
 	}
 
-	ew.writeString("exit\ncommit\n")
+	writer.writeString("exit\ncommit\n")
 }
 
-func writeNokiaOASPath(ew *writeState, res *Result, o *Options) {
+func writeNokiaOASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("configure router policy-options\nbegin\n")
-	if !o.NoDelete {
-		ew.printf("no as-path-group %q\n", o.Name)
+	writer.writeString("configure router policy-options\nbegin\n")
+	if !options.NoDelete {
+		writer.printf("no as-path-group %q\n", options.Name)
 	}
-	ew.printf("as-path-group %q\n", o.Name)
 
-	width := effectiveASWidth(o, nokiaDefaultOASPathWidth)
+	writer.printf("as-path-group %q\n", options.Name)
+
+	width := effectiveASWidth(options, nokiaDefaultOASPathWidth)
 	lineNo := 1
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  entry %d expression \"%d+\"\n", lineNo, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  entry %d expression \"%d+\"\n", lineNo, options.ASNumber)
 		lineNo++
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+		if a == options.ASNumber {
 			continue
 		}
 
-		writeNokiaASPathToken(ew, ".*[", uint64(a), &nc, &lineNo, width)
+		writeNokiaASPathToken(writer, ".*[", uint64(a), &lineCount, &lineNo, width)
 	}
 
-	if nc > 0 {
-		ew.writeString("]\"\n")
+	if lineCount > 0 {
+		writer.writeString("]\"\n")
 	}
 
-	if !o.NokiaOASPathOmitCommit {
-		ew.writeString("exit\ncommit\n")
+	if !options.NokiaOASPathOmitCommit {
+		writer.writeString("exit\ncommit\n")
 	}
 }
 
-func writeNokiaASPathToken(ew *writeState, exprPrefix string, a uint64, nc, lineNo *int, width int) {
+func writeNokiaASPathToken(writer *writeState, exprPrefix string, asnNumber uint64, lineCount, lineNo *int, width int) {
 
-	if *nc == 0 {
-		ew.printf("  entry %d expression \"%s%d", *lineNo, exprPrefix, a)
+	if *lineCount == 0 {
+		writer.printf("  entry %d expression \"%s%d", *lineNo, exprPrefix, asnNumber)
 	} else {
-		ew.writeByte(' ')
-		ew.writeUint(a)
+		writer.writeByte(' ')
+		writer.writeUint(asnNumber)
 	}
 
-	*nc++
-	if width > 0 && *nc == width {
-		ew.writeString("]\"\n")
-		*nc = 0
+	*lineCount++
+	if width > 0 && *lineCount == width {
+		writer.writeString("]\"\n")
+		*lineCount = 0
 		*lineNo++
 	}
 }

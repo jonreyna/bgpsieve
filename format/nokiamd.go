@@ -36,7 +36,7 @@ func nokiaMDSpec() VendorSpec {
 	}
 }
 
-func formatNokiaMD(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatNokiaMD(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -46,178 +46,182 @@ func formatNokiaMD(ctx context.Context, w io.Writer, res *Result, opts *Options)
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeNokiaMDPrefixList(ew, res, &o)
+		writeNokiaMDPrefixList(writeBuf, res, &options)
 
 	case GenEACL:
-		writeNokiaMDIPPrefixList(ew, res, &o)
+		writeNokiaMDIPPrefixList(writeBuf, res, &options)
 
 	case GenASPath:
-		writeNokiaMDASPath(ew, res, &o)
+		writeNokiaMDASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeNokiaMDOASPath(ew, res, &o)
+		writeNokiaMDOASPath(writeBuf, res, &options)
 
 	case GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Nokia SR OS MD-CLI does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Nokia SR OS MD-CLI does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Nokia SR OS MD-CLI does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Nokia SR OS MD-CLI does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeNokiaMDPrefixList(ew *writeState, res *Result, o *Options) {
+func writeNokiaMDPrefixList(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("/configure policy-options\n")
-	if !o.NoDelete {
-		ew.printf("delete prefix-list %q\n", o.Name)
+	writer.writeString("/configure policy-options\n")
+	if !options.NoDelete {
+		writer.printf("delete prefix-list %q\n", options.Name)
 	}
-	ew.printf("prefix-list %q {\n", o.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	writer.printf("prefix-list %q {\n", options.Name)
+
+	tree := res.primaryTree(options.IPv6)
 	if tree != nil {
 		for e := range tree.Entries() {
-			writeNokiaMDPrefixEntry(ew, e)
+			writeNokiaMDPrefixEntry(writer, e)
 		}
 	}
 
-	ew.writeString("}\n")
+	writer.writeString("}\n")
 }
 
-func writeNokiaMDPrefixEntry(ew *writeState, e radix.Entry) {
+func writeNokiaMDPrefixEntry(writer *writeState, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("    prefix %s type exact {\n    }\n", e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("    prefix %s type exact {\n    }\n", entry.Prefix)
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("    prefix %s type range {\n        start-length %d\n        end-length %d\n    }\n",
-			e.Prefix, e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("    prefix %s type range {\n        start-length %d\n        end-length %d\n    }\n",
+			entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("    prefix %s type through {\n        through-length %d\n    }\n",
-		e.Prefix, e.AggregateHi)
+	writer.printf("    prefix %s type through {\n        through-length %d\n    }\n",
+		entry.Prefix, entry.AggregateHi)
 }
 
-func writeNokiaMDIPPrefixList(ew *writeState, res *Result, o *Options) {
+func writeNokiaMDIPPrefixList(writer *writeState, res *Result, options *Options) {
 
 	afProto := "ip"
-	if o.IPv6 {
+	if options.IPv6 {
 		afProto = "ipv6"
 	}
 
-	ew.writeString("/configure filter match-list\n")
-	if !o.NoDelete {
-		ew.printf("delete %s-prefix-list %q\n", afProto, o.Name)
+	writer.writeString("/configure filter match-list\n")
+	if !options.NoDelete {
+		writer.printf("delete %s-prefix-list %q\n", afProto, options.Name)
 	}
-	ew.printf("%s-prefix-list %q {\n", afProto, o.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	writer.printf("%s-prefix-list %q {\n", afProto, options.Name)
+
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
-		ew.printf("# generated %s-prefix-list %s is empty\n", afProto, o.Name)
+		writer.printf("# generated %s-prefix-list %s is empty\n", afProto, options.Name)
 	} else {
 		for e := range tree.Entries() {
-			ew.printf("    prefix %s { }\n", e.Prefix)
+			writer.printf("    prefix %s { }\n", e.Prefix)
 		}
 	}
 
-	ew.writeString("}\n")
+	writer.writeString("}\n")
 }
 
-func writeNokiaMDASPath(ew *writeState, res *Result, o *Options) {
+func writeNokiaMDASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("/configure policy-options\n")
-	if !o.NoDelete {
-		ew.printf("delete as-path-group %q\n", o.Name)
+	writer.writeString("/configure policy-options\n")
+	if !options.NoDelete {
+		writer.printf("delete as-path-group %q\n", options.Name)
 	}
-	ew.printf("as-path-group %q {\n", o.Name)
 
-	width := effectiveASWidth(o, nokiaMDDefaultASPathWidth)
+	writer.printf("as-path-group %q {\n", options.Name)
+
+	width := effectiveASWidth(options, nokiaMDDefaultASPathWidth)
 	lineNo := 1
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  entry %d {\n    expression \"%d+\"\n  }\n", lineNo, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  entry %d {\n    expression \"%d+\"\n  }\n", lineNo, options.ASNumber)
 		lineNo++
 	}
 
 	exprPrefix := ".*["
-	if o.ASNumber != 0 {
-		exprPrefix = fmt.Sprintf("%d.*[", o.ASNumber)
+	if options.ASNumber != 0 {
+		exprPrefix = fmt.Sprintf("%d.*[", options.ASNumber)
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if o.ASNumber != 0 && a == o.ASNumber {
+		if options.ASNumber != 0 && a == options.ASNumber {
 			continue
 		}
 
-		writeNokiaMDASPathToken(ew, exprPrefix, uint64(a), &nc, &lineNo, width)
+		writeNokiaMDASPathToken(writer, exprPrefix, uint64(a), &lineCount, &lineNo, width)
 	}
 
-	if nc > 0 {
-		ew.writeString("]\"\n  }\n")
+	if lineCount > 0 {
+		writer.writeString("]\"\n  }\n")
 	}
 
-	ew.writeString("}\n")
+	writer.writeString("}\n")
 }
 
-func writeNokiaMDOASPath(ew *writeState, res *Result, o *Options) {
+func writeNokiaMDOASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("/configure policy-options\n")
-	if !o.NoDelete {
-		ew.printf("delete as-path-group %q\n", o.Name)
+	writer.writeString("/configure policy-options\n")
+	if !options.NoDelete {
+		writer.printf("delete as-path-group %q\n", options.Name)
 	}
-	ew.printf("as-path-group %q {\n", o.Name)
 
-	width := effectiveASWidth(o, nokiaMDDefaultOASPathWidth)
+	writer.printf("as-path-group %q {\n", options.Name)
+
+	width := effectiveASWidth(options, nokiaMDDefaultOASPathWidth)
 	lineNo := 1
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("  entry %d {\n    expression \"%d+\"\n  }\n", lineNo, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("  entry %d {\n    expression \"%d+\"\n  }\n", lineNo, options.ASNumber)
 		lineNo++
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+		if a == options.ASNumber {
 			continue
 		}
 
-		writeNokiaMDASPathToken(ew, ".*[", uint64(a), &nc, &lineNo, width)
+		writeNokiaMDASPathToken(writer, ".*[", uint64(a), &lineCount, &lineNo, width)
 	}
 
-	if nc > 0 {
-		ew.writeString("]\"\n  }\n")
+	if lineCount > 0 {
+		writer.writeString("]\"\n  }\n")
 	}
 
-	ew.writeString("}\n")
+	writer.writeString("}\n")
 }
 
-func writeNokiaMDASPathToken(ew *writeState, exprPrefix string, a uint64, nc, lineNo *int, width int) {
+func writeNokiaMDASPathToken(writer *writeState, exprPrefix string, asnNumber uint64, lineCount, lineNo *int, width int) {
 
-	if *nc == 0 {
-		ew.printf("  entry %d {\n    expression \"%s%d", *lineNo, exprPrefix, a)
+	if *lineCount == 0 {
+		writer.printf("  entry %d {\n    expression \"%s%d", *lineNo, exprPrefix, asnNumber)
 	} else {
-		ew.writeByte(' ')
-		ew.writeUint(a)
+		writer.writeByte(' ')
+		writer.writeUint(asnNumber)
 	}
 
-	*nc++
-	if width > 0 && *nc == width {
-		ew.writeString("]\"\n  }\n")
-		*nc = 0
+	*lineCount++
+	if width > 0 && *lineCount == width {
+		writer.writeString("]\"\n  }\n")
+		*lineCount = 0
 		*lineNo++
 	}
 }

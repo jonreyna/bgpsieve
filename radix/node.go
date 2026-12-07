@@ -16,12 +16,12 @@ type node struct {
 	isAggregate  bool
 }
 
-func (n *node) entry() Entry {
+func (current *node) entry() Entry {
 
 	return Entry{
-		Prefix:       n.prefix,
-		IsAggregate:  n.isAggregate,
-		AggregateLow: n.aggregateLow,
-		AggregateHi:  n.aggregateHi,
+		Prefix:       current.prefix,
+		IsAggregate:  current.isAggregate,
+		AggregateLow: current.aggregateLow,
+		AggregateHi:  current.aggregateHi,
 	}
 }

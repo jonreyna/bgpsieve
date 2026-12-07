@@ -43,6 +43,7 @@ func TestRunPreviousFileHandling(t *testing.T) {
 		{
 			name: "directory_refused",
 			setup: func(t *testing.T, path string) {
+
 				t.Helper()
 
 				if err := os.Mkdir(path, 0o700); err != nil {
@@ -55,6 +56,7 @@ func TestRunPreviousFileHandling(t *testing.T) {
 		{
 			name: "fifo_refused",
 			setup: func(t *testing.T, path string) {
+
 				t.Helper()
 
 				if err := syscall.Mkfifo(path, 0o600); err != nil {
@@ -70,17 +72,17 @@ func TestRunPreviousFileHandling(t *testing.T) {
 
 				t.Helper()
 
-				f, err := os.Create(path)
+				file, err := os.Create(path)
 				if err != nil {
 					t.Fatalf("create: %v", err)
 				}
 
 				// A sparse file, so the test writes almost nothing.
-				if err := f.Truncate(maxPreviousBytes + 1); err != nil {
+				if err := file.Truncate(maxPreviousBytes + 1); err != nil {
 					t.Fatalf("truncate: %v", err)
 				}
 
-				if err := f.Close(); err != nil {
+				if err := file.Close(); err != nil {
 					t.Fatalf("close: %v", err)
 				}
 			},
@@ -89,22 +91,22 @@ func TestRunPreviousFileHandling(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			path := filepath.Join(t.TempDir(), "prev.txt")
-			tc.setup(t, path)
+			test.setup(t, path)
 
 			var out, errBuf bytes.Buffer
 			args := []string{"bgpsieve", "-l", "CUST", "--previous", path, "192.0.2.0/24", "198.51.100.0/24"}
 			code := runWithExitCode(context.Background(), args, emptyEnv, &out, &errBuf)
-			if code != tc.wantCode || !strings.Contains(errBuf.String(), tc.wantStderr) {
-				t.Fatalf("code=%d stderr=%q; want %d with %q", code, errBuf.String(), tc.wantCode, tc.wantStderr)
+			if code != test.wantCode || !strings.Contains(errBuf.String(), test.wantStderr) {
+				t.Fatalf("code=%d stderr=%q; want %d with %q", code, errBuf.String(), test.wantCode, test.wantStderr)
 			}
 
-			if tc.wantCode != exitCodeError && out.String() != current {
+			if test.wantCode != exitCodeError && out.String() != current {
 				t.Fatalf("stdout = %q, want %q", out.String(), current)
 			}
 		})
@@ -114,6 +116,7 @@ func TestRunPreviousFileHandling(t *testing.T) {
 func writePrevious(content string) func(t *testing.T, path string) {
 
 	return func(t *testing.T, path string) {
+
 		t.Helper()
 
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

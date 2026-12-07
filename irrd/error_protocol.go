@@ -15,11 +15,11 @@ type ErrorProtocol struct {
 }
 
 // Error implements the error interface.
-func (e *ErrorProtocol) Error() string {
+func (protocolErr *ErrorProtocol) Error() string {
 
-	if e.Command != "" {
-		return fmt.Sprintf("irrd %c error for %q: %s", e.Code, e.Command, e.Message)
+	if protocolErr.Command != "" {
+		return fmt.Sprintf("irrd %c error for %q: %s", protocolErr.Code, protocolErr.Command, protocolErr.Message)
 	}
 
-	return fmt.Sprintf("irrd %c error: %s", e.Code, e.Message)
+	return fmt.Sprintf("irrd %c error: %s", protocolErr.Code, protocolErr.Message)
 }

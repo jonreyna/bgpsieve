@@ -23,6 +23,7 @@ func ParsePseudoObjects(rpsl string) ([]VRP, int) {
 	)
 
 	flush := func() {
+
 		if !cur.started {
 			return
 		}
@@ -52,16 +53,16 @@ func ParsePseudoObjects(rpsl string) ([]VRP, int) {
 			continue
 		}
 
-		k := strings.ToLower(strings.TrimSpace(key))
-		v := strings.TrimSpace(val)
+		lookupKey := strings.ToLower(strings.TrimSpace(key))
+		value := strings.TrimSpace(val)
 
 		// Starting a new route/route6 attribute begins a fresh stanza even
 		// when blank lines were omitted.
-		if (k == "route" || k == "route6") && cur.started {
+		if (lookupKey == "route" || lookupKey == "route6") && cur.started {
 			flush()
 		}
 
-		cur.applyField(k, v)
+		cur.applyField(lookupKey, value)
 	}
 
 	flush()
@@ -80,6 +81,7 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 	)
 
 	flush := func() {
+
 		if !cur.started {
 			return
 		}
@@ -99,13 +101,13 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 			continue
 		}
 
-		k := strings.ToLower(strings.TrimSuffix(tok, ":"))
+		key := strings.ToLower(strings.TrimSuffix(tok, ":"))
 		v := tokens[i+1]
-		if (k == "route" || k == "route6") && cur.started {
+		if (key == "route" || key == "route6") && cur.started {
 			flush()
 		}
 
-		if cur.applyField(k, v) {
+		if cur.applyField(key, v) {
 			i++
 		}
 	}
@@ -120,7 +122,7 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 // included) whose prefix covers it. A "key not found" or empty reply means no
 // ROA covers that prefix. Any other reply fails the load, since a table with
 // gaps would make routes look NotFound when they are Invalid.
-func LoadFromIRRd(ctx context.Context, q irrd.Querier, backend, addr string, prefixes []netip.Prefix) (*Table, error) {
+func LoadFromIRRd(ctx context.Context, querier irrd.Querier, backend, addr string, prefixes []netip.Prefix) (*Table, error) {
 
 	now := time.Now().UTC()
 	meta := Metadata{
@@ -128,7 +130,7 @@ func LoadFromIRRd(ctx context.Context, q irrd.Querier, backend, addr string, pre
 		Source:   "IRRd:RPKI",
 	}
 
-	if q == nil || len(prefixes) == 0 {
+	if querier == nil || len(prefixes) == 0 {
 		return NewTable(nil, &meta), nil
 	}
 
@@ -138,7 +140,7 @@ func LoadFromIRRd(ctx context.Context, q irrd.Querier, backend, addr string, pre
 		cmds[i] = "!r" + p.String() + ",L"
 	}
 
-	resps, err := q.QueryBatch(ctx, &irrd.BatchRequest{
+	resps, err := querier.QueryBatch(ctx, &irrd.BatchRequest{
 		Backend:  backend,
 		Addr:     addr,
 		Sources:  []string{"RPKI"},
@@ -180,20 +182,21 @@ func deduplicatePrefixes(in []netip.Prefix) []netip.Prefix {
 		}
 	}
 
-	slices.SortFunc(out, func(a, b netip.Prefix) int {
-		if a.Addr().Is6() != b.Addr().Is6() {
-			if !a.Addr().Is6() {
+	slices.SortFunc(out, func(first, second netip.Prefix) int {
+
+		if first.Addr().Is6() != second.Addr().Is6() {
+			if !first.Addr().Is6() {
 				return -1
 			}
 
 			return 1
 		}
 
-		if c := a.Addr().Compare(b.Addr()); c != 0 {
+		if c := first.Addr().Compare(second.Addr()); c != 0 {
 			return c
 		}
 
-		return a.Bits() - b.Bits()
+		return first.Bits() - second.Bits()
 	})
 
 	return slices.Compact(out)

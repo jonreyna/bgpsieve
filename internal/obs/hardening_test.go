@@ -82,15 +82,15 @@ func TestOTLPBaseURLAppendsV1TracesPath(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", collector.URL)
 
 	ctx := context.Background()
-	tp, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "test"})
+	tracing, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "test"})
 	if err != nil {
 		t.Fatalf("NewTracing: %v", err)
 	}
 
-	_, span := tp.Tracer("test").Start(ctx, "hello")
+	_, span := tracing.Tracer("test").Start(ctx, "hello")
 	span.End()
 
-	if err := tp.Shutdown(ctx); err != nil {
+	if err := tracing.Shutdown(ctx); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
 
@@ -102,6 +102,7 @@ func TestOTLPBaseURLAppendsV1TracesPath(t *testing.T) {
 func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 
 	t.Run("otlp_base_url_with_path_prefix_appends_v1_traces", func(t *testing.T) {
+
 		var hitPath atomic.Value
 		collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hitPath.Store(r.URL.Path)
@@ -115,15 +116,15 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL+"/otlp")
 
 		ctx := context.Background()
-		tp, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "test"})
+		tracing, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "test"})
 		if err != nil {
 			t.Fatalf("NewTracing: %v", err)
 		}
 
-		_, span := tp.Tracer("test").Start(ctx, "hello")
+		_, span := tracing.Tracer("test").Start(ctx, "hello")
 		span.End()
 
-		if err := tp.Shutdown(ctx); err != nil {
+		if err := tracing.Shutdown(ctx); err != nil {
 			t.Fatalf("shutdown: %v", err)
 		}
 
@@ -133,16 +134,18 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 	})
 
 	t.Run("https_endpoint_uses_tls_and_does_not_force_insecure", func(t *testing.T) {
-		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+
+		listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatalf("listen: %v", err)
 		}
 
-		t.Cleanup(func() { _ = ln.Close() })
+		t.Cleanup(func() { _ = listener.Close() })
 
 		firstByteCh := make(chan byte, 1)
 		go func() {
-			conn, aErr := ln.Accept()
+
+			conn, aErr := listener.Accept()
 			if aErr != nil {
 				return
 			}
@@ -156,18 +159,18 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 		}()
 
 		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
-		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://"+ln.Addr().String())
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://"+listener.Addr().String())
 
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		tp, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
+		provider, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: "1.0.0"})
 		if err != nil {
 			t.Fatalf("NewTracing: %v", err)
 		}
 
-		_, span := tp.Tracer("test").Start(ctx, "tls-check")
+		_, span := provider.Tracer("test").Start(ctx, "tls-check")
 		span.End()
-		_ = tp.Shutdown(ctx)
+		_ = provider.Shutdown(ctx)
 
 		select {
 		case first := <-firstByteCh:
@@ -182,14 +185,16 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 	})
 
 	t.Run("otel_service_name_and_resource_attributes_precedence", func(t *testing.T) {
-		var mu sync.Mutex
+
+		var lock sync.Mutex
 		var bodies [][]byte
-		collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		collector := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+
 			b, _ := io.ReadAll(r.Body)
-			mu.Lock()
+			lock.Lock()
 			bodies = append(bodies, b)
-			mu.Unlock()
-			w.WriteHeader(http.StatusOK)
+			lock.Unlock()
+			writer.WriteHeader(http.StatusOK)
 		}))
 
 		t.Cleanup(collector.Close)
@@ -212,10 +217,10 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 			t.Fatalf("shutdown1: %v", sErr)
 		}
 
-		mu.Lock()
+		lock.Lock()
 		payload1 := bytes.Join(bodies, nil)
 		bodies = nil
-		mu.Unlock()
+		lock.Unlock()
 
 		if !bytes.Contains(payload1, []byte("custom-from-attrs")) {
 			t.Fatalf("OTLP payload missing service.name from OTEL_RESOURCE_ATTRIBUTES; len=%d", len(payload1))
@@ -238,9 +243,9 @@ func TestOTLPPathPrefixTLSAndResourceAttributes(t *testing.T) {
 			t.Fatalf("shutdown2: %v", err)
 		}
 
-		mu.Lock()
+		lock.Lock()
 		payload2 := bytes.Join(bodies, nil)
-		mu.Unlock()
+		lock.Unlock()
 
 		if !bytes.Contains(payload2, []byte("svc-from-env")) {
 			t.Fatalf("OTLP payload missing service.name from OTEL_SERVICE_NAME; len=%d", len(payload2))

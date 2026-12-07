@@ -27,23 +27,24 @@ import (
 // serveAllowingAbort serves r with h and reports whether h aborted the
 // response with http.ErrAbortHandler, which net/http's server turns into a
 // connection reset. Any other panic is passed on.
-func serveAllowingAbort(h http.Handler, w http.ResponseWriter, r *http.Request) (aborted bool) {
+func serveAllowingAbort(handler http.Handler, writer http.ResponseWriter, request *http.Request) (aborted bool) {
 
 	defer func() {
-		p := recover()
-		if p == nil {
+
+		recovered := recover()
+		if recovered == nil {
 			return
 		}
 
-		err, ok := p.(error)
+		err, ok := recovered.(error)
 		if !ok || !errors.Is(err, http.ErrAbortHandler) {
-			panic(p)
+			panic(recovered)
 		}
 
 		aborted = true
 	}()
 
-	h.ServeHTTP(w, r)
+	handler.ServeHTTP(writer, request)
 	return false
 }
 
@@ -54,18 +55,18 @@ type syncBuffer struct {
 	buf bytes.Buffer
 }
 
-func (b *syncBuffer) Write(p []byte) (int, error) {
+func (buffer *syncBuffer) Write(p []byte) (int, error) {
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buf.Write(p)
 }
 
-func (b *syncBuffer) String() string {
+func (buffer *syncBuffer) String() string {
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buf.String()
 }
 
 // newOutputTestConfig returns a config with one local backend and no rate
@@ -140,21 +141,21 @@ func TestStreamFailureAfterHeadersResetsConnection(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			chunk := bytes.Repeat([]byte("a"), 1<<20)
 			rend := bgpsieve.RendererFunc(func(_ context.Context, w io.Writer, _ *bgpsieve.Result, _ bgpsieve.Vendor, _ *format.Options) error {
 
-				for left := tc.write; left > 0; left -= len(chunk) {
+				for left := test.write; left > 0; left -= len(chunk) {
 					if _, err := w.Write(chunk[:min(left, len(chunk))]); err != nil {
 						return err
 					}
 				}
 
-				return tc.renderErr
+				return test.renderErr
 			})
 
 			var logs syncBuffer
@@ -180,14 +181,14 @@ func TestStreamFailureAfterHeadersResetsConnection(t *testing.T) {
 			}
 
 			defer resp.Body.Close()
-			if resp.StatusCode != tc.wantStatus {
-				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
+			if resp.StatusCode != test.wantStatus {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, test.wantStatus)
 			}
 
-			n, readErr := io.Copy(io.Discard, resp.Body)
-			if tc.wantBroken {
+			count, readErr := io.Copy(io.Discard, resp.Body)
+			if test.wantBroken {
 				if readErr == nil {
-					t.Fatalf("read %d bytes and a clean end of body, want a broken transfer", n)
+					t.Fatalf("read %d bytes and a clean end of body, want a broken transfer", count)
 				}
 
 				if got := logs.String(); !strings.Contains(got, `"status":"aborted"`) {
@@ -201,8 +202,8 @@ func TestStreamFailureAfterHeadersResetsConnection(t *testing.T) {
 				t.Fatalf("read body: %v", readErr)
 			}
 
-			if tc.wantStatus == http.StatusOK && n != int64(tc.write) {
-				t.Errorf("read %d bytes, want %d", n, tc.write)
+			if test.wantStatus == http.StatusOK && count != int64(test.write) {
+				t.Errorf("read %d bytes, want %d", count, test.write)
 			}
 		})
 	}
@@ -212,7 +213,7 @@ func TestBatchItemsHonorFailOnMissing(t *testing.T) {
 
 	t.Parallel()
 
-	h := httpapi.NewHandler(&httpapi.ServerDeps{
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:      newOutputTestConfig(),
 		Version:     "test",
 		Expander:    newPrefixExpander(map[string]int{"AS-HERE": 2}, "AS-GONE"),
@@ -226,7 +227,7 @@ func TestBatchItemsHonorFailOnMissing(t *testing.T) {
 		`]}`
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate/batch", strings.NewReader(body)))
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate/batch", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("batch status = %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
@@ -250,15 +251,15 @@ func TestBatchItemsHonorFailOnMissing(t *testing.T) {
 		t.Fatalf("got %d results, want %d", len(got.Results), len(cases))
 	}
 
-	for i, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for i, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			item := got.Results[i]
-			if tc.wantStatus != 0 {
-				if item.Error == nil || item.Error.Status != tc.wantStatus {
-					t.Fatalf("item %d error = %+v, want status %d", i, item.Error, tc.wantStatus)
+			if test.wantStatus != 0 {
+				if item.Error == nil || item.Error.Status != test.wantStatus {
+					t.Fatalf("item %d error = %+v, want status %d", i, item.Error, test.wantStatus)
 				}
 
 				if !strings.HasSuffix(item.Error.Type, "#not_found") {
@@ -272,8 +273,8 @@ func TestBatchItemsHonorFailOnMissing(t *testing.T) {
 				t.Fatalf("item %d = error %+v, result %v; want a result", i, item.Error, item.Result)
 			}
 
-			if len(item.Result.Entries) != tc.wantEntries {
-				t.Errorf("item %d has %d entries, want %d", i, len(item.Result.Entries), tc.wantEntries)
+			if len(item.Result.Entries) != test.wantEntries {
+				t.Errorf("item %d has %d entries, want %d", i, len(item.Result.Entries), test.wantEntries)
 			}
 		})
 	}
@@ -285,7 +286,7 @@ func TestServerMaxPrefixesCapsRequestsAndBatches(t *testing.T) {
 
 	cfg := newOutputTestConfig()
 	cfg.Limits.MaxPrefixes = 3
-	h := httpapi.NewHandler(&httpapi.ServerDeps{
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:      cfg,
 		Version:     "test",
 		Expander:    newPrefixExpander(map[string]int{"AS-FIVE": 5, "AS-TWO": 2}),
@@ -303,15 +304,15 @@ func TestServerMaxPrefixesCapsRequestsAndBatches(t *testing.T) {
 		{name: "under_the_cap", body: `{"objects":["AS-TWO"]}`, wantStatus: http.StatusOK},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate", strings.NewReader(tc.body)))
-			if rec.Code != tc.wantStatus {
-				t.Fatalf("status = %d, want %d; body %s", rec.Code, tc.wantStatus, rec.Body.String())
+			handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate", strings.NewReader(test.body)))
+			if rec.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, test.wantStatus, rec.Body.String())
 			}
 		})
 	}
@@ -322,7 +323,7 @@ func TestServerMaxPrefixesCapsRequestsAndBatches(t *testing.T) {
 
 		rec := httptest.NewRecorder()
 		body := `{"requests":[{"objects":["AS-TWO"]},{"objects":["AS-TWO"]}]}`
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate/batch", strings.NewReader(body)))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate/batch", strings.NewReader(body)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("batch status = %d, want 200", rec.Code)
 		}
@@ -353,7 +354,7 @@ func TestServerMaxPrefixesCapsRequestsAndBatches(t *testing.T) {
 		t.Parallel()
 
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", http.NoBody))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", http.NoBody))
 
 		var got struct {
 			Limits struct {
@@ -380,13 +381,13 @@ func newTransformedResult(t *testing.T, aggregate bool, prefixes ...string) *bgp
 
 	raw := &bgpsieve.RawResult{V4: radix.IPv4Tree(), V6: radix.IPv6Tree(), ASNs: asn.NewSet()}
 	for _, s := range prefixes {
-		p := netip.MustParsePrefix(s)
-		if p.Addr().Is4() {
-			raw.V4.Insert(p)
+		prefix := netip.MustParsePrefix(s)
+		if prefix.Addr().Is4() {
+			raw.V4.Insert(prefix)
 			continue
 		}
 
-		raw.V6.Insert(p)
+		raw.V6.Insert(prefix)
 	}
 
 	res, err := bgpsieve.DefaultTransformer().Transform(t.Context(), raw, &bgpsieve.TransformOptions{Aggregate: aggregate})
@@ -457,14 +458,14 @@ func TestGenerateJSONMatchesEncodingJSON(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			want := tc.env
-			if tc.withEntries {
-				want.Entries = entryDTOs(tc.res)
+			want := test.env
+			if test.withEntries {
+				want.Entries = entryDTOs(test.res)
 			}
 
 			wantJSON, err := json.Marshal(&want)
@@ -473,8 +474,8 @@ func TestGenerateJSONMatchesEncodingJSON(t *testing.T) {
 			}
 
 			var got bytes.Buffer
-			env := tc.env
-			if err := httpapi.WriteGenerateJSON(&got, &env, tc.res, tc.withEntries); err != nil {
+			env := test.env
+			if err := httpapi.WriteGenerateJSON(&got, &env, test.res, test.withEntries); err != nil {
 				t.Fatalf("WriteGenerateJSON: %v", err)
 			}
 
@@ -499,14 +500,14 @@ func TestStreamedJSONStopsAtByteLimit(t *testing.T) {
 		{name: "entries_go_past_the_limit", maxBytes: 200, wantErr: true},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			env := httpapi.GenerateResponse{Vendor: "cisco", Generation: "prefix-list", Name: "NN", Config: strings.Repeat("x", 100)}
-			err := httpapi.WriteGenerateJSON(httpapi.NewWriterLimited(io.Discard, tc.maxBytes), &env, res, true)
-			if tc.wantErr {
+			err := httpapi.WriteGenerateJSON(httpapi.NewWriterLimited(io.Discard, test.maxBytes), &env, res, true)
+			if test.wantErr {
 				if !errors.Is(err, httpapi.ErrLimitExceeded) {
 					t.Fatalf("err = %v, want ErrLimitExceeded", err)
 				}

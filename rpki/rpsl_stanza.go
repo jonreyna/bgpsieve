@@ -14,23 +14,23 @@ type rpslStanza struct {
 	hasMaxLen bool
 }
 
-func (s *rpslStanza) applyField(key, val string) bool {
+func (stanza *rpslStanza) applyField(key, val string) bool {
 
 	switch key {
 	case "route", "route6":
-		s.started = true
-		s.prefix = val
+		stanza.started = true
+		stanza.prefix = val
 		return true
 
 	case "origin":
-		s.started = true
-		s.origin = val
+		stanza.started = true
+		stanza.origin = val
 		return true
 
 	case "max-length":
-		s.started = true
-		s.maxLength = val
-		s.hasMaxLen = true
+		stanza.started = true
+		stanza.maxLength = val
+		stanza.hasMaxLen = true
 		return true
 
 	default:
@@ -38,22 +38,22 @@ func (s *rpslStanza) applyField(key, val string) bool {
 	}
 }
 
-func (s *rpslStanza) toVRP() (VRP, bool) {
+func (stanza *rpslStanza) toVRP() (VRP, bool) {
 
-	p, err := netip.ParsePrefix(strings.TrimSpace(s.prefix))
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(stanza.prefix))
 	if err != nil {
 		return VRP{}, false
 	}
 
-	asnVal, ok := parseASNString(s.origin)
+	asnVal, ok := parseASNString(stanza.origin)
 	if !ok {
 		return VRP{}, false
 	}
 
 	var maxLen uint8
-	if s.hasMaxLen {
-		parsed, parseErr := strconv.Atoi(strings.TrimSpace(s.maxLength))
-		if parseErr != nil || parsed < 0 || parsed > 128 || (parsed == 0 && p.Bits() > 0) {
+	if stanza.hasMaxLen {
+		parsed, parseErr := strconv.Atoi(strings.TrimSpace(stanza.maxLength))
+		if parseErr != nil || parsed < 0 || parsed > 128 || (parsed == 0 && prefix.Bits() > 0) {
 			return VRP{}, false
 		}
 
@@ -61,7 +61,7 @@ func (s *rpslStanza) toVRP() (VRP, bool) {
 	}
 
 	return (VRP{
-		Prefix:    p,
+		Prefix:    prefix,
 		MaxLength: maxLen,
 		ASN:       asnVal,
 		TA:        "RPKI",

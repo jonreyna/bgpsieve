@@ -45,19 +45,19 @@ type ASN uint32
 // Parse accepts the full 32-bit range [0, 4294967295]. Callers that forbid
 // AS0 (for example, BGP route origins or output AS-path filters) should check
 // a == 0 explicitly.
-func Parse(s string) (ASN, error) {
+func Parse(input string) (ASN, error) {
 
-	raw := s
-	if len(s) >= 2 && (s[0] == 'A' || s[0] == 'a') && (s[1] == 'S' || s[1] == 's') {
-		s = s[2:]
+	raw := input
+	if len(input) >= 2 && (input[0] == 'A' || input[0] == 'a') && (input[1] == 'S' || input[1] == 's') {
+		input = input[2:]
 	}
 
-	if s == "" {
+	if input == "" {
 		return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 	}
 
-	if hiStr, loStr, hasDot := strings.Cut(s, "."); hasDot {
-		hi, err := parseUint16Digits(hiStr)
+	if hiStr, loStr, hasDot := strings.Cut(input, "."); hasDot {
+		high, err := parseUint16Digits(hiStr)
 		if err != nil {
 			return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 		}
@@ -67,14 +67,14 @@ func Parse(s string) (ASN, error) {
 			return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 		}
 
-		return ASN((uint32(hi) << 16) | uint32(lo)), nil
+		return ASN((uint32(high) << 16) | uint32(lo)), nil
 	}
 
-	if !isAllASCIIDigits(s) {
+	if !isAllASCIIDigits(input) {
 		return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 	}
 
-	v, err := strconv.ParseUint(s, 10, 32)
+	v, err := strconv.ParseUint(input, 10, 32)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 	}
@@ -84,70 +84,70 @@ func Parse(s string) (ASN, error) {
 
 // FormatAsplain returns the RFC 5396 asplain decimal representation (for
 // example, "20597" or "196611").
-func (a ASN) FormatAsplain() string {
-	return strconv.FormatUint(uint64(a), 10)
+func (value ASN) FormatAsplain() string {
+	return strconv.FormatUint(uint64(value), 10)
 }
 
 // FormatAsdot returns the RFC 5396 asdot representation: 16-bit ASNs
 // (<= 65535) are formatted as plain decimal ("20597"), and 32-bit ASNs
 // (> 65535) are formatted as "<high>.<low>" ("3.3", "4.0").
-func (a ASN) FormatAsdot() string {
+func (value ASN) FormatAsdot() string {
 
-	if a <= maxASN16 {
-		return a.FormatAsplain()
+	if value <= maxASN16 {
+		return value.FormatAsplain()
 	}
 
-	hi := uint64(a >> 16)
-	lo := uint64(a & maxASN16)
+	hi := uint64(value >> 16)
+	lo := uint64(value & maxASN16)
 	return strconv.FormatUint(hi, 10) + "." + strconv.FormatUint(lo, 10)
 }
 
 // String implements [fmt.Stringer] using asplain notation.
-func (a ASN) String() string {
-	return a.FormatAsplain()
+func (value ASN) String() string {
+	return value.FormatAsplain()
 }
 
 // Is32Bit reports whether a requires 32-bit ASN encoding (a > 65535).
-func (a ASN) Is32Bit() bool {
-	return a > maxASN16
+func (value ASN) Is32Bit() bool {
+	return value > maxASN16
 }
 
 // IsTransition reports whether a is AS23456 (AS_TRANS, RFC 6793).
-func (a ASN) IsTransition() bool {
-	return a == TransitionASN
+func (value ASN) IsTransition() bool {
+	return value == TransitionASN
 }
 
 // IsDocumentation reports whether a falls in the RFC 5398 documentation
 // ranges (64496-64511 or 65536-65551).
-func (a ASN) IsDocumentation() bool {
-	return (a >= doc16Start && a <= doc16End) || (a >= doc32Start && a <= doc32End)
+func (value ASN) IsDocumentation() bool {
+	return (value >= doc16Start && value <= doc16End) || (value >= doc32Start && value <= doc32End)
 }
 
 // IsPrivate reports whether a falls in the RFC 6996 private-use ranges
 // (64512-65534 or 4200000000-4294967294).
-func (a ASN) IsPrivate() bool {
-	return (a >= priv16Start && a <= priv16End) || (a >= priv32Start && a <= priv32End)
+func (value ASN) IsPrivate() bool {
+	return (value >= priv16Start && value <= priv16End) || (value >= priv32Start && value <= priv32End)
 }
 
 // IsReserved reports whether a is reserved by RFC 7607 (0) or RFC 7300
 // (65535, 4294967295).
-func (a ASN) IsReserved() bool {
-	return a == 0 || a == reserved16 || a == reserved32
+func (value ASN) IsReserved() bool {
+	return value == 0 || value == reserved16 || value == reserved32
 }
 
 // IsSpecial reports whether a is reserved for documentation, private use, or
 // IANA reservation (excluding [TransitionASN], which is controlled separately).
-func (a ASN) IsSpecial() bool {
-	return a.IsDocumentation() || a.IsPrivate() || a.IsReserved()
+func (value ASN) IsSpecial() bool {
+	return value.IsDocumentation() || value.IsPrivate() || value.IsReserved()
 }
 
-func parseUint16Digits(s string) (uint16, error) {
+func parseUint16Digits(raw string) (uint16, error) {
 
-	if !isAllASCIIDigits(s) {
+	if !isAllASCIIDigits(raw) {
 		return 0, ErrInvalidASN
 	}
 
-	v, err := strconv.ParseUint(s, 10, 16)
+	v, err := strconv.ParseUint(raw, 10, 16)
 	if err != nil {
 		return 0, err
 	}
@@ -155,14 +155,14 @@ func parseUint16Digits(s string) (uint16, error) {
 	return uint16(v), nil
 }
 
-func isAllASCIIDigits(s string) bool {
+func isAllASCIIDigits(raw string) bool {
 
-	if s == "" {
+	if raw == "" {
 		return false
 	}
 
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
+	for i := range len(raw) {
+		if raw[i] < '0' || raw[i] > '9' {
 			return false
 		}
 	}

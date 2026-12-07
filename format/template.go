@@ -58,7 +58,7 @@ func NewTemplate(name, src string, maxOutputBytes int64) (*Template, error) {
 // Format implements [Interface], executing the compiled template against
 // [TemplateData] while enforcing the configured maximum output byte limit and
 // honoring ctx cancellation.
-func (f *Template) Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func (compiled *Template) Format(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -74,16 +74,16 @@ func (f *Template) Format(ctx context.Context, w io.Writer, res *Result, opts *O
 	}
 
 	data := buildTemplateData(res, &o)
-	lw := &writeLimit{
-		w:         w,
-		remaining: f.maxOutputBytes,
+	limited := &writeLimit{
+		w:         writer,
+		remaining: compiled.maxOutputBytes,
 		done:      ctx.Done(),
 		ctxErr:    ctx.Err,
 	}
 
-	if err := f.tmpl.Execute(lw, data); err != nil {
-		if lw.exceeded {
-			return fmt.Errorf("%w: limit %d bytes", ErrOutputLimitExceeded, f.maxOutputBytes)
+	if err := compiled.tmpl.Execute(limited, data); err != nil {
+		if limited.exceeded {
+			return fmt.Errorf("%w: limit %d bytes", ErrOutputLimitExceeded, compiled.maxOutputBytes)
 		}
 
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -123,18 +123,18 @@ func LoadTemplateFile(path string) (VendorSpec, error) {
 		return VendorSpec{}, fmt.Errorf("%w: %q must be a regular file", ErrInvalidTemplate, base)
 	}
 
-	f, err := os.Open(clean)
+	file, err := os.Open(clean)
 	if err != nil {
 		return VendorSpec{}, fmt.Errorf("%w: open %s: %w", ErrInvalidTemplate, base, err)
 	}
 
 	defer func() {
-		if closeErr := f.Close(); closeErr != nil {
+		if closeErr := file.Close(); closeErr != nil {
 			return
 		}
 	}()
 
-	raw, err := io.ReadAll(io.LimitReader(f, maxTemplateFileBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(file, maxTemplateFileBytes+1))
 	if err != nil {
 		return VendorSpec{}, fmt.Errorf("%w: read %s: %w", ErrInvalidTemplate, base, err)
 	}
@@ -143,7 +143,7 @@ func LoadTemplateFile(path string) (VendorSpec, error) {
 		return VendorSpec{}, fmt.Errorf("%w: %q exceeds %d byte source limit", ErrInvalidTemplate, base, maxTemplateFileBytes)
 	}
 
-	tf, err := NewTemplate(stem, string(raw), DefaultMaxTemplateOutputBytes)
+	tmpl, err := NewTemplate(stem, string(raw), DefaultMaxTemplateOutputBytes)
 	if err != nil {
 		return VendorSpec{}, err
 	}
@@ -165,7 +165,7 @@ func LoadTemplateFile(path string) (VendorSpec, error) {
 		SupportsRefine:      generationFlags(GenPrefixList, GenEACL, GenRouteFilterList),
 		SupportsZeroASPath:  true,
 		SupportsIPv6EACL:    true,
-		Formatter:           tf,
+		Formatter:           tmpl,
 	}, nil
 }
 
@@ -207,16 +207,16 @@ func LoadTemplateDir(dir string) ([]VendorSpec, error) {
 	return specs, nil
 }
 
-func buildTemplateData(res *Result, o *Options) TemplateData {
+func buildTemplateData(res *Result, options *Options) TemplateData {
 
 	data := TemplateData{
-		Name:       o.Name,
-		Generation: o.Generation,
-		IPv6:       o.IPv6,
-		MixedAF:    o.MixedAF,
-		ASNumber:   o.ASNumber,
-		ASWidth:    o.ASWidth,
-		Match:      o.Match,
+		Name:       options.Name,
+		Generation: options.Generation,
+		IPv6:       options.IPv6,
+		MixedAF:    options.MixedAF,
+		ASNumber:   options.ASNumber,
+		ASWidth:    options.ASWidth,
+		Match:      options.Match,
 	}
 
 	if res.V4 != nil {
@@ -234,12 +234,12 @@ func buildTemplateData(res *Result, o *Options) TemplateData {
 	}
 
 	switch {
-	case o.MixedAF:
+	case options.MixedAF:
 		data.Entries = make([]radix.Entry, 0, len(data.V4Entries)+len(data.V6Entries))
 		data.Entries = append(data.Entries, data.V4Entries...)
 		data.Entries = append(data.Entries, data.V6Entries...)
 
-	case o.IPv6:
+	case options.IPv6:
 		data.Entries = data.V6Entries
 
 	default:
@@ -293,14 +293,14 @@ func isValidTemplateStem(stem string) bool {
 	}
 
 	for i := range len(stem) {
-		c := stem[i]
-		isLower := c >= 'a' && c <= 'z'
-		isDigit := c >= '0' && c <= '9'
+		char := stem[i]
+		isLower := char >= 'a' && char <= 'z'
+		isDigit := char >= '0' && char <= '9'
 		if i == 0 && !isLower && !isDigit {
 			return false
 		}
 
-		if !isLower && !isDigit && c != '-' && c != '_' {
+		if !isLower && !isDigit && char != '-' && char != '_' {
 			return false
 		}
 	}

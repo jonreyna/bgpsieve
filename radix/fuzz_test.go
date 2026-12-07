@@ -31,19 +31,20 @@ func FuzzParsePrefix(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, input string, compatClamp bool) {
+
 		opts := ParseOptions{CompatClampMasklen: compatClamp}
-		p, err := ParsePrefix(input, opts)
+		prefix, err := ParsePrefix(input, opts)
 		if err != nil {
 			return
 		}
 
-		if !p.IsValid() || p != p.Masked() || p.Addr().Zone() != "" {
-			t.Fatalf("ParsePrefix(%q, %+v) returned non-canonical prefix %v", input, opts, p)
+		if !prefix.IsValid() || prefix != prefix.Masked() || prefix.Addr().Zone() != "" {
+			t.Fatalf("ParsePrefix(%q, %+v) returned non-canonical prefix %v", input, opts, prefix)
 		}
 
-		roundTrip, err := ParsePrefix(p.String(), opts)
-		if err != nil || roundTrip != p {
-			t.Fatalf("round-trip failed for %q -> %s: got (%s, %v)", input, p, roundTrip, err)
+		roundTrip, err := ParsePrefix(prefix.String(), opts)
+		if err != nil || roundTrip != prefix {
+			t.Fatalf("round-trip failed for %q -> %s: got (%s, %v)", input, prefix, roundTrip, err)
 		}
 	})
 }
@@ -70,6 +71,7 @@ func FuzzParsePrefixRange(f *testing.F) {
 	const maxExpanded = 4096
 
 	f.Fuzz(func(t *testing.T, input string, maxLen uint8) {
+
 		prefixes, err := ExpandRange(input, ParseOptions{}, maxLen, maxExpanded)
 		if err != nil {
 			return
@@ -79,13 +81,13 @@ func FuzzParsePrefixRange(f *testing.F) {
 			t.Fatalf("ExpandRange(%q) returned %d prefixes > cap %d", input, len(prefixes), maxExpanded)
 		}
 
-		for _, p := range prefixes {
-			if !p.IsValid() || p != p.Masked() {
-				t.Fatalf("ExpandRange(%q) emitted invalid/unmasked prefix %v", input, p)
+		for _, prefix := range prefixes {
+			if !prefix.IsValid() || prefix != prefix.Masked() {
+				t.Fatalf("ExpandRange(%q) emitted invalid/unmasked prefix %v", input, prefix)
 			}
 
-			if maxLen > 0 && uint8(p.Bits()) > maxLen {
-				t.Fatalf("ExpandRange(%q, maxLen=%d) emitted %s exceeding maxLen", input, maxLen, p)
+			if maxLen > 0 && uint8(prefix.Bits()) > maxLen {
+				t.Fatalf("ExpandRange(%q, maxLen=%d) emitted %s exceeding maxLen", input, maxLen, prefix)
 			}
 		}
 	})
@@ -107,6 +109,7 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 	f.Add(true, []byte{0x00, 0x02, 0x00, 0x03, 0x40, 0x03, 0x80, 0x03, 0xc0, 0x03})
 
 	f.Fuzz(func(t *testing.T, ipv6 bool, data []byte) {
+
 		if len(data) < 2 {
 			return
 		}
@@ -121,21 +124,21 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 			offset := (data[i] & 0x3F) << 2
 			depth := int(data[i+1] % 7) // 0..6 bits below base prefix
 
-			var p netip.Prefix
+			var prefix netip.Prefix
 			if !ipv6 {
 				var b [4]byte
 				binary.BigEndian.PutUint32(b[:], (10<<24)|uint32(offset)<<8)
-				p = netip.PrefixFrom(netip.AddrFrom4(b), 16+depth).Masked()
+				prefix = netip.PrefixFrom(netip.AddrFrom4(b), 16+depth).Masked()
 			} else {
 				var b [16]byte
 				b[0] = 0x20
 				b[1] = 0x01
 				b[4] = offset
-				p = netip.PrefixFrom(netip.AddrFrom16(b), 32+depth).Masked()
+				prefix = netip.PrefixFrom(netip.AddrFrom16(b), 32+depth).Masked()
 			}
 
-			origSet[p] = struct{}{}
-			tree.Insert(p)
+			origSet[prefix] = struct{}{}
+			tree.Insert(prefix)
 		}
 
 		if len(origSet) == 0 {
@@ -152,6 +155,7 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 		}
 
 		matchesAgg := func(q netip.Prefix) bool {
+
 			for _, e := range aggEntries {
 				if e.Matches(q) {
 					return true
@@ -173,23 +177,23 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 			step := uint32(1) << (6 - depth)
 			for idx := range count {
 				off := uint8(uint32(idx) * step << 2)
-				var q netip.Prefix
+				var query netip.Prefix
 				if !ipv6 {
 					var b [4]byte
 					binary.BigEndian.PutUint32(b[:], (10<<24)|uint32(off)<<8)
-					q = netip.PrefixFrom(netip.AddrFrom4(b), bitsLen).Masked()
+					query = netip.PrefixFrom(netip.AddrFrom4(b), bitsLen).Masked()
 				} else {
 					var b [16]byte
 					b[0] = 0x20
 					b[1] = 0x01
 					b[4] = off
-					q = netip.PrefixFrom(netip.AddrFrom16(b), bitsLen).Masked()
+					query = netip.PrefixFrom(netip.AddrFrom16(b), bitsLen).Masked()
 				}
 
-				_, want := origSet[q]
-				if got := matchesAgg(q); got != want {
+				_, want := origSet[query]
+				if got := matchesAgg(query); got != want {
 					t.Fatalf("Aggregate equivalence violated for ipv6=%v probe=%s: got=%v want=%v; orig=%v; entries=%v",
-						ipv6, q, got, want, origSet, aggEntries)
+						ipv6, query, got, want, origSet, aggEntries)
 				}
 			}
 		}
@@ -219,14 +223,14 @@ func FuzzRadixAggregationInvariants(f *testing.F) {
 			}
 		}
 
-		for i, a := range hyperEntries {
-			for j, b := range hyperEntries {
+		for i, first := range hyperEntries {
+			for j, second := range hyperEntries {
 				if i == j {
 					continue
 				}
 
-				if b.Prefix.Bits() >= a.Prefix.Bits() && a.Prefix.Contains(b.Prefix.Addr()) {
-					t.Fatalf("HyperAggregate emitted redundant covered prefix %s under %s", b.Prefix, a.Prefix)
+				if second.Prefix.Bits() >= first.Prefix.Bits() && first.Prefix.Contains(second.Prefix.Addr()) {
+					t.Fatalf("HyperAggregate emitted redundant covered prefix %s under %s", second.Prefix, first.Prefix)
 				}
 			}
 		}

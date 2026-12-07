@@ -26,9 +26,9 @@ func NewOriginIndex() *OriginIndex {
 }
 
 // AddOrigin records origin as an originating ASN for p with optional source tag.
-func (idx *OriginIndex) AddOrigin(p netip.Prefix, origin asn.ASN, source string) {
+func (idx *OriginIndex) AddOrigin(prefix netip.Prefix, origin asn.ASN, source string) {
 
-	if idx == nil || !p.IsValid() || origin == 0 {
+	if idx == nil || !prefix.IsValid() || origin == 0 {
 		return
 	}
 
@@ -36,21 +36,21 @@ func (idx *OriginIndex) AddOrigin(p netip.Prefix, origin asn.ASN, source string)
 		idx.entries = make(map[netip.Prefix]OriginInfo)
 	}
 
-	p = p.Masked()
-	info := idx.entries[p]
+	prefix = prefix.Masked()
+	info := idx.entries[prefix]
 	info.ASNs = insertSortedASN(info.ASNs, origin)
 	if source != "" {
 		info.Sources = insertSortedString(info.Sources, source)
 	}
 
-	idx.entries[p] = info
+	idx.entries[prefix] = info
 }
 
 // MarkUnknown records that p was seen without a known origin ASN (such as a
 // static prefix, route-set member, or IRRd !a reply).
-func (idx *OriginIndex) MarkUnknown(p netip.Prefix, source string) {
+func (idx *OriginIndex) MarkUnknown(prefix netip.Prefix, source string) {
 
-	if idx == nil || !p.IsValid() {
+	if idx == nil || !prefix.IsValid() {
 		return
 	}
 
@@ -58,22 +58,22 @@ func (idx *OriginIndex) MarkUnknown(p netip.Prefix, source string) {
 		idx.entries = make(map[netip.Prefix]OriginInfo)
 	}
 
-	p = p.Masked()
-	info := idx.entries[p]
+	prefix = prefix.Masked()
+	info := idx.entries[prefix]
 	info.Unknown = true
 	if source != "" {
 		info.Sources = insertSortedString(info.Sources, source)
 	}
 
-	idx.entries[p] = info
+	idx.entries[prefix] = info
 }
 
 // SetResolvedOrigins records resolved origin ASNs for a previously
 // origin-unknown prefix (for example, via IRRd !r<prefix>,o) and clears its
 // Unknown flag when at least one valid origin is provided.
-func (idx *OriginIndex) SetResolvedOrigins(p netip.Prefix, origins []asn.ASN, source string) {
+func (idx *OriginIndex) SetResolvedOrigins(prefix netip.Prefix, origins []asn.ASN, source string) {
 
-	if idx == nil || !p.IsValid() || len(origins) == 0 {
+	if idx == nil || !prefix.IsValid() || len(origins) == 0 {
 		return
 	}
 
@@ -81,8 +81,8 @@ func (idx *OriginIndex) SetResolvedOrigins(p netip.Prefix, origins []asn.ASN, so
 		idx.entries = make(map[netip.Prefix]OriginInfo)
 	}
 
-	p = p.Masked()
-	info := idx.entries[p]
+	prefix = prefix.Masked()
+	info := idx.entries[prefix]
 	added := false
 	for _, o := range origins {
 		if o == 0 {
@@ -102,17 +102,17 @@ func (idx *OriginIndex) SetResolvedOrigins(p netip.Prefix, origins []asn.ASN, so
 		info.Sources = insertSortedString(info.Sources, source)
 	}
 
-	idx.entries[p] = info
+	idx.entries[prefix] = info
 }
 
 // Lookup returns a cloned [OriginInfo] for p and reports whether p is present.
-func (idx *OriginIndex) Lookup(p netip.Prefix) (OriginInfo, bool) {
+func (idx *OriginIndex) Lookup(prefix netip.Prefix) (OriginInfo, bool) {
 
-	if idx == nil || len(idx.entries) == 0 || !p.IsValid() {
+	if idx == nil || len(idx.entries) == 0 || !prefix.IsValid() {
 		return OriginInfo{}, false
 	}
 
-	info, ok := idx.entries[p.Masked()]
+	info, ok := idx.entries[prefix.Masked()]
 	if !ok {
 		return OriginInfo{}, false
 	}
@@ -121,16 +121,18 @@ func (idx *OriginIndex) Lookup(p netip.Prefix) (OriginInfo, bool) {
 }
 
 // Delete removes p from the index.
-func (idx *OriginIndex) Delete(p netip.Prefix) {
-	if idx == nil || len(idx.entries) == 0 || !p.IsValid() {
+func (idx *OriginIndex) Delete(prefix netip.Prefix) {
+
+	if idx == nil || len(idx.entries) == 0 || !prefix.IsValid() {
 		return
 	}
 
-	delete(idx.entries, p.Masked())
+	delete(idx.entries, prefix.Masked())
 }
 
 // Len returns the number of prefixes indexed.
 func (idx *OriginIndex) Len() int {
+
 	if idx == nil {
 		return 0
 	}
@@ -161,6 +163,7 @@ func (idx *OriginIndex) Clone() *OriginIndex {
 func (idx *OriginIndex) All() iter.Seq2[netip.Prefix, OriginInfo] {
 
 	return func(yield func(netip.Prefix, OriginInfo) bool) {
+
 		if idx == nil || len(idx.entries) == 0 {
 			return
 		}
@@ -179,21 +182,21 @@ func (idx *OriginIndex) All() iter.Seq2[netip.Prefix, OriginInfo] {
 	}
 }
 
-func comparePrefix(a, b netip.Prefix) int {
+func comparePrefix(first, second netip.Prefix) int {
 
-	if a.Addr().Is6() != b.Addr().Is6() {
-		if !a.Addr().Is6() {
+	if first.Addr().Is6() != second.Addr().Is6() {
+		if !first.Addr().Is6() {
 			return -1
 		}
 
 		return 1
 	}
 
-	if c := a.Addr().Compare(b.Addr()); c != 0 {
+	if c := first.Addr().Compare(second.Addr()); c != 0 {
 		return c
 	}
 
-	return cmp.Compare(a.Bits(), b.Bits())
+	return cmp.Compare(first.Bits(), second.Bits())
 }
 
 func insertSortedASN(slice []asn.ASN, val asn.ASN) []asn.ASN {

@@ -24,7 +24,7 @@ func nokiaSRLSpec() VendorSpec {
 	}
 }
 
-func formatNokiaSRL(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatNokiaSRL(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -34,82 +34,84 @@ func formatNokiaSRL(ctx context.Context, w io.Writer, res *Result, opts *Options
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeNokiaSRLPrefixSet(ew, res, &o)
+		writeNokiaSRLPrefixSet(writeBuf, res, &options)
 
 	case GenEACL:
-		writeNokiaSRLACLFilter(ew, res, &o)
+		writeNokiaSRLACLFilter(writeBuf, res, &options)
 
 	case GenRouteFilterList, GenASPath, GenOASPath, GenASSet, GenASList:
-		return fmt.Errorf("%w: Nokia SR Linux does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Nokia SR Linux does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Nokia SR Linux does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Nokia SR Linux does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeNokiaSRLPrefixSet(ew *writeState, res *Result, o *Options) {
+func writeNokiaSRLPrefixSet(writer *writeState, res *Result, options *Options) {
 
-	ew.writeString("/routing-policy\n")
-	if !o.NoDelete {
-		ew.printf("delete prefix-set \"%s\"\n", o.Name)
+	writer.writeString("/routing-policy\n")
+	if !options.NoDelete {
+		writer.printf("delete prefix-set \"%s\"\n", options.Name)
 	}
-	ew.printf("prefix-set \"%s\" {\n", o.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	writer.printf("prefix-set \"%s\" {\n", options.Name)
+
+	tree := res.primaryTree(options.IPv6)
 	if !isTreeEmpty(tree) {
 		for e := range tree.Entries() {
-			writeNokiaSRLPrefixEntry(ew, e)
+			writeNokiaSRLPrefixEntry(writer, e)
 		}
 	}
 
-	ew.writeString("}\n")
+	writer.writeString("}\n")
 }
 
-func writeNokiaSRLPrefixEntry(ew *writeState, e radix.Entry) {
+func writeNokiaSRLPrefixEntry(writer *writeState, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("    prefix %s mask-length-range exact { }\n", e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("    prefix %s mask-length-range exact { }\n", entry.Prefix)
 		return
 	}
 
-	low := max(int(e.AggregateLow), e.Prefix.Bits())
-	ew.printf("    prefix %s mask-length-range %d..%d { }\n", e.Prefix, low, e.AggregateHi)
+	low := max(int(entry.AggregateLow), entry.Prefix.Bits())
+	writer.printf("    prefix %s mask-length-range %d..%d { }\n", entry.Prefix, low, entry.AggregateHi)
 }
 
-func writeNokiaSRLACLFilter(ew *writeState, res *Result, o *Options) {
+func writeNokiaSRLACLFilter(writer *writeState, res *Result, options *Options) {
 
 	afChar := '4'
-	if o.IPv6 {
+	if options.IPv6 {
 		afChar = '6'
 	}
 
-	ew.writeString("/acl \n")
-	if !o.NoDelete {
-		ew.printf("delete ipv%c-filter \"%s\"\n", afChar, o.Name)
+	writer.writeString("/acl \n")
+	if !options.NoDelete {
+		writer.printf("delete ipv%c-filter \"%s\"\n", afChar, options.Name)
 	}
-	ew.printf("ipv%c-filter \"%s\" {\n", afChar, o.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	writer.printf("ipv%c-filter \"%s\" {\n", afChar, options.Name)
+
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
-		ew.printf("# generated ipv%c-filter '%s' is empty\n", afChar, o.Name)
+		writer.printf("# generated ipv%c-filter '%s' is empty\n", afChar, options.Name)
 	} else {
 		seq := 10
 		for e := range tree.Entries() {
-			ew.printf(" entry %d {\n  action { accept { } }\n  match { source-ip { prefix %s } } }\n", seq, e.Prefix)
+			writer.printf(" entry %d {\n  action { accept { } }\n  match { source-ip { prefix %s } } }\n", seq, e.Prefix)
 			seq += 10
 		}
 	}
 
-	ew.writeString("}\n")
+	writer.writeString("}\n")
 }

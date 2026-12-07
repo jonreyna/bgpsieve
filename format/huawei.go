@@ -34,7 +34,7 @@ func huaweiSpec() VendorSpec {
 	}
 }
 
-func formatHuawei(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatHuawei(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -44,164 +44,164 @@ func formatHuawei(ctx context.Context, w io.Writer, res *Result, opts *Options) 
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeHuaweiPrefixList(ew, res, &o)
+		writeHuaweiPrefixList(writeBuf, res, &options)
 
 	case GenASPath:
-		writeHuaweiASPath(ew, res, &o)
+		writeHuaweiASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeHuaweiOASPath(ew, res, &o)
+		writeHuaweiOASPath(writeBuf, res, &options)
 
 	case GenEACL, GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Huawei does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Huawei does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Huawei does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Huawei does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeHuaweiPrefixList(ew *writeState, res *Result, o *Options) {
+func writeHuaweiPrefixList(writer *writeState, res *Result, options *Options) {
 
 	afProto := "ip"
 	emptyPrefix := "0.0.0.0/0"
-	if o.IPv6 {
+	if options.IPv6 {
 		afProto = "ipv6"
 		emptyPrefix = "::/0"
 	}
 
-	if !o.NoDelete {
-		ew.printf("undo ip %s-prefix %s\n", afProto, o.Name)
+	if !options.NoDelete {
+		writer.printf("undo ip %s-prefix %s\n", afProto, options.Name)
 	}
 
-	tree := res.primaryTree(o.IPv6)
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
-		ew.printf("ip %s-prefix %s deny %s\n", afProto, o.Name, emptyPrefix)
+		writer.printf("ip %s-prefix %s deny %s\n", afProto, options.Name, emptyPrefix)
 		return
 	}
 
-	for e := range tree.Entries() {
+	for entry := range tree.Entries() {
 		entryAF := "ip"
-		if e.Prefix.Addr().Is6() {
+		if entry.Prefix.Addr().Is6() {
 			entryAF = "ipv6"
 		}
 
-		writeHuaweiPrefixEntry(ew, entryAF, o.Name, e)
+		writeHuaweiPrefixEntry(writer, entryAF, options.Name, entry)
 	}
 }
 
-func writeHuaweiPrefixEntry(ew *writeState, afProto, name string, e radix.Entry) {
+func writeHuaweiPrefixEntry(writer *writeState, afProto, name string, entry radix.Entry) {
 
-	if !e.IsAggregate {
-		ew.printf("ip %s-prefix %s permit %s %d\n", afProto, name, e.Prefix.Addr(), e.Prefix.Bits())
+	if !entry.IsAggregate {
+		writer.printf("ip %s-prefix %s permit %s %d\n", afProto, name, entry.Prefix.Addr(), entry.Prefix.Bits())
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("ip %s-prefix %s permit %s %d greater-equal %d less-equal %d\n",
-			afProto, name, e.Prefix.Addr(), e.Prefix.Bits(), e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("ip %s-prefix %s permit %s %d greater-equal %d less-equal %d\n",
+			afProto, name, entry.Prefix.Addr(), entry.Prefix.Bits(), entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("ip %s-prefix %s permit %s %d less-equal %d\n",
-		afProto, name, e.Prefix.Addr(), e.Prefix.Bits(), e.AggregateHi)
+	writer.printf("ip %s-prefix %s permit %s %d less-equal %d\n",
+		afProto, name, entry.Prefix.Addr(), entry.Prefix.Bits(), entry.AggregateHi)
 }
 
-func writeHuaweiASPath(ew *writeState, res *Result, o *Options) {
+func writeHuaweiASPath(writer *writeState, res *Result, options *Options) {
 
-	if !o.NoDelete {
-		ew.printf("undo ip as-path-filter %s\n", o.Name)
+	if !options.NoDelete {
+		writer.printf("undo ip as-path-filter %s\n", options.Name)
 	}
 
-	width := effectiveASWidth(o, huaweiDefaultASPathWidth)
+	width := effectiveASWidth(options, huaweiDefaultASPathWidth)
 	empty := true
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("ip as-path-filter %s permit ^%d(_%d)*$\n", o.Name, o.ASNumber, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("ip as-path-filter %s permit ^%d(_%d)*$\n", options.Name, options.ASNumber, options.ASNumber)
 		empty = false
 	}
 
-	linePrefix := fmt.Sprintf("ip as-path-filter %s permit ^.*_(", o.Name)
-	if o.ASNumber != 0 {
-		linePrefix = fmt.Sprintf("ip as-path-filter %s permit ^%d(_[0-9]+)*_(", o.Name, o.ASNumber)
+	linePrefix := fmt.Sprintf("ip as-path-filter %s permit ^.*_(", options.Name)
+	if options.ASNumber != 0 {
+		linePrefix = fmt.Sprintf("ip as-path-filter %s permit ^%d(_[0-9]+)*_(", options.Name, options.ASNumber)
 	}
 
-	nc := 0
-	for a := range res.ASNs.All() {
-		if o.ASNumber != 0 && a == o.ASNumber {
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if options.ASNumber != 0 && first == options.ASNumber {
 			continue
 		}
 
 		empty = false
-		writeHuaweiASPathToken(ew, linePrefix, uint64(a), &nc, width)
+		writeHuaweiASPathToken(writer, linePrefix, uint64(first), &lineCount, width)
 	}
 
-	if nc > 0 {
-		ew.writeString(")$\n")
+	if lineCount > 0 {
+		writer.writeString(")$\n")
 	}
 
 	if empty {
-		ew.printf("ip as-path-filter %s deny .*\n", o.Name)
+		writer.printf("ip as-path-filter %s deny .*\n", options.Name)
 	}
 }
 
-func writeHuaweiOASPath(ew *writeState, res *Result, o *Options) {
+func writeHuaweiOASPath(writer *writeState, res *Result, options *Options) {
 
-	if !o.NoDelete {
-		ew.printf("undo ip as-path-filter %s\n", o.Name)
+	if !options.NoDelete {
+		writer.printf("undo ip as-path-filter %s\n", options.Name)
 	}
 
-	width := effectiveASWidth(o, huaweiDefaultOASPathWidth)
+	width := effectiveASWidth(options, huaweiDefaultOASPathWidth)
 	empty := true
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("ip as-path-filter %s permit (_%d)*$\n", o.Name, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("ip as-path-filter %s permit (_%d)*$\n", options.Name, options.ASNumber)
 		empty = false
 	}
 
-	linePrefix := fmt.Sprintf("ip as-path-filter %s permit ^(_[0-9]+)*_(", o.Name)
-	nc := 0
-	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+	linePrefix := fmt.Sprintf("ip as-path-filter %s permit ^(_[0-9]+)*_(", options.Name)
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if first == options.ASNumber {
 			continue
 		}
 
 		empty = false
-		writeHuaweiASPathToken(ew, linePrefix, uint64(a), &nc, width)
+		writeHuaweiASPathToken(writer, linePrefix, uint64(first), &lineCount, width)
 	}
 
-	if nc > 0 {
-		ew.writeString(")$\n")
+	if lineCount > 0 {
+		writer.writeString(")$\n")
 	}
 
 	if empty {
-		ew.printf("ip as-path-filter %s deny .*\n", o.Name)
+		writer.printf("ip as-path-filter %s deny .*\n", options.Name)
 	}
 }
 
-func writeHuaweiASPathToken(ew *writeState, linePrefix string, a uint64, nc *int, width int) {
+func writeHuaweiASPathToken(writer *writeState, linePrefix string, asnNumber uint64, lineCount *int, width int) {
 
-	if *nc == 0 {
-		ew.writeString(linePrefix)
-		ew.writeUint(a)
+	if *lineCount == 0 {
+		writer.writeString(linePrefix)
+		writer.writeUint(asnNumber)
 	} else {
-		ew.writeByte('|')
-		ew.writeUint(a)
+		writer.writeByte('|')
+		writer.writeUint(asnNumber)
 	}
 
-	*nc++
-	if width > 0 && *nc == width {
-		ew.writeString(")$\n")
-		*nc = 0
+	*lineCount++
+	if width > 0 && *lineCount == width {
+		writer.writeString(")$\n")
+		*lineCount = 0
 	}
 }

@@ -16,16 +16,16 @@ import (
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
-func loadStaticRPKITable(ctx context.Context, rc *rpkiCLIConfig) (*rpki.Table, error) {
+func loadStaticRPKITable(ctx context.Context, record *rpkiCLIConfig) (*rpki.Table, error) {
 
-	if rc == nil || rc.vrpsSource == "" {
+	if record == nil || record.vrpsSource == "" {
 		return nil, errors.New("rpki: VRP source path or URL is required")
 	}
 
 	opts := &rpki.LoadOptions{
-		MaxAge:   rc.maxAge,
-		MaxBytes: rc.maxBytes,
-		Source:   rc.vrpsSource,
+		MaxAge:   record.maxAge,
+		MaxBytes: record.maxBytes,
+		Source:   record.vrpsSource,
 	}
 
 	var (
@@ -33,17 +33,17 @@ func loadStaticRPKITable(ctx context.Context, rc *rpkiCLIConfig) (*rpki.Table, e
 		err error
 	)
 
-	if isHTTPURL(rc.vrpsSource) {
-		tbl, err = loadVRPsFromURL(ctx, rc.vrpsSource, opts)
+	if isHTTPURL(record.vrpsSource) {
+		tbl, err = loadVRPsFromURL(ctx, record.vrpsSource, opts)
 	} else {
-		tbl, err = rpki.LoadFile(ctx, rc.vrpsSource, opts)
+		tbl, err = rpki.LoadFile(ctx, record.vrpsSource, opts)
 	}
 
 	if err != nil {
 		return nil, err
 	}
 
-	return applyOptionalSLURM(ctx, tbl, rc)
+	return applyOptionalSLURM(ctx, tbl, record)
 }
 
 func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
@@ -83,13 +83,13 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 	return rpki.LoadJSON(resp.Body, opts)
 }
 
-func applyOptionalSLURM(ctx context.Context, tbl *rpki.Table, rc *rpkiCLIConfig) (*rpki.Table, error) {
+func applyOptionalSLURM(ctx context.Context, tbl *rpki.Table, record *rpkiCLIConfig) (*rpki.Table, error) {
 
-	if rc.slurmPath == "" {
+	if record.slurmPath == "" {
 		return tbl, nil
 	}
 
-	s, err := rpki.LoadSLURMFile(ctx, rc.slurmPath, rc.maxBytes)
+	s, err := rpki.LoadSLURMFile(ctx, record.slurmPath, record.maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -106,26 +106,27 @@ func newIRRdRPKIGenerator(
 	exp bgpsieve.Expander,
 	xform bgpsieve.Transformer,
 	rend bgpsieve.Renderer,
-	q irrd.Querier,
-	rc *rpkiCLIConfig,
+	querier irrd.Querier,
+	record *rpkiCLIConfig,
 	stderr io.Writer,
 ) bgpsieve.Generator {
 
-	return bgpsieve.GeneratorFunc(func(ctx context.Context, req *bgpsieve.Request, w io.Writer) (*bgpsieve.Result, error) {
+	return bgpsieve.GeneratorFunc(func(ctx context.Context, req *bgpsieve.Request, writer io.Writer) (*bgpsieve.Result, error) {
+
 		raw, err := exp.Expand(ctx, req.ExpandRequest())
 		if err != nil {
 			return nil, err
 		}
 
 		prefixes := collectRawPrefixes(raw)
-		tbl, err := rpki.LoadFromIRRd(ctx, q, req.Backend, req.Addr, prefixes)
+		tbl, err := rpki.LoadFromIRRd(ctx, querier, req.Backend, req.Addr, prefixes)
 		if err != nil {
 			return nil, err
 		}
 
 		warnMalformedVRPs(stderr, tbl)
 
-		tbl, err = applyOptionalSLURM(ctx, tbl, rc)
+		tbl, err = applyOptionalSLURM(ctx, tbl, record)
 		if err != nil {
 			return nil, err
 		}
@@ -147,7 +148,7 @@ func newIRRdRPKIGenerator(
 			vendor = bgpsieve.VendorCisco
 		}
 
-		if err := rend.Render(ctx, w, res, vendor, reqCopy.FormatOptions()); err != nil {
+		if err := rend.Render(ctx, writer, res, vendor, reqCopy.FormatOptions()); err != nil {
 			return nil, err
 		}
 

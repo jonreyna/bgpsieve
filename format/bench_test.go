@@ -38,15 +38,16 @@ func BenchmarkFormatVendors10kPrefixes(b *testing.B) {
 		format.VendorFormat,
 	}
 
-	for _, v := range vendors {
-		spec, _ := reg.Lookup(v)
+	for _, value := range vendors {
+		spec, _ := reg.Lookup(value)
 		opts := &format.Options{
 			Generation:   format.GenPrefixList,
 			Name:         "BENCH",
 			CustomFormat: "%n/%l\n",
 		}
 
-		b.Run(string(v), func(b *testing.B) {
+		b.Run(string(value), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
 				if err := spec.Formatter.Format(context.Background(), io.Discard, res, opts); err != nil {

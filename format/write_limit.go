@@ -12,20 +12,20 @@ type writeLimit struct {
 	ctxErr    func() error
 }
 
-func (l *writeLimit) Write(p []byte) (int, error) {
+func (limit *writeLimit) Write(data []byte) (int, error) {
 
 	select {
-	case <-l.done:
-		return 0, l.ctxErr()
+	case <-limit.done:
+		return 0, limit.ctxErr()
 	default:
 	}
 
-	if int64(len(p)) > l.remaining {
-		l.exceeded = true
+	if int64(len(data)) > limit.remaining {
+		limit.exceeded = true
 		return 0, ErrOutputLimitExceeded
 	}
 
-	n, err := l.w.Write(p)
-	l.remaining -= int64(n)
+	n, err := limit.w.Write(data)
+	limit.remaining -= int64(n)
 	return n, err
 }

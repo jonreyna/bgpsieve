@@ -151,19 +151,20 @@ func runBgpq4DiffMatrix(t *testing.T, cBin, goBgpq4Bin string, srv *irrdtest.Ser
 
 	t.Helper()
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			args := tc.args
-			if tc.useServer {
+			args := test.args
+			if test.useServer {
 				args = append([]string{"-h", srv.Addr()}, args...)
 			}
 
-			cOut, cErr, cCode := runCLI(t, cBin, args, tc.env)
-			goOut, goErr, goCode := runCLI(t, goBgpq4Bin, args, tc.env)
+			cOut, cErr, cCode := runCLI(t, cBin, args, test.env)
+			goOut, goErr, goCode := runCLI(t, goBgpq4Bin, args, test.env)
 
-			if tc.expectFail {
+			if test.expectFail {
 				if cCode == 0 || goCode == 0 {
 					t.Fatalf("expected non-zero exit from both bgpq4 and bgpsieve: cCode=%d goCode=%d\ncErr=%q\ngoErr=%q",
 						cCode, goCode, cErr, goErr)
@@ -180,7 +181,7 @@ func runBgpq4DiffMatrix(t *testing.T, cBin, goBgpq4Bin string, srv *irrdtest.Ser
 				t.Fatalf("Go bgpsieve (bgpq4 mode) failed (code %d): %s", goCode, goErr)
 			}
 
-			if tc.jsonEqual {
+			if test.jsonEqual {
 				assertJSONSemanticallyEqual(t, cOut, goOut)
 				return
 			}
@@ -207,6 +208,7 @@ func TestBgpq4OracleDifferentialSuite(t *testing.T) {
 	})
 
 	t.Run("legacy_irrd_no_aquery_no_exclude", func(t *testing.T) {
+
 		t.Parallel()
 		srv := setupOracleServer(t)
 		srv.SetFaults(irrdtest.FaultConfig{DisableAQuery: true, DisableEQuery: true})
@@ -250,6 +252,7 @@ func TestBgpq4v112Oracle(t *testing.T) {
 
 	// Documented 1.12 -> 1.17 fixes: verify bgpsieve matches 1.17 behavior.
 	t.Run("v112_vs_v117_documented_fixes", func(t *testing.T) {
+
 		t.Parallel()
 
 		// 1. Arista -e indent: 1.17 uses 3 spaces ("   seq 1"), 1.12 used 4 spaces.

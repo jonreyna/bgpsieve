@@ -121,16 +121,17 @@ func TestSecurityInputValidationHardening(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(tc.body))
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(test.body))
 			rec := httptest.NewRecorder()
 			stack.handler.ServeHTTP(rec, req)
 
-			if rec.Code != tc.wantCode {
-				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.wantCode, rec.Body.String())
+			if rec.Code != test.wantCode {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, test.wantCode, rec.Body.String())
 			}
 
 			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
@@ -145,6 +146,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 	t.Parallel()
 
 	t.Run("ipv6_bucketed_by_slash64", func(t *testing.T) {
+
 		t.Parallel()
 
 		lim := httpapi.NewIPRateLimit(2, 1, 100)
@@ -166,6 +168,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 	})
 
 	t.Run("std_denial_does_not_leak_nocache_token", func(t *testing.T) {
+
 		t.Parallel()
 
 		lim := httpapi.NewIPRateLimit(1, 1, 10)
@@ -210,9 +213,10 @@ func TestPerIPLimiterHardening(t *testing.T) {
 	})
 
 	t.Run("batch_charges_per_item_tokens", func(t *testing.T) {
+
 		t.Parallel()
 
-		st := newTestStack(t, func(c *config.Config) {
+		state := newTestStack(t, func(c *config.Config) {
 			c.Limits.RateLimitRPMPerIP = 2
 			c.Limits.MaxBatchUnauth = 5
 		})
@@ -222,7 +226,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate/batch", strings.NewReader(body))
 		req.RemoteAddr = "198.51.100.99:5555"
 		rec := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec, req)
+		state.handler.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("status = %d, want 429; body=%s", rec.Code, rec.Body.String())
@@ -230,9 +234,10 @@ func TestPerIPLimiterHardening(t *testing.T) {
 	})
 
 	t.Run("admin_endpoint_rate_limited", func(t *testing.T) {
+
 		t.Parallel()
 
-		st := newTestStack(t, func(c *config.Config) {
+		status := newTestStack(t, func(c *config.Config) {
 			c.Security.AdminToken = "secret-admin"
 			c.Limits.RateLimitRPMPerIP = 1
 		})
@@ -240,7 +245,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 		req1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody)
 		req1.RemoteAddr = "198.51.100.88:1234"
 		rec1 := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec1, req1)
+		status.handler.ServeHTTP(rec1, req1)
 		if rec1.Code != http.StatusUnauthorized {
 			t.Fatalf("first unauth status = %d, want 401", rec1.Code)
 		}
@@ -248,7 +253,7 @@ func TestPerIPLimiterHardening(t *testing.T) {
 		req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody)
 		req2.RemoteAddr = "198.51.100.88:1234"
 		rec2 := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec2, req2)
+		status.handler.ServeHTTP(rec2, req2)
 		if rec2.Code != http.StatusTooManyRequests {
 			t.Fatalf("second unauth status = %d, want 429", rec2.Code)
 		}
@@ -286,34 +291,35 @@ func TestCacheKeyAndMemoryCacheByteBudget(t *testing.T) {
 	}
 
 	// Verify MemoryCache enforces byte budget and skips entries exceeding maxBytes/2.
-	mc := httpapi.NewMemoryCache(100, 10*time.Minute, 20*time.Minute)
-	mc.SetMaxBytes(2048)
+	cache := httpapi.NewMemoryCache(100, 10*time.Minute, 20*time.Minute)
+	cache.SetMaxBytes(2048)
 
 	makeEntry := func(n int) *httpapi.CachedExpansion {
-		tr := radix.NewTree(false)
+
+		tree := radix.NewTree(false)
 		for i := range n {
-			tr.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i % 256)}), 32))
+			tree.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i % 256)}), 32))
 		}
 
 		return &httpapi.CachedExpansion{
-			Raw:        &bgpsieve.RawResult{V4: tr, ASNs: asn.NewSet()},
+			Raw:        &bgpsieve.RawResult{V4: tree, ASNs: asn.NewSet()},
 			ExpiresAt:  time.Now().Add(10 * time.Minute),
 			StaleUntil: time.Now().Add(20 * time.Minute),
 		}
 	}
 
 	// Oversized entry (>1024 bytes) is skipped.
-	mc.Set(context.Background(), "huge", makeEntry(30))
-	if mc.Stats().Entries != 0 {
-		t.Fatalf("oversized entry should be skipped, got entries=%d", mc.Stats().Entries)
+	cache.Set(context.Background(), "huge", makeEntry(30))
+	if cache.Stats().Entries != 0 {
+		t.Fatalf("oversized entry should be skipped, got entries=%d", cache.Stats().Entries)
 	}
 
 	// Multiple medium entries (~576 bytes each) trigger byte-budget LRU eviction.
-	mc.Set(context.Background(), "k1", makeEntry(5))
-	mc.Set(context.Background(), "k2", makeEntry(5))
-	mc.Set(context.Background(), "k3", makeEntry(5))
-	mc.Set(context.Background(), "k4", makeEntry(5))
-	if mc.Stats().Evictions == 0 {
+	cache.Set(context.Background(), "k1", makeEntry(5))
+	cache.Set(context.Background(), "k2", makeEntry(5))
+	cache.Set(context.Background(), "k3", makeEntry(5))
+	cache.Set(context.Background(), "k4", makeEntry(5))
+	if cache.Stats().Evictions == 0 {
 		t.Fatal("expected byte-budget LRU evictions")
 	}
 }
@@ -323,6 +329,7 @@ func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 	t.Parallel()
 
 	t.Run("precanceled_context_never_calls_upstream", func(t *testing.T) {
+
 		t.Parallel()
 
 		var calls atomic.Int32
@@ -350,6 +357,7 @@ func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 	})
 
 	t.Run("stale_fallback_does_not_swallow_deterministic_errors", func(t *testing.T) {
+
 		t.Parallel()
 
 		now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
@@ -367,6 +375,7 @@ func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 			StaleTTL: 60 * time.Minute,
 			Now:      clock,
 		})(bgpsieve.ExpanderFunc(func(_ context.Context, _ *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 			if failErr != nil {
 				return nil, failErr
 			}
@@ -402,7 +411,7 @@ func TestVaryHeadersAndCircuitBreakerExemptsInvalidSource(t *testing.T) {
 
 	// Verify circuit breaker does NOT open after repeated client ErrInvalidSource errors.
 	var tripped atomic.Int32
-	q := irrd.QuerierMiddlewarePolite(irrd.PoliteConfig{
+	query := irrd.QuerierMiddlewarePolite(irrd.PoliteConfig{
 		FailureThreshold: 2,
 		OpenDuration:     time.Minute,
 		MaxConcurrent:    4,
@@ -416,7 +425,7 @@ func TestVaryHeadersAndCircuitBreakerExemptsInvalidSource(t *testing.T) {
 	}))
 
 	for range 5 {
-		_, err := q.QueryBatch(context.Background(), &irrd.BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}})
+		_, err := query.QueryBatch(context.Background(), &irrd.BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}})
 		if !errors.Is(err, irrd.ErrInvalidSource) {
 			t.Fatalf("err = %v, want ErrInvalidSource", err)
 		}
@@ -427,13 +436,13 @@ func TestVaryHeadersAndCircuitBreakerExemptsInvalidSource(t *testing.T) {
 	}
 
 	// Verify Vary: Accept and Vary: Origin headers.
-	st := newTestStack(t, func(c *config.Config) {
+	status := newTestStack(t, func(c *config.Config) {
 		c.Server.CORSAllowedOrigins = []string{"https://netbox.example.net"}
 	})
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/AS20597", http.NoBody)
 	rec := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, req)
+	status.handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -450,6 +459,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	t.Parallel()
 
 	t.Run("get_convenience_route_rejects_name_injection", func(t *testing.T) {
+
 		t.Parallel()
 
 		st := newTestStack(t, nil)
@@ -464,6 +474,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	})
 
 	t.Run("client_ip_extractor_malformed_xff_and_duplicate_header", func(t *testing.T) {
+
 		t.Parallel()
 
 		xffExt := httpapi.NewClientIPPolicy("X-Forwarded-For", []string{"10.42.0.0/16"})
@@ -485,16 +496,17 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	})
 
 	t.Run("rate_limit_runs_before_reading_malformed_body", func(t *testing.T) {
+
 		t.Parallel()
 
-		st := newTestStack(t, func(c *config.Config) {
+		state := newTestStack(t, func(c *config.Config) {
 			c.Limits.RateLimitRPMPerIP = 1
 		})
 
 		req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader("{bad json"))
 		req1.RemoteAddr = "198.51.100.77:1111"
 		rec1 := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec1, req1)
+		state.handler.ServeHTTP(rec1, req1)
 		if rec1.Code != http.StatusBadRequest {
 			t.Fatalf("first malformed request status = %d, want 400", rec1.Code)
 		}
@@ -502,16 +514,18 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader("{bad json"))
 		req2.RemoteAddr = "198.51.100.77:1111"
 		rec2 := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec2, req2)
+		state.handler.ServeHTTP(rec2, req2)
 		if rec2.Code != http.StatusTooManyRequests {
 			t.Fatalf("second malformed request status = %d, want 429 (pre-decode limit)", rec2.Code)
 		}
 	})
 
 	t.Run("error_mapping_invalid_source_400_and_payload_output_limits_422", func(t *testing.T) {
+
 		t.Parallel()
 
 		makeStack := func(retErr error, rendErr error) http.Handler {
+
 			cfg := config.Default()
 			cfg.IRRd.DefaultBackend = "local"
 			cfg.IRRd.Backends = map[string]string{"local": "127.0.0.1:43"}
@@ -519,6 +533,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			cfg.Limits.NoCacheLimitRPMPerIP = 0
 
 			exp := bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 				if retErr != nil {
 					return nil, retErr
 				}
@@ -595,6 +610,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	})
 
 	t.Run("unauthenticated_sequential_flag_ignored", func(t *testing.T) {
+
 		t.Parallel()
 
 		cfg := config.Default()
@@ -606,13 +622,14 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 
 		var seenSeq atomic.Bool
 		exp := bgpsieve.ExpanderFunc(func(_ context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 			seenSeq.Store(req.Sequential)
 			v4 := radix.IPv4Tree()
 			v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
 			return &bgpsieve.RawResult{V4: v4, ASNs: asn.NewSet(), IRRdQueries: 1}, nil
 		})
 
-		h := httpapi.NewHandler(&httpapi.ServerDeps{
+		handler := httpapi.NewHandler(&httpapi.ServerDeps{
 			Config:        cfg,
 			Version:       "test",
 			Registry:      format.DefaultRegistry(),
@@ -623,7 +640,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		})
 
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["81.9.0.0/24"],"sequential":true}`)))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["81.9.0.0/24"],"sequential":true}`)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -634,6 +651,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	})
 
 	t.Run("render_byte_caps_single_batch_and_plaintext", func(t *testing.T) {
+
 		t.Parallel()
 
 		cfg := config.Default()
@@ -652,6 +670,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		var renderMiB atomic.Int32
 		oneMiB := bytes.Repeat([]byte("A"), 1<<20)
 		rend := bgpsieve.RendererFunc(func(_ context.Context, w io.Writer, _ *bgpsieve.Result, _ bgpsieve.Vendor, _ *format.Options) error {
+
 			chunks := int(renderMiB.Load())
 			for range chunks {
 				if _, err := w.Write(oneMiB); err != nil {
@@ -662,7 +681,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			return nil
 		})
 
-		h := httpapi.NewHandler(&httpapi.ServerDeps{
+		httpHandler := httpapi.NewHandler(&httpapi.ServerDeps{
 			Config:        cfg,
 			Version:       "test",
 			Registry:      format.DefaultRegistry(),
@@ -675,7 +694,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		// 1. Single JSON render > 16 MiB fails with 422.
 		renderMiB.Store(17)
 		recSingle := httptest.NewRecorder()
-		h.ServeHTTP(recSingle, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["81.9.0.0/24"]}`)))
+		httpHandler.ServeHTTP(recSingle, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["81.9.0.0/24"]}`)))
 		if recSingle.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("oversized single JSON render status = %d, want 422", recSingle.Code)
 		}
@@ -684,7 +703,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		renderMiB.Store(5)
 		batchBody := `{"requests":[{"objects":["81.9.0.0/24"]},{"objects":["81.9.0.0/24"]},{"objects":["81.9.0.0/24"]},{"objects":["81.9.0.0/24"]}]}`
 		recBatch := httptest.NewRecorder()
-		h.ServeHTTP(recBatch, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate/batch", strings.NewReader(batchBody)))
+		httpHandler.ServeHTTP(recBatch, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate/batch", strings.NewReader(batchBody)))
 		if recBatch.Code != http.StatusOK {
 			t.Fatalf("batch status = %d, want 200", recBatch.Code)
 		}
@@ -711,7 +730,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		reqText := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["81.9.0.0/24"]}`))
 		reqText.Header.Set("Accept", "text/plain")
 		recText := httptest.NewRecorder()
-		if !serveAllowingAbort(h, recText, reqText) {
+		if !serveAllowingAbort(httpHandler, recText, reqText) {
 			t.Fatal("text/plain over the 64 MiB limit finished the response, want it aborted")
 		}
 
@@ -721,6 +740,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	})
 
 	t.Run("cache_key_max_range_static_skip_leader_cancel_race_and_stale_allowlist", func(t *testing.T) {
+
 		t.Parallel()
 
 		base := &bgpsieve.ExpandRequest{
@@ -737,8 +757,8 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		}
 
 		// Zero-IRRd static expansion must not populate MemoryCache.
-		mc := httpapi.NewMemoryCache(32, 10*time.Minute, 20*time.Minute)
-		expStatic := httpapi.ExpanderMiddlewareCache(mc, &httpapi.CacheMiddlewareOptions{
+		cache := httpapi.NewMemoryCache(32, 10*time.Minute, 20*time.Minute)
+		expStatic := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 			TTL:      10 * time.Minute,
 			StaleTTL: 20 * time.Minute,
 		})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -749,8 +769,8 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			t.Fatalf("static expand: %v", err)
 		}
 
-		if mc.Stats().Entries != 0 {
-			t.Fatalf("MemoryCache cached %d zero-IRRd static entries, want 0", mc.Stats().Entries)
+		if cache.Stats().Entries != 0 {
+			t.Fatalf("MemoryCache cached %d zero-IRRd static entries, want 0", cache.Stats().Entries)
 		}
 
 		// Leader-cancel during a slow stale lookup inside the singleflight must
@@ -830,6 +850,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 	})
 
 	t.Run("memory_cache_defaults_to_128mib_budget_and_batch_worker_canceled_ctx", func(t *testing.T) {
+
 		t.Parallel()
 
 		if got := httpapi.NewMemoryCache(100, time.Minute, 2*time.Minute).MaxBytes(); got != 128<<20 {
@@ -843,7 +864,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		cfg.Limits.NoCacheLimitRPMPerIP = 0
 
 		var calls atomic.Int32
-		h := httpapi.NewHandler(&httpapi.ServerDeps{
+		header := httpapi.NewHandler(&httpapi.ServerDeps{
 			Config:  cfg,
 			Version: "test",
 			Expander: bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -858,7 +879,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 		body := `{"requests":[{"objects":["AS20597"]},{"objects":["AS20597"]},{"objects":["AS20597"]},{"objects":["AS20597"]}]}`
 		req := httptest.NewRequestWithContext(ctxCancel, http.MethodPost, "/v1/generate/batch", strings.NewReader(body))
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		header.ServeHTTP(rec, req)
 
 		time.Sleep(15 * time.Millisecond)
 		if got := calls.Load(); got != 0 {
@@ -871,10 +892,10 @@ type mockRawCache struct {
 	getFn func(context.Context, string) (*httpapi.CachedExpansion, bool)
 }
 
-func (m *mockRawCache) Get(ctx context.Context, key string) (*httpapi.CachedExpansion, bool) {
+func (cache *mockRawCache) Get(ctx context.Context, key string) (*httpapi.CachedExpansion, bool) {
 
-	if m.getFn != nil {
-		return m.getFn(ctx, key)
+	if cache.getFn != nil {
+		return cache.getFn(ctx, key)
 	}
 
 	return nil, false

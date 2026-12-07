@@ -15,9 +15,12 @@ func TestQuerierChainOrder(t *testing.T) {
 	t.Parallel()
 
 	var order []string
-	mw := func(name string) QuerierMiddleware {
+	middleware := func(name string) QuerierMiddleware {
+
 		return func(next Querier) Querier {
+
 			return QuerierFunc(func(ctx context.Context, req *BatchRequest) ([]Response, error) {
+
 				order = append(order, name+":before")
 				res, err := next.QueryBatch(ctx, req)
 				order = append(order, name+":after")
@@ -31,7 +34,7 @@ func TestQuerierChainOrder(t *testing.T) {
 		return []Response{{Code: 'C'}}, nil
 	})
 
-	q := QuerierChain(mw("outer"), mw("middle"), mw("inner"))(base)
+	q := QuerierChain(middleware("outer"), middleware("middle"), middleware("inner"))(base)
 	if _, err := q.QueryBatch(context.Background(), &BatchRequest{}); err != nil {
 		t.Fatalf("QueryBatch: %v", err)
 	}
@@ -59,7 +62,7 @@ func TestMiddlewareQuerierPoliteCircuitIsolationAndSingleProbe(t *testing.T) {
 	t.Parallel()
 
 	var (
-		mu          sync.Mutex
+		lock        sync.Mutex
 		transitions []string
 		failRadb    atomic.Bool
 		probeGate   = make(chan struct{})
@@ -70,6 +73,7 @@ func TestMiddlewareQuerierPoliteCircuitIsolationAndSingleProbe(t *testing.T) {
 	failRadb.Store(true)
 
 	base := QuerierFunc(func(ctx context.Context, req *BatchRequest) ([]Response, error) {
+
 		if req.Backend == "radb" {
 			if holdProbe.Load() {
 				select {
@@ -94,31 +98,31 @@ func TestMiddlewareQuerierPoliteCircuitIsolationAndSingleProbe(t *testing.T) {
 		return []Response{{Code: 'C'}}, nil
 	})
 
-	q := QuerierMiddlewarePolite(PoliteConfig{
+	query := QuerierMiddlewarePolite(PoliteConfig{
 		MaxConcurrent:    4,
 		FailureThreshold: 2,
 		OpenDuration:     35 * time.Millisecond,
 		OnCircuitState: func(_ context.Context, backend string, state CircuitState) {
-			mu.Lock()
+			lock.Lock()
 			transitions = append(transitions, backend+":"+state.String())
-			mu.Unlock()
+			lock.Unlock()
 		},
 	})(base)
 
 	// 2 consecutive failures trip radb's circuit breaker.
 	for range 2 {
-		if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"}); err == nil {
+		if _, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"}); err == nil {
 			t.Fatal("expected radb failure")
 		}
 	}
 
 	// radb is now open and fast-fails with ErrCircuitOpen.
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"}); !errors.Is(err, ErrCircuitOpen) {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"}); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("radb open err = %v, want ErrCircuitOpen", err)
 	}
 
 	// Per-backend isolation: ntt remains completely healthy!
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt"}); err != nil {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt"}); err != nil {
 		t.Fatalf("ntt should remain healthy when radb is open, got %v", err)
 	}
 
@@ -129,14 +133,14 @@ func TestMiddlewareQuerierPoliteCircuitIsolationAndSingleProbe(t *testing.T) {
 
 	probeDone := make(chan error, 1)
 	go func() {
-		_, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"})
+		_, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"})
 		probeDone <- err
 	}()
 
 	<-probeEnter
 
 	// While probe is running in CircuitHalfOpen, a concurrent caller MUST be rejected.
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"}); !errors.Is(err, ErrCircuitOpen) {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "radb"}); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("concurrent half-open caller err = %v, want ErrCircuitOpen", err)
 	}
 
@@ -146,9 +150,9 @@ func TestMiddlewareQuerierPoliteCircuitIsolationAndSingleProbe(t *testing.T) {
 		t.Fatalf("half-open probe failed: %v", err)
 	}
 
-	mu.Lock()
+	lock.Lock()
 	gotTransitions := slices.Clone(transitions)
-	mu.Unlock()
+	lock.Unlock()
 
 	wantTransitions := []string{"radb:open", "radb:half_open", "radb:closed"}
 	if !slices.Equal(gotTransitions, wantTransitions) {
@@ -168,6 +172,7 @@ func TestMiddlewareQuerierPoliteHalfOpenCancelAndThrottle(t *testing.T) {
 	fail.Store(true)
 
 	base := QuerierFunc(func(ctx context.Context, _ *BatchRequest) ([]Response, error) {
+
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -179,7 +184,7 @@ func TestMiddlewareQuerierPoliteHalfOpenCancelAndThrottle(t *testing.T) {
 		return []Response{{Code: 'C'}}, nil
 	})
 
-	q := QuerierMiddlewarePolite(PoliteConfig{
+	query := QuerierMiddlewarePolite(PoliteConfig{
 		RequestsPerSecond: 100, // fast token refill for snappy tests
 		Burst:             1,
 		MaxConcurrent:     1,
@@ -191,7 +196,7 @@ func TestMiddlewareQuerierPoliteHalfOpenCancelAndThrottle(t *testing.T) {
 	})(base)
 
 	// Trip breaker on first failure (uses Addr fallback when Backend is empty).
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err == nil {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err == nil {
 		t.Fatal("expected initial failure")
 	}
 
@@ -201,19 +206,19 @@ func TestMiddlewareQuerierPoliteHalfOpenCancelAndThrottle(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := q.QueryBatch(canceledCtx, &BatchRequest{Addr: "whois.radb.net:43"}); !errors.Is(err, context.Canceled) {
+	if _, err := query.QueryBatch(canceledCtx, &BatchRequest{Addr: "whois.radb.net:43"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled probe err = %v, want context.Canceled", err)
 	}
 
 	// Immediately retry with healthy backend -> succeeds without waiting another OpenDuration!
 	fail.Store(false)
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err != nil {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err != nil {
 		t.Fatalf("post-cancel probe should succeed immediately, got %v", err)
 	}
 
 	// Trigger token-bucket throttle by firing 3 rapid calls with Burst=1.
 	for range 3 {
-		if _, err := q.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err != nil {
+		if _, err := query.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err != nil {
 			t.Fatalf("throttled call failed: %v", err)
 		}
 	}
@@ -224,17 +229,17 @@ func TestMiddlewareQuerierPoliteHalfOpenCancelAndThrottle(t *testing.T) {
 
 	// Half-open probe failure re-opens circuit for another OpenDuration.
 	fail.Store(true)
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err == nil {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err == nil {
 		t.Fatal("expected failure to trip breaker")
 	}
 
 	time.Sleep(35 * time.Millisecond)
 
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err == nil {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); err == nil {
 		t.Fatal("expected half-open probe failure")
 	}
 
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); !errors.Is(err, ErrCircuitOpen) {
+	if _, err := query.QueryBatch(context.Background(), &BatchRequest{Addr: "whois.radb.net:43"}); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("expected re-opened circuit ErrCircuitOpen, got %v", err)
 	}
 }
@@ -247,6 +252,7 @@ func TestMiddlewareQuerierPoliteSemaphoreAndThrottleCancel(t *testing.T) {
 	entered := make(chan struct{}, 1)
 
 	base := QuerierFunc(func(ctx context.Context, _ *BatchRequest) ([]Response, error) {
+
 		select {
 		case entered <- struct{}{}:
 
@@ -262,7 +268,7 @@ func TestMiddlewareQuerierPoliteSemaphoreAndThrottleCancel(t *testing.T) {
 		}
 	})
 
-	q := QuerierMiddlewarePolite(PoliteConfig{
+	query := QuerierMiddlewarePolite(PoliteConfig{
 		RequestsPerSecond: 0.5, // very slow refill to test cancel while waiting for token
 		Burst:             1,
 		MaxConcurrent:     1,
@@ -271,7 +277,7 @@ func TestMiddlewareQuerierPoliteSemaphoreAndThrottleCancel(t *testing.T) {
 	// Occupy the single semaphore slot & consume the single burst token.
 	firstDone := make(chan error, 1)
 	go func() {
-		_, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "slow"})
+		_, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "slow"})
 		firstDone <- err
 	}()
 
@@ -281,7 +287,7 @@ func TestMiddlewareQuerierPoliteSemaphoreAndThrottleCancel(t *testing.T) {
 	ctx1, cancel1 := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel1()
 
-	if _, err := q.QueryBatch(ctx1, &BatchRequest{Backend: "slow"}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := query.QueryBatch(ctx1, &BatchRequest{Backend: "slow"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("token wait cancel err = %v, want DeadlineExceeded", err)
 	}
 

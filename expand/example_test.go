@@ -12,6 +12,7 @@ func ExampleEngine_Expand() {
 
 	// Stub IRRd querier returning an AS-SET and its IPv4 routes.
 	stub := irrd.QuerierFunc(func(_ context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
 		resps := make([]irrd.Response, len(req.Commands))
 		for i, cmd := range req.Commands {
 			switch cmd {

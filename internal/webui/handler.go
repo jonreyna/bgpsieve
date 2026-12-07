@@ -65,18 +65,19 @@ func NewHandler(openAPISpec []byte) (http.Handler, error) {
 	return mux, nil
 }
 
-func writeAsset(w http.ResponseWriter, contentType, cacheControl string, body []byte) {
+func writeAsset(writer http.ResponseWriter, contentType, cacheControl string, body []byte) {
 
-	setSecurityHeaders(w)
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", cacheControl)
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(body); err != nil {
+	setSecurityHeaders(writer)
+	writer.Header().Set("Content-Type", contentType)
+	writer.Header().Set("Cache-Control", cacheControl)
+	writer.WriteHeader(http.StatusOK)
+	if _, err := writer.Write(body); err != nil {
 		return
 	}
 }
 
 func setSecurityHeaders(w http.ResponseWriter) {
+
 	w.Header().Set("Content-Security-Policy", uiContentSecurityPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")

@@ -8,27 +8,30 @@ type responseStatus struct {
 }
 
 // WriteHeader captures the initial HTTP status code before forwarding it.
-func (r *responseStatus) WriteHeader(code int) {
-	if r.status == 0 {
-		r.status = code
+func (recorder *responseStatus) WriteHeader(code int) {
+
+	if recorder.status == 0 {
+		recorder.status = code
 	}
 
-	r.ResponseWriter.WriteHeader(code)
+	recorder.ResponseWriter.WriteHeader(code)
 }
 
 // Write records an implicit 200 OK status before writing response bytes.
-func (r *responseStatus) Write(p []byte) (int, error) {
-	if r.status == 0 {
-		r.status = http.StatusOK
+func (recorder *responseStatus) Write(data []byte) (int, error) {
+
+	if recorder.status == 0 {
+		recorder.status = http.StatusOK
 	}
 
-	return r.ResponseWriter.Write(p)
+	return recorder.ResponseWriter.Write(data)
 }
 
-func (r *responseStatus) statusCode() int {
-	if r.status == 0 {
+func (recorder *responseStatus) statusCode() int {
+
+	if recorder.status == 0 {
 		return http.StatusOK
 	}
 
-	return r.status
+	return recorder.status
 }

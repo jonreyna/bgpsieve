@@ -117,9 +117,9 @@ type Request struct {
 // Validate checks r against vendor capabilities in reg (defaulting to
 // [format.DefaultRegistry] when reg is nil) and returns a [*ErrorValidation] on
 // any mutually exclusive or unsupported option combination.
-func (r *Request) Validate(reg *format.Registry) error {
+func (request *Request) Validate(reg *format.Registry) error {
 
-	if r == nil {
+	if request == nil {
 		return ErrNilRequest
 	}
 
@@ -127,25 +127,25 @@ func (r *Request) Validate(reg *format.Registry) error {
 		reg = format.DefaultRegistry()
 	}
 
-	if !r.Compat.IsValid() {
-		return &ErrorValidation{Field: "compat", Reason: fmt.Sprintf("unknown compat mode %q", r.Compat)}
+	if !request.Compat.IsValid() {
+		return &ErrorValidation{Field: "compat", Reason: fmt.Sprintf("unknown compat mode %q", request.Compat)}
 	}
 
-	if !r.UnknownOriginPolicy.IsValid() {
-		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q (expected keep, drop, or lookup)", r.UnknownOriginPolicy)}
+	if !request.UnknownOriginPolicy.IsValid() {
+		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q (expected keep, drop, or lookup)", request.UnknownOriginPolicy)}
 	}
 
-	if r.RPKIDropInvalid && r.RPKITable == nil {
+	if request.RPKIDropInvalid && request.RPKITable == nil {
 		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
-	vendor := r.effectiveVendor()
-	gen := r.effectiveGeneration()
-	if r.RPKIDropInvalid && !gen.IsPrefixMode() {
+	vendor := request.effectiveVendor()
+	gen := request.effectiveGeneration()
+	if request.RPKIDropInvalid && !gen.IsPrefixMode() {
 		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: fmt.Sprintf("RPKI pruning applies to prefixes, and %s output has none", gen)}
 	}
 
-	af, err := r.effectiveAF()
+	family, err := request.effectiveAF()
 	if err != nil {
 		return err
 	}
@@ -167,87 +167,87 @@ func (r *Request) Validate(reg *format.Registry) error {
 		}
 	}
 
-	if len(r.Objects) == 0 {
+	if len(request.Objects) == 0 {
 		return &ErrorValidation{Field: "objects", Reason: "at least one IRR object or prefix is required"}
 	}
 
-	if err := r.validateBounds(); err != nil {
+	if err := request.validateBounds(); err != nil {
 		return err
 	}
 
-	if err := r.validatePrefixOptions(&spec, vendor, gen, af); err != nil {
+	if err := request.validatePrefixOptions(&spec, vendor, gen, family); err != nil {
 		return err
 	}
 
-	return r.validateVendorOptions(&spec, vendor, gen, af)
+	return request.validateVendorOptions(&spec, vendor, gen, family)
 }
 
-func (r *Request) validateBounds() error {
+func (request *Request) validateBounds() error {
 
-	if r.MaxDepth < 0 {
+	if request.MaxDepth < 0 {
 		return &ErrorValidation{Field: "max_depth", Reason: "must be >= 0"}
 	}
 
-	if r.ASWidth < 0 {
+	if request.ASWidth < 0 {
 		return &ErrorValidation{Field: "as_width", Reason: "must be >= 0"}
 	}
 
-	if r.MaxPrefixes < 0 {
+	if request.MaxPrefixes < 0 {
 		return &ErrorValidation{Field: "max_prefixes", Reason: "must be >= 0"}
 	}
 
-	if r.MaxASNs < 0 {
+	if request.MaxASNs < 0 {
 		return &ErrorValidation{Field: "max_asns", Reason: "must be >= 0"}
 	}
 
-	if r.MaxExpandedRangePrefixes < 0 {
+	if request.MaxExpandedRangePrefixes < 0 {
 		return &ErrorValidation{Field: "max_expanded_range_prefixes", Reason: "must be >= 0"}
 	}
 
-	if err := format.ValidateName(r.Name); err != nil {
+	if err := format.ValidateName(request.Name); err != nil {
 		return &ErrorValidation{Field: "name", Err: err}
 	}
 
-	if err := format.ValidateMatch(r.Match, r.AllowMatchDelimiters); err != nil {
+	if err := format.ValidateMatch(request.Match, request.AllowMatchDelimiters); err != nil {
 		return &ErrorValidation{Field: "match", Err: err}
 	}
 
 	return nil
 }
 
-func (r *Request) validatePrefixOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
+func (request *Request) validatePrefixOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, family AddressFamily) error {
 
-	if r.Aggregate && r.HyperAggregate {
+	if request.Aggregate && request.HyperAggregate {
 		return &ErrorValidation{Field: "aggregate", Reason: "aggregate (-A) and hyperaggregate (-H) are mutually exclusive"}
 	}
 
-	if r.Aggregate {
-		allowFormatAgg := vendor == VendorFormat && r.Compat == CompatBgpq4 && gen == GenPrefixList
+	if request.Aggregate {
+		allowFormatAgg := vendor == VendorFormat && request.Compat == CompatBgpq4 && gen == GenPrefixList
 		if !gen.IsPrefixMode() || (!spec.SupportsAggregationFor(gen) && !allowFormatAgg) {
 			return &ErrorValidation{Field: "aggregate", Reason: fmt.Sprintf("aggregation (-A) is not supported for %s %s", vendor, gen)}
 		}
 	}
 
-	if r.HyperAggregate {
+	if request.HyperAggregate {
 		if !gen.IsPrefixMode() {
 			return &ErrorValidation{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is supported only for prefix modes"}
 		}
 
-		if r.RefineLow > 0 || r.RefineHigh > 0 {
+		if request.RefineLow > 0 || request.RefineHigh > 0 {
 			return &ErrorValidation{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is incompatible with refine (-r/-R)"}
 		}
 	}
 
-	if af == Mixed {
-		if err := r.validateMixedAF(spec, vendor, gen); err != nil {
+	if family == Mixed {
+		if err := request.validateMixedAF(spec, vendor, gen); err != nil {
 			return err
 		}
 	}
 
-	return r.validateMaskBounds(spec, vendor, gen, af)
+	return request.validateMaskBounds(spec, vendor, gen, family)
 }
 
-func (r *Request) validateMixedAF(spec *format.VendorSpec, vendor Vendor, gen Generation) error {
+func (request *Request) validateMixedAF(spec *format.VendorSpec, vendor Vendor, gen Generation) error {
 
 	if !spec.SupportsMixedAF {
 		return &ErrorValidation{Field: "address_family", Reason: fmt.Sprintf("mixed-af (-x) is not supported for %s", vendor)}
@@ -257,32 +257,32 @@ func (r *Request) validateMixedAF(spec *format.VendorSpec, vendor Vendor, gen Ge
 		return &ErrorValidation{Field: "address_family", Reason: "mixed-af (-x) is supported only for prefix modes"}
 	}
 
-	if r.MaxLen > 0 {
+	if request.MaxLen > 0 {
 		return &ErrorValidation{Field: "max_length", Reason: "max-length (-m) cannot be used with mixed-af (-x)"}
 	}
 
-	if r.RefineLow > 0 || r.RefineHigh > 0 {
+	if request.RefineLow > 0 || request.RefineHigh > 0 {
 		return &ErrorValidation{Field: "refine", Reason: "refine (-r/-R) cannot be used with mixed-af (-x)"}
 	}
 
 	return nil
 }
 
-func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
+func (request *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen Generation, family AddressFamily) error {
 
 	maxBits := uint8(32)
-	if af == IPv6 {
+	if family == IPv6 {
 		maxBits = 128
 	}
 
-	if r.MaxLen > maxBits {
+	if request.MaxLen > maxBits {
 		return &ErrorValidation{
 			Field:  "max_length",
-			Reason: fmt.Sprintf("value %d exceeds maximum %d for %s", r.MaxLen, maxBits, af),
+			Reason: fmt.Sprintf("value %d exceeds maximum %d for %s", request.MaxLen, maxBits, family),
 		}
 	}
 
-	if r.RefineLow == 0 && r.RefineHigh == 0 {
+	if request.RefineLow == 0 && request.RefineHigh == 0 {
 		return nil
 	}
 
@@ -293,56 +293,56 @@ func (r *Request) validateMaskBounds(spec *format.VendorSpec, vendor Vendor, gen
 		}
 	}
 
-	hi := r.RefineHigh
-	if hi == 0 {
-		hi = maxBits
+	high := request.RefineHigh
+	if high == 0 {
+		high = maxBits
 	}
 
-	if r.RefineLow > maxBits || hi > maxBits {
+	if request.RefineLow > maxBits || high > maxBits {
 		return &ErrorValidation{
 			Field:  "refine",
-			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", r.RefineLow, hi, maxBits, af),
+			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", request.RefineLow, high, maxBits, family),
 		}
 	}
 
-	if r.RefineLow > hi {
+	if request.RefineLow > high {
 		return &ErrorValidation{
 			Field:  "refine_low",
-			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", r.RefineLow, hi),
+			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", request.RefineLow, high),
 		}
 	}
 
 	return nil
 }
 
-func (r *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
+func (request *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, family AddressFamily) error {
 
-	if r.Sequence && (!spec.SupportsSequence || !gen.IsPrefixMode()) {
+	if request.Sequence && (!spec.SupportsSequence || !gen.IsPrefixMode()) {
 		return &ErrorValidation{Field: "sequence", Reason: "sequence numbers (-s) are supported only for Cisco IOS and Arista EOS prefix modes"}
 	}
 
-	if r.Compat == CompatBgpq4 && gen == GenASSet && vendor == VendorJuniper {
+	if request.Compat == CompatBgpq4 && gen == GenASSet && vendor == VendorJuniper {
 		return &ErrorValidation{Field: "generation", Reason: "as-sets (-t) in bgpq4 mode are supported for JSON, OpenBGPD, and BIRD only"}
 	}
 
-	if r.ASDot && !spec.SupportsASDot {
+	if request.ASDot && !spec.SupportsASDot {
 		return &ErrorValidation{Field: "asdot", Reason: "asdot (-D) is supported only for Cisco IOS"}
 	}
 
-	if r.Match != "" && (!spec.SupportsMatch || gen != GenEACL) {
+	if request.Match != "" && (!spec.SupportsMatch || gen != GenEACL) {
 		return &ErrorValidation{Field: "match", Reason: "extra match conditions (-M) are supported only for Juniper route-filters (-E)"}
 	}
 
-	if gen == GenEACL && af == IPv6 && !spec.SupportsIPv6EACL {
+	if gen == GenEACL && family == IPv6 && !spec.SupportsIPv6EACL {
 		return &ErrorValidation{Field: "address_family", Reason: fmt.Sprintf("IPv6 is not supported for %s %s", vendor, gen)}
 	}
 
-	if err := r.validateASNOptions(spec, vendor, gen, af); err != nil {
+	if err := request.validateASNOptions(spec, vendor, gen, family); err != nil {
 		return err
 	}
 
 	if vendor == VendorFormat {
-		if _, err := format.CompileCustom(r.CustomFormat); err != nil {
+		if _, err := format.CompileCustom(request.CustomFormat); err != nil {
 			return &ErrorValidation{Field: "custom_format", Reason: "invalid format string", Err: err}
 		}
 	}
@@ -350,25 +350,25 @@ func (r *Request) validateVendorOptions(spec *format.VendorSpec, vendor Vendor, 
 	return nil
 }
 
-func (r *Request) validateASNOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, af AddressFamily) error {
+func (request *Request) validateASNOptions(spec *format.VendorSpec, vendor Vendor, gen Generation, family AddressFamily) error {
 
-	if gen == GenASPath && r.ASNumber == 0 && !spec.SupportsZeroASPath {
+	if gen == GenASPath && request.ASNumber == 0 && !spec.SupportsZeroASPath {
 		return &ErrorValidation{Field: "as_number", Reason: fmt.Sprintf("-f 0 is not supported for %s", vendor)}
 	}
 
-	if gen == GenOASPath && r.ASNumber == 0 {
+	if gen == GenOASPath && request.ASNumber == 0 {
 		return &ErrorValidation{Field: "as_number", Reason: "outbound AS-path (-G) requires an ASN >= 1"}
 	}
 
-	if gen == GenASList && r.ASNumber == 0 {
+	if gen == GenASList && request.ASNumber == 0 {
 		return &ErrorValidation{Field: "as_number", Reason: "origin AS-list (-H) requires an ASN >= 1"}
 	}
 
-	if r.ValidateASNs && !gen.IsASNMode() {
+	if request.ValidateASNs && !gen.IsASNMode() {
 		return &ErrorValidation{Field: "validate_asns", Reason: "ASN validation (-w) is valid only for AS-path or AS-set modes"}
 	}
 
-	if (gen == GenASPath || gen == GenOASPath || gen == GenASList) && af == IPv6 && !r.ValidateASNs {
+	if (gen == GenASPath || gen == GenOASPath || gen == GenASList) && family == IPv6 && !request.ValidateASNs {
 		return &ErrorValidation{Field: "address_family", Reason: "IPv6 (-6) with AS-path generation requires ASN validation (-w)"}
 	}
 
@@ -377,127 +377,129 @@ func (r *Request) validateASNOptions(spec *format.VendorSpec, vendor Vendor, gen
 
 // ExpandRequest converts r into the vendor-agnostic [ExpandRequest] consumed by
 // [Expander.Expand].
-func (r *Request) ExpandRequest() *ExpandRequest {
+func (request *Request) ExpandRequest() *ExpandRequest {
 
-	gen := r.effectiveGeneration()
-	af := r.AddressFamily
-	if af == "" {
-		af = IPv4
+	gen := request.effectiveGeneration()
+	family := request.AddressFamily
+	if family == "" {
+		family = IPv4
 	}
 
 	return &ExpandRequest{
-		Backend:                  r.Backend,
-		Addr:                     r.Addr,
-		Sources:                  r.Sources,
-		Objects:                  r.Objects,
-		Stoplist:                 r.Stoplist,
-		AddressFamily:            af,
+		Backend:                  request.Backend,
+		Addr:                     request.Addr,
+		Sources:                  request.Sources,
+		Objects:                  request.Objects,
+		Stoplist:                 request.Stoplist,
+		AddressFamily:            family,
 		ExpandPrefixes:           gen.IsPrefixMode(),
-		ValidateASNs:             r.ValidateASNs,
-		ASN32:                    r.asn32(),
-		AllowAS23456:             r.AllowAS23456,
-		AllowSpecialASNs:         r.AllowSpecialASNs,
-		MaxLen:                   r.MaxLen,
-		MaxDepth:                 r.MaxDepth,
-		Sequential:               r.Sequential,
-		ParseOptions:             r.ParseOptions,
-		MaxExpandedRangePrefixes: r.MaxExpandedRangePrefixes,
-		MaxASNs:                  r.MaxASNs,
-		UseAQuery:                r.UseAQuery && !r.RPKIDropInvalid,
-		UseServerExclude:         r.UseServerExclude,
-		RequireOrigins:           r.RPKIDropInvalid,
-		ResolveUnknownOrigins:    r.RPKIDropInvalid && r.UnknownOriginPolicy == UnknownOriginLookup,
+		ValidateASNs:             request.ValidateASNs,
+		ASN32:                    request.asn32(),
+		AllowAS23456:             request.AllowAS23456,
+		AllowSpecialASNs:         request.AllowSpecialASNs,
+		MaxLen:                   request.MaxLen,
+		MaxDepth:                 request.MaxDepth,
+		Sequential:               request.Sequential,
+		ParseOptions:             request.ParseOptions,
+		MaxExpandedRangePrefixes: request.MaxExpandedRangePrefixes,
+		MaxASNs:                  request.MaxASNs,
+		UseAQuery:                request.UseAQuery && !request.RPKIDropInvalid,
+		UseServerExclude:         request.UseServerExclude,
+		RequireOrigins:           request.RPKIDropInvalid,
+		ResolveUnknownOrigins:    request.RPKIDropInvalid && request.UnknownOriginPolicy == UnknownOriginLookup,
 	}
 }
 
 // TransformOptions extracts the post-expansion [TransformOptions] for
 // [Transformer.Transform].
-func (r *Request) TransformOptions() *TransformOptions {
+func (request *Request) TransformOptions() *TransformOptions {
 
 	return &TransformOptions{
-		StripBogons:         r.StripBogons,
-		RPKITable:           r.RPKITable,
-		RPKIDropInvalid:     r.RPKIDropInvalid,
-		UnknownOriginPolicy: r.UnknownOriginPolicy,
-		RefineLow:           r.RefineLow,
-		RefineHigh:          r.RefineHigh,
-		Aggregate:           r.Aggregate,
-		HyperAggregate:      r.HyperAggregate,
-		MaxPrefixes:         r.MaxPrefixes,
+		StripBogons:         request.StripBogons,
+		RPKITable:           request.RPKITable,
+		RPKIDropInvalid:     request.RPKIDropInvalid,
+		UnknownOriginPolicy: request.UnknownOriginPolicy,
+		RefineLow:           request.RefineLow,
+		RefineHigh:          request.RefineHigh,
+		Aggregate:           request.Aggregate,
+		HyperAggregate:      request.HyperAggregate,
+		MaxPrefixes:         request.MaxPrefixes,
 	}
 }
 
 // FormatOptions converts r into [format.Options] for [Renderer.Render].
-func (r *Request) FormatOptions() *format.Options {
+func (request *Request) FormatOptions() *format.Options {
 
-	gen := r.effectiveGeneration()
-	af := r.AddressFamily
-	if af == "" {
-		af = IPv4
+	gen := request.effectiveGeneration()
+	family := request.AddressFamily
+	if family == "" {
+		family = IPv4
 	}
 
-	asNum := r.ASNumber
-	if !r.asn32() && asNum.Is32Bit() {
+	asNum := request.ASNumber
+	if !request.asn32() && asNum.Is32Bit() {
 		asNum = asn.TransitionASN
 	}
 
 	return &format.Options{
 		Generation:             gen,
-		Name:                   r.Name,
-		IPv6:                   af == IPv6,
-		MixedAF:                af == Mixed,
+		Name:                   request.Name,
+		IPv6:                   family == IPv6,
+		MixedAF:                family == Mixed,
 		ASNumber:               asNum,
-		ASWidth:                r.ASWidth,
-		ASWidthSet:             r.ASWidthSet,
-		ASDot:                  r.ASDot,
-		Sequence:               r.Sequence,
-		Match:                  r.Match,
-		AllowMatchDelimiters:   r.AllowMatchDelimiters,
-		CustomFormat:           r.CustomFormat,
-		EscapeJSONSlash:        r.EscapeJSONSlash,
-		NokiaOASPathOmitCommit: r.NokiaOASPathOmitCommit,
-		NoDelete:               r.NoDelete,
-		Bgpq4Format:            r.Compat == CompatBgpq4,
-		Bgpq3Format:            r.Compat == CompatBgpq3,
+		ASWidth:                request.ASWidth,
+		ASWidthSet:             request.ASWidthSet,
+		ASDot:                  request.ASDot,
+		Sequence:               request.Sequence,
+		Match:                  request.Match,
+		AllowMatchDelimiters:   request.AllowMatchDelimiters,
+		CustomFormat:           request.CustomFormat,
+		EscapeJSONSlash:        request.EscapeJSONSlash,
+		NokiaOASPathOmitCommit: request.NokiaOASPathOmitCommit,
+		NoDelete:               request.NoDelete,
+		Bgpq4Format:            request.Compat == CompatBgpq4,
+		Bgpq3Format:            request.Compat == CompatBgpq3,
 	}
 }
 
 // asn32 reports whether 32-bit ASNs pass through unchanged. Only bgpq3 mode
 // folds them into AS23456, and only without -3, as C bgpq3 does.
-func (r *Request) asn32() bool {
-	return r.ASN32 || r.Compat != CompatBgpq3 || r.effectiveVendor() == VendorOpenBGPD
+func (request *Request) asn32() bool {
+	return request.ASN32 || request.Compat != CompatBgpq3 || request.effectiveVendor() == VendorOpenBGPD
 }
 
-func (r *Request) effectiveVendor() Vendor {
-	if r.Vendor == "" {
+func (request *Request) effectiveVendor() Vendor {
+
+	if request.Vendor == "" {
 		return VendorCisco
 	}
 
-	return r.Vendor
+	return request.Vendor
 }
 
-func (r *Request) effectiveGeneration() Generation {
-	if r.Generation == "" {
+func (request *Request) effectiveGeneration() Generation {
+
+	if request.Generation == "" {
 		return GenPrefixList
 	}
 
-	return r.Generation
+	return request.Generation
 }
 
-func (r *Request) effectiveAF() (AddressFamily, error) {
+func (request *Request) effectiveAF() (AddressFamily, error) {
 
-	if r.AddressFamily == "" {
+	if request.AddressFamily == "" {
 		return IPv4, nil
 	}
 
-	switch r.AddressFamily {
+	switch request.AddressFamily {
 	case IPv4, IPv6, Mixed:
-		return r.AddressFamily, nil
+		return request.AddressFamily, nil
 
 	default:
 		return "", &ErrorValidation{
 			Field:  "address_family",
-			Reason: fmt.Sprintf("unknown address family %q", r.AddressFamily),
+			Reason: fmt.Sprintf("unknown address family %q", request.AddressFamily),
 		}
 	}
 }

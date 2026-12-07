@@ -21,14 +21,14 @@ var RetryAfterSeconds = retryAfterSeconds
 
 // WriteGenerateJSON streams env as generateJSON does, entries from res, for
 // the external httpapi_test package.
-func WriteGenerateJSON(w io.Writer, env *GenerateResponse, res *bgpsieve.Result, withEntries bool) error {
+func WriteGenerateJSON(writer io.Writer, env *GenerateResponse, res *bgpsieve.Result, withEntries bool) error {
 
 	body, err := newGenerateJSON(env, res, withEntries)
 	if err != nil {
 		return err
 	}
 
-	bw := bufio.NewWriter(w)
+	bw := bufio.NewWriter(writer)
 	if err := body.writeTo(bw); err != nil {
 		return err
 	}

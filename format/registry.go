@@ -53,7 +53,7 @@ func DefaultRegistry() *Registry {
 // Register adds spec to r, returning [ErrDuplicateVendor] if spec.Vendor is
 // already registered, or [ErrUnsupportedVendor] if spec is nil, spec.Vendor is
 // empty, or spec.Formatter is nil.
-func (r *Registry) Register(spec *VendorSpec) error {
+func (registry *Registry) Register(spec *VendorSpec) error {
 
 	if spec == nil || spec.Vendor == "" {
 		return fmt.Errorf("%w: empty vendor name", ErrUnsupportedVendor)
@@ -63,42 +63,44 @@ func (r *Registry) Register(spec *VendorSpec) error {
 		return fmt.Errorf("%w: nil formatter for vendor %q", ErrUnsupportedVendor, spec.Vendor)
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
 
-	if _, exists := r.specs[spec.Vendor]; exists {
+	if _, exists := registry.specs[spec.Vendor]; exists {
 		return fmt.Errorf("%w: %q", ErrDuplicateVendor, spec.Vendor)
 	}
 
-	r.specs[spec.Vendor] = *spec
+	registry.specs[spec.Vendor] = *spec
 	return nil
 }
 
 // Lookup returns the [VendorSpec] registered under vendor.
-func (r *Registry) Lookup(vendor Vendor) (VendorSpec, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	spec, ok := r.specs[vendor]
+func (registry *Registry) Lookup(vendor Vendor) (VendorSpec, bool) {
+
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	spec, ok := registry.specs[vendor]
 	return spec, ok
 }
 
 // List returns all registered [VendorSpec] values sorted ascending by [Vendor].
-func (r *Registry) List() []VendorSpec {
+func (registry *Registry) List() []VendorSpec {
 
-	r.mu.RLock()
-	out := make([]VendorSpec, 0, len(r.specs))
-	for _, spec := range r.specs {
+	registry.mu.RLock()
+	out := make([]VendorSpec, 0, len(registry.specs))
+	for _, spec := range registry.specs {
 		out = append(out, spec)
 	}
 
-	r.mu.RUnlock()
+	registry.mu.RUnlock()
 
-	slices.SortFunc(out, func(a, b VendorSpec) int {
-		if a.Vendor < b.Vendor {
+	slices.SortFunc(out, func(first, second VendorSpec) int {
+
+		if first.Vendor < second.Vendor {
 			return -1
 		}
 
-		if a.Vendor > b.Vendor {
+		if first.Vendor > second.Vendor {
 			return 1
 		}
 
@@ -111,15 +113,15 @@ func (r *Registry) List() []VendorSpec {
 // Clone returns an independent shallow copy of r so callers can register
 // request-scoped or startup-loaded plugin vendors without mutating a shared
 // registry.
-func (r *Registry) Clone() *Registry {
+func (registry *Registry) Clone() *Registry {
 
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
 
 	cp := &Registry{
-		specs: make(map[Vendor]VendorSpec, len(r.specs)),
+		specs: make(map[Vendor]VendorSpec, len(registry.specs)),
 	}
 
-	maps.Copy(cp.specs, r.specs)
+	maps.Copy(cp.specs, registry.specs)
 	return cp
 }

@@ -26,9 +26,9 @@ const (
 )
 
 // HeaderValue returns the X-Cache response header token ("HIT", "STALE", or "MISS").
-func (s CacheStatus) HeaderValue() string {
+func (status CacheStatus) HeaderValue() string {
 
-	switch s {
+	switch status {
 	case CacheStatusHit:
 		return "HIT"
 
@@ -60,6 +60,7 @@ func withCacheCallInfo(ctx context.Context) (context.Context, *cacheCallInfo) {
 }
 
 func setCacheCallInfo(ctx context.Context, status CacheStatus, revision string) {
+
 	if info, ok := ctx.Value(cacheInfoKeyType{}).(*cacheCallInfo); ok && info != nil {
 		info.status = status
 		info.revision = revision
@@ -98,16 +99,16 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 		backend = req.Addr
 	}
 
-	af := req.AddressFamily
-	if af == "" {
-		af = bgpsieve.IPv4
+	family := req.AddressFamily
+	if family == "" {
+		family = bgpsieve.IPv4
 	}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "v2|b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|ro=%t|ru=%t|o=%s|x=%s",
+	var second strings.Builder
+	fmt.Fprintf(&second, "v2|b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|ro=%t|ru=%t|o=%s|x=%s",
 		backend,
 		strings.Join(sources, ","),
-		af,
+		family,
 		req.ExpandPrefixes,
 		req.ValidateASNs,
 		req.ASN32,
@@ -123,6 +124,6 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 		strings.Join(stoplist, ","),
 	)
 
-	sum := sha256.Sum256([]byte(b.String()))
+	sum := sha256.Sum256([]byte(second.String()))
 	return hex.EncodeToString(sum[:16])
 }

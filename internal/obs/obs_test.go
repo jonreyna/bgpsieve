@@ -34,20 +34,20 @@ func TestTraceContextHandlerAndLoggerFormats(t *testing.T) {
 	t.Parallel()
 
 	sr := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	tracing := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
+	t.Cleanup(func() { _ = tracing.Shutdown(context.Background()) })
 
 	var buf bytes.Buffer
-	lv := new(slog.LevelVar)
-	lv.Set(slog.LevelDebug)
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(slog.LevelDebug)
 
-	logger, err := obs.NewLogger(&buf, "json", lv)
+	logger, err := obs.NewLogger(&buf, "json", levelVar)
 	if err != nil {
 		t.Fatalf("NewLogger json: %v", err)
 	}
 
-	ctx, span := tp.Tracer("test").Start(context.Background(), "root")
-	sc := span.SpanContext()
+	ctx, span := tracing.Tracer("test").Start(context.Background(), "root")
+	spanCtx := span.SpanContext()
 
 	logger.WithGroup("req").With(slog.String("k", "v")).InfoContext(ctx, "request completed", slog.Int("code", 200))
 	span.End()
@@ -58,8 +58,8 @@ func TestTraceContextHandlerAndLoggerFormats(t *testing.T) {
 	}
 
 	reqGroup, _ := rec["req"].(map[string]any)
-	if reqGroup["trace_id"] != sc.TraceID().String() || reqGroup["span_id"] != sc.SpanID().String() {
-		t.Fatalf("trace correlation missing: got %v, want trace=%s span=%s", rec, sc.TraceID(), sc.SpanID())
+	if reqGroup["trace_id"] != spanCtx.TraceID().String() || reqGroup["span_id"] != spanCtx.SpanID().String() {
+		t.Fatalf("trace correlation missing: got %v, want trace=%s span=%s", rec, spanCtx.TraceID(), spanCtx.SpanID())
 	}
 
 	// GCP JSON key mapping.
@@ -76,14 +76,14 @@ func TestTraceContextHandlerAndLoggerFormats(t *testing.T) {
 
 	// Text format.
 	buf.Reset()
-	textLogger, err := obs.NewLogger(&buf, "text", lv)
+	textLogger, err := obs.NewLogger(&buf, "text", levelVar)
 	if err != nil {
 		t.Fatalf("NewLogger text: %v", err)
 	}
 
 	textLogger.ErrorContext(ctx, "decode boom")
 
-	if !strings.Contains(buf.String(), "decode boom") || !strings.Contains(buf.String(), sc.TraceID().String()) {
+	if !strings.Contains(buf.String(), "decode boom") || !strings.Contains(buf.String(), spanCtx.TraceID().String()) {
 		t.Fatalf("unexpected text error log: %s", buf.String())
 	}
 
@@ -117,18 +117,18 @@ func TestNewTracingNoopAndOTLP(t *testing.T) {
 
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 
-	tp, err := obs.NewTracing(context.Background(), nil)
+	tracing, err := obs.NewTracing(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("NewTracing noop failed: %v", err)
 	}
 
-	_, span := tp.Tracer("noop").Start(context.Background(), "op")
+	_, span := tracing.Tracer("noop").Start(context.Background(), "op")
 	if span.SpanContext().IsValid() {
 		t.Fatal("expected invalid SpanContext from noop provider")
 	}
 
 	span.End()
-	if sdErr := tp.Shutdown(context.Background()); sdErr != nil {
+	if sdErr := tracing.Shutdown(context.Background()); sdErr != nil {
 		t.Fatalf("noop shutdown failed: %v", sdErr)
 	}
 
@@ -184,8 +184,8 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 
 	t.Parallel()
 
-	sr := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
 	tracer := tp.Tracer("bgpsieve.test")
@@ -207,6 +207,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 
 	// 1. Querier middleware chain: trace -> metrics -> log -> stub.
 	stubQ := irrd.QuerierFunc(func(_ context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
 		if req.Backend == "broken" {
 			return nil, irrd.ErrCircuitOpen
 		}
@@ -221,7 +222,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 		}, nil
 	})
 
-	q := irrd.QuerierChain(
+	query := irrd.QuerierChain(
 		obs.QuerierMiddlewareTrace(tracer),
 		obs.QuerierMiddlewareMetrics(irrdMetrics),
 		obs.QuerierMiddlewareLog(logger),
@@ -231,7 +232,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 	)(stubQ)
 
 	ctx, parent := tracer.Start(context.Background(), "parent")
-	_, err = q.QueryBatch(ctx, &irrd.BatchRequest{
+	_, err = query.QueryBatch(ctx, &irrd.BatchRequest{
 		Backend:  "radb",
 		Addr:     "whois.radb.net:43",
 		Commands: []string{"!iAS-A,1", "!gas100", "!6as100", "!sRADB", "!nagent", "!q"},
@@ -241,15 +242,15 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 		t.Fatalf("QueryBatch failed: %v", err)
 	}
 
-	if _, cbErr := q.QueryBatch(ctx, &irrd.BatchRequest{Backend: "broken", Commands: []string{"!gas200"}}); !errors.Is(cbErr, irrd.ErrCircuitOpen) {
+	if _, cbErr := query.QueryBatch(ctx, &irrd.BatchRequest{Backend: "broken", Commands: []string{"!gas200"}}); !errors.Is(cbErr, irrd.ErrCircuitOpen) {
 		t.Fatalf("expected ErrCircuitOpen, got %v", cbErr)
 	}
 
 	// 2. Expander middleware chain.
-	v4 := radix.IPv4Tree()
-	v4.Insert(netip.MustParsePrefix("10.0.0.0/24"))
-	v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
-	v4.Insert(netip.MustParsePrefix("81.9.1.0/24"))
+	ipv4 := radix.IPv4Tree()
+	ipv4.Insert(netip.MustParsePrefix("10.0.0.0/24"))
+	ipv4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
+	ipv4.Insert(netip.MustParsePrefix("81.9.1.0/24"))
 	asSet := asn.NewSet()
 	asSet.Add(20597)
 
@@ -261,12 +262,13 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 		obs.ExpanderMiddlewareMetrics(nil),
 		obs.ExpanderMiddlewareLog(nil),
 	)(bgpsieve.ExpanderFunc(func(_ context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 		if req.Backend == "fail" {
 			return nil, errors.New("upstream fail")
 		}
 
 		return &bgpsieve.RawResult{
-			V4:              v4,
+			V4:              ipv4,
 			V6:              radix.IPv6Tree(),
 			ASNs:            asSet,
 			IRRdQueries:     0,
@@ -332,7 +334,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 	parent.End()
 
 	// Verify span hierarchy, events, and error recording.
-	ended := sr.Ended()
+	ended := recorder.Ended()
 	spanByName := make(map[string]sdktrace.ReadOnlySpan)
 	for _, s := range ended {
 		spanByName[s.Name()] = s
@@ -384,7 +386,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 		PrefixesCount: genPfx,
 		ASNsCount:     genASN,
 	})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
-		return &bgpsieve.RawResult{V4: v4, ASNs: asSet}, nil
+		return &bgpsieve.RawResult{V4: ipv4, ASNs: asSet}, nil
 	}))
 
 	if _, err := genExp.Expand(ctx, &bgpsieve.ExpandRequest{}); err != nil {

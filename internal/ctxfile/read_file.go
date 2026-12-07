@@ -23,26 +23,26 @@ func ReadFile(ctx context.Context, path string, limit int64, check func(fs.FileI
 		return nil, nil, ctxErr
 	}
 
-	f, err := os.Open(path) //nolint:gosec // G304: callers pass paths the operator named.
+	file, err := os.Open(path) //nolint:gosec // G304: callers pass paths the operator named.
 	if err != nil {
 		return nil, nil, err
 	}
 
-	stop := context.AfterFunc(ctx, func() { _ = f.Close() }) //nolint:gosec // G104: ReadFile then returns ctx's error, so the close error is moot.
+	stop := context.AfterFunc(ctx, func() { _ = file.Close() }) //nolint:gosec // G104: ReadFile then returns ctx's error, so the close error is moot.
 
-	info, err = f.Stat()
+	info, err = file.Stat()
 	if err == nil && check != nil {
 		err = check(info)
 	}
 
 	if err == nil {
-		data, err = readAll(ctx, f, limit)
+		data, err = readAll(ctx, file, limit)
 	}
 
 	// When stop reports false, ctx's end has already closed f.
 	stopped := stop()
 	if stopped {
-		if closeErr := f.Close(); closeErr != nil && err == nil {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
 			err = closeErr
 		}
 	}
@@ -61,14 +61,14 @@ func ReadFile(ctx context.Context, path string, limit int64, check func(fs.FileI
 func readAll(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
 
 	var buf bytes.Buffer
-	lr := io.LimitReader(r, limit+1)
+	lrVal := io.LimitReader(r, limit+1)
 	chunk := make([]byte, chunkSize)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 
-		n, err := lr.Read(chunk)
+		n, err := lrVal.Read(chunk)
 		buf.Write(chunk[:n])
 		if errors.Is(err, io.EOF) {
 			return buf.Bytes(), nil

@@ -25,6 +25,7 @@ func TestConsumerHarnesses(t *testing.T) {
 	srv := setupOracleServer(t)
 
 	t.Run("arouteserver_bgpq3_and_bgpq4", func(t *testing.T) {
+
 		t.Parallel()
 
 		// ARouteServer bgpq3 ASN list: -h <host> -S <sources> -3 -j -f 1 -l asn_list <asset>
@@ -62,12 +63,12 @@ func TestConsumerHarnesses(t *testing.T) {
 		}
 
 		// ARouteServer IPv4 and IPv6 aggregated prefix lists: -4/-6 -A -j -l prefix_list <asset>.
-		for _, af := range []string{"-4", "-6"} {
+		for _, family := range []string{"-4", "-6"} {
 			pOut, pErr, pCode := runCLI(t, goBgpq4, []string{
-				"-h", srv.Addr(), af, "-A", "-j", "-l", "prefix_list", "AS-BASIC",
+				"-h", srv.Addr(), family, "-A", "-j", "-l", "prefix_list", "AS-BASIC",
 			}, nil)
 			if pCode != 0 {
-				t.Fatalf("ARouteServer %s prefixes failed (code %d): %s", af, pCode, pErr)
+				t.Fatalf("ARouteServer %s prefixes failed (code %d): %s", family, pCode, pErr)
 			}
 
 			var pDoc map[string][]consumerPrefixEntry
@@ -76,12 +77,13 @@ func TestConsumerHarnesses(t *testing.T) {
 			}
 
 			if len(pDoc["prefix_list"]) == 0 {
-				t.Fatalf("expected non-empty ARouteServer %s prefix_list", af)
+				t.Fatalf("expected non-empty ARouteServer %s prefix_list", family)
 			}
 		}
 	})
 
 	t.Run("peering_manager_bgpq4", func(t *testing.T) {
+
 		t.Parallel()
 
 		// Peering Manager requires basename "bgpq4" and invokes:
@@ -105,6 +107,7 @@ func TestConsumerHarnesses(t *testing.T) {
 	})
 
 	t.Run("ixp_manager_bgpq3_and_bgpq4", func(t *testing.T) {
+
 		t.Parallel()
 
 		// IXP Manager BgpqBase.php:
@@ -158,6 +161,7 @@ func TestConsumerHarnesses(t *testing.T) {
 	})
 
 	t.Run("bgpq4_manual_examples_match_c_oracle", func(t *testing.T) {
+
 		t.Parallel()
 
 		cBin := resolveBgpq4Binary(t, "BGPQ4_BIN", "bgpq4")

@@ -100,8 +100,8 @@ func TestLoadFromIRRd(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
@@ -112,24 +112,24 @@ func TestLoadFromIRRd(t *testing.T) {
 
 			t.Cleanup(func() { _ = srv.Close() })
 
-			for _, obj := range tc.objects {
+			for _, obj := range test.objects {
 				if setErr := srv.SetRouteObject("RPKI", obj); setErr != nil {
 					t.Fatalf("SetRouteObject: %v", setErr)
 				}
 			}
 
-			srv.SetFaults(irrdtest.FaultConfig{ErrorReplies: tc.errorReplies})
+			srv.SetFaults(irrdtest.FaultConfig{ErrorReplies: test.errorReplies})
 
 			pool := irrd.NewPool(nil)
 			t.Cleanup(func() { _ = pool.Close() })
 
-			prefixes := make([]netip.Prefix, len(tc.prefixes))
-			for i, p := range tc.prefixes {
+			prefixes := make([]netip.Prefix, len(test.prefixes))
+			for i, p := range test.prefixes {
 				prefixes[i] = netip.MustParsePrefix(p)
 			}
 
 			tbl, err := rpki.LoadFromIRRd(context.Background(), pool, "local", srv.Addr(), prefixes)
-			if tc.wantErr {
+			if test.wantErr {
 				if _, ok := errors.AsType[*irrd.ErrorProtocol](err); !ok {
 					t.Fatalf("LoadFromIRRd error = %v, want an IRRd protocol error", err)
 				}
@@ -141,12 +141,12 @@ func TestLoadFromIRRd(t *testing.T) {
 				t.Fatalf("LoadFromIRRd error: %v", err)
 			}
 
-			if got := tbl.All(); !slices.Equal(got, tc.wantVRPs) {
-				t.Errorf("VRPs = %v, want %v", got, tc.wantVRPs)
+			if got := tbl.All(); !slices.Equal(got, test.wantVRPs) {
+				t.Errorf("VRPs = %v, want %v", got, test.wantVRPs)
 			}
 
-			if got := tbl.Metadata().Malformed; got != tc.wantMalformed {
-				t.Errorf("Malformed = %d, want %d", got, tc.wantMalformed)
+			if got := tbl.Metadata().Malformed; got != test.wantMalformed {
+				t.Errorf("Malformed = %d, want %d", got, test.wantMalformed)
 			}
 
 			for _, q := range srv.RecordedQueries() {

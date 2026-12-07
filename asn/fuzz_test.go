@@ -28,21 +28,22 @@ func FuzzParseASN(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, input string) {
-		a, err := Parse(input)
+
+		first, err := Parse(input)
 		if err != nil {
 			return
 		}
 
-		plain := a.FormatAsplain()
+		plain := first.FormatAsplain()
 		gotPlain, err := Parse(plain)
-		if err != nil || gotPlain != a {
-			t.Fatalf("round-trip asplain failed: input=%q asn=%d plain=%q got=%d err=%v", input, a, plain, gotPlain, err)
+		if err != nil || gotPlain != first {
+			t.Fatalf("round-trip asplain failed: input=%q asn=%d plain=%q got=%d err=%v", input, first, plain, gotPlain, err)
 		}
 
-		dot := a.FormatAsdot()
+		dot := first.FormatAsdot()
 		gotDot, err := Parse(dot)
-		if err != nil || gotDot != a {
-			t.Fatalf("round-trip asdot failed: input=%q asn=%d dot=%q got=%d err=%v", input, a, dot, gotDot, err)
+		if err != nil || gotDot != first {
+			t.Fatalf("round-trip asdot failed: input=%q asn=%d dot=%q got=%d err=%v", input, first, dot, gotDot, err)
 		}
 	})
 }

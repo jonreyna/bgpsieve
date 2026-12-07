@@ -52,21 +52,22 @@ func TestLiveIRRdSmoke(t *testing.T) {
 		{name: "as_eltel_aspath_validated", args: []string{"-h", host, "-3wf", "20597", "-l", "ELTEL-AS", "AS-ELTEL"}},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			qCtx, qCancel := context.WithTimeout(ctx, 25*time.Second)
 			defer qCancel()
 
 			var goOut, goErr bytes.Buffer
-			goCmd := exec.CommandContext(qCtx, goBin, tc.args...)
+			goCmd := exec.CommandContext(qCtx, goBin, test.args...)
 			goCmd.Stdout = &goOut
 			goCmd.Stderr = &goErr
 			if err := goCmd.Run(); err != nil {
-				t.Fatalf("bgpsieve %v failed: %v\nstderr=%s", tc.args, err, goErr.String())
+				t.Fatalf("bgpsieve %v failed: %v\nstderr=%s", test.args, err, goErr.String())
 			}
 
 			if strings.TrimSpace(goOut.String()) == "" {
-				t.Fatalf("bgpsieve %v produced empty stdout", tc.args)
+				t.Fatalf("bgpsieve %v produced empty stdout", test.args)
 			}
 
 			if !hasCOracle {
@@ -74,16 +75,16 @@ func TestLiveIRRdSmoke(t *testing.T) {
 			}
 
 			var cOut, cErr bytes.Buffer
-			cCmd := exec.CommandContext(qCtx, cBin, tc.args...)
+			cCmd := exec.CommandContext(qCtx, cBin, test.args...)
 			cCmd.Stdout = &cOut
 			cCmd.Stderr = &cErr
 			if err := cCmd.Run(); err != nil {
-				t.Fatalf("c bgpq3 %v failed: %v\nstderr=%s", tc.args, err, cErr.String())
+				t.Fatalf("c bgpq3 %v failed: %v\nstderr=%s", test.args, err, cErr.String())
 			}
 
 			if goOut.String() != cOut.String() {
 				t.Fatalf("live IRRd parity mismatch for %v\n--- go ---\n%s\n--- c ---\n%s",
-					tc.args, goOut.String(), cOut.String())
+					test.args, goOut.String(), cOut.String())
 			}
 		})
 	}

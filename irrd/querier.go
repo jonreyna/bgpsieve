@@ -19,6 +19,7 @@ type Querier interface {
 func QuerierChain(outer QuerierMiddleware, others ...QuerierMiddleware) QuerierMiddleware {
 
 	return func(next Querier) Querier {
+
 		for _, mw := range slices.Backward(others) {
 			next = mw(next)
 		}

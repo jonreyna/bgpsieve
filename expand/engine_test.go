@@ -80,6 +80,7 @@ func TestStaticPrefixesZeroDial(t *testing.T) {
 	})
 
 	t.Run("ipv4_prefixes_and_ranges_nil_querier", func(t *testing.T) {
+
 		t.Parallel()
 
 		eng := expand.NewEngine(nil)
@@ -122,6 +123,7 @@ func TestStaticPrefixesZeroDial(t *testing.T) {
 	})
 
 	t.Run("ipv6_and_mixed_af_no_source_pin_collision", func(t *testing.T) {
+
 		t.Parallel()
 
 		eng := expand.NewEngine(failQuerier)
@@ -164,6 +166,7 @@ func TestStaticPrefixesZeroDial(t *testing.T) {
 	})
 
 	t.Run("direct_asn_without_prefix_or_validation_zero_dial", func(t *testing.T) {
+
 		t.Parallel()
 
 		eng := expand.NewEngine(failQuerier)
@@ -196,6 +199,7 @@ func TestValidationAndClassificationErrors(t *testing.T) {
 	eng := expand.NewEngine(nil)
 
 	t.Run("invalid_queries", func(t *testing.T) {
+
 		t.Parallel()
 
 		if _, err := eng.Expand(context.Background(), nil); !errors.Is(err, expand.ErrInvalidQuery) {
@@ -221,6 +225,7 @@ func TestValidationAndClassificationErrors(t *testing.T) {
 	})
 
 	t.Run("nil_querier_when_irrd_needed", func(t *testing.T) {
+
 		t.Parallel()
 
 		_, err := eng.Expand(context.Background(), &expand.Query{
@@ -233,6 +238,7 @@ func TestValidationAndClassificationErrors(t *testing.T) {
 	})
 
 	t.Run("invalid_objects_and_injection", func(t *testing.T) {
+
 		t.Parallel()
 
 		badObjects := []string{
@@ -295,6 +301,7 @@ func TestValidationAndClassificationErrors(t *testing.T) {
 	})
 
 	t.Run("static_range_too_large", func(t *testing.T) {
+
 		t.Parallel()
 
 		_, err := eng.Expand(context.Background(), &expand.Query{
@@ -383,6 +390,7 @@ func TestBFSDepthLimitCyclesAndStoplist(t *testing.T) {
 	srv.SetFixture("", "!iAS-EMPTY")
 
 	t.Run("max_depth_1", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -406,6 +414,7 @@ func TestBFSDepthLimitCyclesAndStoplist(t *testing.T) {
 	})
 
 	t.Run("max_depth_2_with_stoplist_and_asdot_stop", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -436,6 +445,7 @@ func TestBFSDepthLimitCyclesAndStoplist(t *testing.T) {
 	})
 
 	t.Run("unlimited_depth_with_cycles_and_stoplist", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -461,6 +471,7 @@ func TestBFSDepthLimitCyclesAndStoplist(t *testing.T) {
 	})
 
 	t.Run("all_roots_stopped_zero_queries", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -497,6 +508,7 @@ func TestSourcePinningAndPrecedence(t *testing.T) {
 	srv.SetFixture("RADB", "!iRS-LOCAL,1", "10.20.0.0/16")
 
 	t.Run("fast_path_source_pin_as_set_asn_and_rset", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -529,6 +541,7 @@ func TestSourcePinningAndPrecedence(t *testing.T) {
 	})
 
 	t.Run("pinned_asn_uses_pinned_source", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -549,6 +562,7 @@ func TestSourcePinningAndPrecedence(t *testing.T) {
 	})
 
 	t.Run("bfs_wave0_pinned_child_uses_default_sources", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -589,6 +603,7 @@ func TestASNFilteringPoliciesAndMaxASNs(t *testing.T) {
 	srv.SetFixture("", "!iAS-BFS", "AS100", "AS200", "AS300")
 
 	t.Run("aspath_without_asn32_maps_4byte_to_23456", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -609,6 +624,7 @@ func TestASNFilteringPoliciesAndMaxASNs(t *testing.T) {
 	})
 
 	t.Run("asn32_enabled_drops_23456_and_special", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -628,6 +644,7 @@ func TestASNFilteringPoliciesAndMaxASNs(t *testing.T) {
 	})
 
 	t.Run("allow_23456_and_special", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -649,6 +666,7 @@ func TestASNFilteringPoliciesAndMaxASNs(t *testing.T) {
 	})
 
 	t.Run("max_asns_direct_fast_and_bfs", func(t *testing.T) {
+
 		t.Parallel()
 
 		if _, err := eng.Expand(context.Background(), &expand.Query{
@@ -702,6 +720,7 @@ func TestRouteSetsMixedAFAndValidateASNs(t *testing.T) {
 	// AS300 has neither v4 nor v6 (returns 'D').
 
 	t.Run("route_sets_mixed_af", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -740,6 +759,7 @@ func TestRouteSetsMixedAFAndValidateASNs(t *testing.T) {
 	})
 
 	t.Run("route_set_range_bomb_fails_fast", func(t *testing.T) {
+
 		t.Parallel()
 
 		_, err := eng.Expand(context.Background(), &expand.Query{
@@ -755,6 +775,7 @@ func TestRouteSetsMixedAFAndValidateASNs(t *testing.T) {
 	})
 
 	t.Run("route_set_ignored_when_expand_prefixes_false", func(t *testing.T) {
+
 		t.Parallel()
 
 		res, err := eng.Expand(context.Background(), &expand.Query{
@@ -773,6 +794,7 @@ func TestRouteSetsMixedAFAndValidateASNs(t *testing.T) {
 	})
 
 	t.Run("validate_asns_ipv4_ipv6_and_mixed", func(t *testing.T) {
+
 		t.Parallel()
 
 		resV4, err := eng.Expand(context.Background(), &expand.Query{
@@ -837,6 +859,7 @@ func TestProtocolErrorsAndFaults(t *testing.T) {
 	t.Parallel()
 
 	t.Run("irrd_F_and_E_errors_propagate", func(t *testing.T) {
+
 		t.Parallel()
 
 		srv, eng := newTestPoolServer(t)
@@ -886,6 +909,7 @@ func TestProtocolErrorsAndFaults(t *testing.T) {
 	})
 
 	t.Run("response_count_mismatch_and_control_token", func(t *testing.T) {
+
 		t.Parallel()
 
 		badCount := irrd.QuerierFunc(func(context.Context, *irrd.BatchRequest) ([]irrd.Response, error) {
@@ -924,6 +948,7 @@ func TestProtocolErrorsAndFaults(t *testing.T) {
 	})
 
 	t.Run("asn_route_range_bomb_fails_fast", func(t *testing.T) {
+
 		t.Parallel()
 
 		bombQuerier := irrd.QuerierFunc(func(context.Context, *irrd.BatchRequest) ([]irrd.Response, error) {
@@ -945,6 +970,7 @@ func TestProtocolErrorsAndFaults(t *testing.T) {
 	})
 
 	t.Run("context_canceled", func(t *testing.T) {
+
 		t.Parallel()
 
 		srv, eng := newTestPoolServer(t)
@@ -973,13 +999,14 @@ func TestEngineConcurrentStateless(t *testing.T) {
 	srv.SetFixture("", "!gas200", "198.51.100.0/24")
 
 	const workers = 24
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	errs := make(chan error, workers)
 
 	for i := range workers {
-		wg.Add(1)
+		group.Add(1)
 		go func(id int) {
-			defer wg.Done()
+
+			defer group.Done()
 
 			obj := "AS-A"
 			wantPrefix := netip.MustParsePrefix("192.0.2.0/24")
@@ -1005,7 +1032,7 @@ func TestEngineConcurrentStateless(t *testing.T) {
 		}(i)
 	}
 
-	wg.Wait()
+	group.Wait()
 	close(errs)
 
 	for err := range errs {

@@ -45,24 +45,24 @@ func newGenerateJSON(env *GenerateResponse, res *bgpsieve.Result, withEntries bo
 // the caller. Its fields come out in the order encoding/json would use, since
 // entries follow config and AS-mode responses, the only ones with asns, carry
 // no entries.
-func (g *generateJSON) writeTo(bw *bufio.Writer) error {
+func (encoder *generateJSON) writeTo(buffered *bufio.Writer) error {
 
-	if _, err := bw.Write(g.head); err != nil {
+	if _, err := buffered.Write(encoder.head); err != nil {
 		return err
 	}
 
-	if g.result != nil {
-		if err := writeEntries(bw, g.result); err != nil {
+	if encoder.result != nil {
+		if err := writeEntries(buffered, encoder.result); err != nil {
 			return err
 		}
 	}
 
-	return bw.WriteByte('}')
+	return buffered.WriteByte('}')
 }
 
-func writeEntries(bw *bufio.Writer, res *bgpsieve.Result) error {
+func writeEntries(buffered *bufio.Writer, res *bgpsieve.Result) error {
 
-	if _, err := bw.WriteString(`,"entries":[`); err != nil {
+	if _, err := buffered.WriteString(`,"entries":[`); err != nil {
 		return err
 	}
 
@@ -70,7 +70,7 @@ func writeEntries(bw *bufio.Writer, res *bgpsieve.Result) error {
 	writeEntry := func(dto GenerateEntryDTO) error {
 
 		if !first {
-			if err := bw.WriteByte(','); err != nil {
+			if err := buffered.WriteByte(','); err != nil {
 				return err
 			}
 		}
@@ -81,7 +81,7 @@ func writeEntries(bw *bufio.Writer, res *bgpsieve.Result) error {
 			return err
 		}
 
-		_, err = bw.Write(b)
+		_, err = buffered.Write(b)
 		return err
 	}
 
@@ -101,7 +101,7 @@ func writeEntries(bw *bufio.Writer, res *bgpsieve.Result) error {
 		}
 	}
 
-	return bw.WriteByte(']')
+	return buffered.WriteByte(']')
 }
 
 // resultEntryCount reports how many prefix entries res holds.
@@ -111,14 +111,14 @@ func resultEntryCount(res *bgpsieve.Result) int {
 		return 0
 	}
 
-	n := 0
+	count := 0
 	if res.V4 != nil {
-		n += res.V4.Len()
+		count += res.V4.Len()
 	}
 
 	if res.V6 != nil {
-		n += res.V6.Len()
+		count += res.V6.Len()
 	}
 
-	return n
+	return count
 }

@@ -34,19 +34,19 @@ func expandSmallUniverse(entries []radix.Entry, baseAddr uint32, baseBits, maxBi
 
 func matchesAnyEntry(entries []radix.Entry, cand netip.Prefix) bool {
 
-	for _, e := range entries {
-		if !e.IsAggregate {
-			if e.Prefix == cand {
+	for _, entry := range entries {
+		if !entry.IsAggregate {
+			if entry.Prefix == cand {
 				return true
 			}
 
 			continue
 		}
 
-		if e.Prefix.Bits() <= cand.Bits() &&
-			e.Prefix.Contains(cand.Addr()) &&
-			cand.Bits() >= int(e.AggregateLow) &&
-			cand.Bits() <= int(e.AggregateHi) {
+		if entry.Prefix.Bits() <= cand.Bits() &&
+			entry.Prefix.Contains(cand.Addr()) &&
+			cand.Bits() >= int(entry.AggregateLow) &&
+			cand.Bits() <= int(entry.AggregateHi) {
 			return true
 		}
 	}
@@ -126,18 +126,18 @@ func TestPropertyAggregationExactnessAndOptimality(t *testing.T) {
 			}
 		}
 
-		for p := range exactByPrefix {
-			if p.Bits() <= baseBits {
+		for prefix := range exactByPrefix {
+			if prefix.Bits() <= baseBits {
 				continue
 			}
 
 			var b [4]byte
-			raw := binary.BigEndian.Uint32(p.Addr().AsSlice())
-			siblingRaw := raw ^ (uint32(1) << (32 - p.Bits()))
+			raw := binary.BigEndian.Uint32(prefix.Addr().AsSlice())
+			siblingRaw := raw ^ (uint32(1) << (32 - prefix.Bits()))
 			binary.BigEndian.PutUint32(b[:], siblingRaw)
-			sibling := netip.PrefixFrom(netip.AddrFrom4(b), p.Bits())
+			sibling := netip.PrefixFrom(netip.AddrFrom4(b), prefix.Bits())
 			if exactByPrefix[sibling] {
-				t.Fatalf("trial %d: Aggregate missed sibling pair %s and %s", trial, p, sibling)
+				t.Fatalf("trial %d: Aggregate missed sibling pair %s and %s", trial, prefix, sibling)
 			}
 		}
 	}
@@ -162,13 +162,14 @@ func TestPropertyOrderIndependenceAndDeterminism(t *testing.T) {
 		}
 
 		build := func(order []netip.Prefix) []radix.Entry {
-			tr := radix.IPv4Tree()
+
+			tree := radix.IPv4Tree()
 			for _, p := range order {
-				tr.Insert(p)
+				tree.Insert(p)
 			}
 
-			tr.Aggregate()
-			return slices.Collect(tr.Entries())
+			tree.Aggregate()
+			return slices.Collect(tree.Entries())
 		}
 
 		first := build(prefixes)
@@ -199,25 +200,26 @@ func TestPropertyIPv6AggregationOrderIndependence(t *testing.T) {
 		n := 5 + rng.IntN(30)
 		prefixes := make([]netip.Prefix, 0, n)
 		for range n {
-			var b [16]byte
-			b[0] = 0x20
-			b[1] = 0x01
-			b[2] = 0x0d
-			b[3] = 0xb8
-			b[4] = byte(rng.IntN(16))
-			b[5] = byte(rng.IntN(256))
+			var data [16]byte
+			data[0] = 0x20
+			data[1] = 0x01
+			data[2] = 0x0d
+			data[3] = 0xb8
+			data[4] = byte(rng.IntN(16))
+			data[5] = byte(rng.IntN(256))
 			bits := 36 + rng.IntN(13) // /36../48
-			prefixes = append(prefixes, netip.PrefixFrom(netip.AddrFrom16(b), bits).Masked())
+			prefixes = append(prefixes, netip.PrefixFrom(netip.AddrFrom16(data), bits).Masked())
 		}
 
 		run := func(list []netip.Prefix) []radix.Entry {
-			tr := radix.IPv6Tree()
+
+			tree := radix.IPv6Tree()
 			for _, p := range list {
-				tr.Insert(p)
+				tree.Insert(p)
 			}
 
-			tr.Aggregate()
-			return slices.Collect(tr.Entries())
+			tree.Aggregate()
+			return slices.Collect(tree.Entries())
 		}
 
 		baseline := run(prefixes)

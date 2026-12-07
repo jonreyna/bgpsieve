@@ -38,13 +38,14 @@ func TestValidateMatch(t *testing.T) {
 		{name: "delimiters_allowed", match: "community blackhole;\n    protocol bgp", allowDelimiters: true},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			err := format.ValidateMatch(tc.match, tc.allowDelimiters)
-			if tc.wantErr != errors.Is(err, format.ErrInvalidMatch) {
-				t.Fatalf("ValidateMatch(%q, %v) = %v, want error %v", tc.match, tc.allowDelimiters, err, tc.wantErr)
+			err := format.ValidateMatch(test.match, test.allowDelimiters)
+			if test.wantErr != errors.Is(err, format.ErrInvalidMatch) {
+				t.Fatalf("ValidateMatch(%q, %v) = %v, want error %v", test.match, test.allowDelimiters, err, test.wantErr)
 			}
 		})
 	}
@@ -70,13 +71,14 @@ func TestValidateName(t *testing.T) {
 		{name: "non_ascii", input: "naïve", wantErr: true},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			err := format.ValidateName(tc.input)
-			if tc.wantErr != errors.Is(err, format.ErrInvalidName) {
-				t.Fatalf("ValidateName(%q) = %v, want error %v", tc.input, err, tc.wantErr)
+			err := format.ValidateName(test.input)
+			if test.wantErr != errors.Is(err, format.ErrInvalidName) {
+				t.Fatalf("ValidateName(%q) = %v, want error %v", test.input, err, test.wantErr)
 			}
 		})
 	}
@@ -104,22 +106,23 @@ func TestRenderersRejectUnsafeNameAndMatch(t *testing.T) {
 
 	for _, spec := range reg.List() {
 		for _, gen := range spec.SupportedGenerations {
-			for _, tc := range cases {
-				t.Run(string(spec.Vendor)+"/"+string(gen)+"/"+tc.name, func(t *testing.T) {
+			for _, test := range cases {
+				t.Run(string(spec.Vendor)+"/"+string(gen)+"/"+test.name, func(t *testing.T) {
+
 					t.Parallel()
 
-					opts := tc.opts
+					opts := test.opts
 					opts.Generation = gen
 					opts.ASNumber = 100
 					opts.CustomFormat = "%n/%l\n"
 
 					var out bytes.Buffer
 					err := spec.Formatter.Format(context.Background(), &out, res, &opts)
-					if !errors.Is(err, tc.wantErr) {
-						t.Fatalf("Format error = %v, want %v", err, tc.wantErr)
+					if !errors.Is(err, test.wantErr) {
+						t.Fatalf("Format error = %v, want %v", err, test.wantErr)
 					}
 
-					if tc.wantErr != nil && out.Len() > 0 {
+					if test.wantErr != nil && out.Len() > 0 {
 						t.Fatalf("Format wrote %q before refusing", out.String())
 					}
 				})
@@ -132,7 +135,7 @@ func TestTemplateFormatterRejectsUnsafeNameAndMatch(t *testing.T) {
 
 	t.Parallel()
 
-	tf, err := format.NewTemplate("echo", "{{.Name}} {{.Match}}\n", 1<<10)
+	tmpl, err := format.NewTemplate("echo", "{{.Name}} {{.Match}}\n", 1<<10)
 	if err != nil {
 		t.Fatalf("NewTemplate: %v", err)
 	}
@@ -148,13 +151,14 @@ func TestTemplateFormatterRejectsUnsafeNameAndMatch(t *testing.T) {
 		{name: "safe", opts: format.Options{Name: "OK", Match: "community x"}},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
 			var out bytes.Buffer
-			if err := tf.Format(context.Background(), &out, res, &tc.opts); !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Format error = %v, want %v", err, tc.wantErr)
+			if err := tmpl.Format(context.Background(), &out, res, &test.opts); !errors.Is(err, test.wantErr) {
+				t.Fatalf("Format error = %v, want %v", err, test.wantErr)
 			}
 		})
 	}

@@ -17,9 +17,9 @@ const (
 
 // IsValid reports whether p is empty (defaulting to [UnknownOriginKeep]) or
 // one of the supported policy constants.
-func (p UnknownOriginPolicy) IsValid() bool {
+func (policy UnknownOriginPolicy) IsValid() bool {
 
-	switch p {
+	switch policy {
 	case "", UnknownOriginKeep, UnknownOriginDrop, UnknownOriginLookup:
 		return true
 

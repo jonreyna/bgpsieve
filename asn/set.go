@@ -34,46 +34,46 @@ func NewSet() *Set {
 }
 
 // Add inserts a into s. It returns true if a was not previously present.
-func (s *Set) Add(a ASN) bool {
+func (set *Set) Add(a ASN) bool {
 
-	hi := uint16(a >> 16)
-	lo := uint16(a & low16Mask)
+	high := uint16(a >> 16)
+	low := uint16(a & low16Mask)
 
-	if s.blocks == nil {
-		s.blocks = make(map[uint16]*[wordsPerBlock]uint64, 4)
+	if set.blocks == nil {
+		set.blocks = make(map[uint16]*[wordsPerBlock]uint64, 4)
 	}
 
-	blk, ok := s.blocks[hi]
+	blk, ok := set.blocks[high]
 	if !ok {
 		blk = new([wordsPerBlock]uint64)
-		s.blocks[hi] = blk
+		set.blocks[high] = blk
 	}
 
-	wordIdx := lo >> wordShift
-	mask := uint64(1) << (lo & wordMask)
+	wordIdx := low >> wordShift
+	mask := uint64(1) << (low & wordMask)
 	if blk[wordIdx]&mask != 0 {
 		return false
 	}
 
 	blk[wordIdx] |= mask
-	s.count++
+	set.count++
 	return true
 }
 
 // Delete removes a from s. It returns true if a was previously present.
-func (s *Set) Delete(a ASN) bool {
+func (set *Set) Delete(value ASN) bool {
 
-	if s == nil || s.count == 0 {
+	if set == nil || set.count == 0 {
 		return false
 	}
 
-	hi := uint16(a >> 16)
-	blk, ok := s.blocks[hi]
+	hi := uint16(value >> 16)
+	blk, ok := set.blocks[hi]
 	if !ok {
 		return false
 	}
 
-	lo := uint16(a & low16Mask)
+	lo := uint16(value & low16Mask)
 	wordIdx := lo >> wordShift
 	mask := uint64(1) << (lo & wordMask)
 	if blk[wordIdx]&mask == 0 {
@@ -81,80 +81,82 @@ func (s *Set) Delete(a ASN) bool {
 	}
 
 	blk[wordIdx] &^= mask
-	s.count--
+	set.count--
 	return true
 }
 
 // Contains reports whether a is present in s.
-func (s *Set) Contains(a ASN) bool {
+func (set *Set) Contains(value ASN) bool {
 
-	if s == nil || s.count == 0 {
+	if set == nil || set.count == 0 {
 		return false
 	}
 
-	hi := uint16(a >> 16)
-	blk, ok := s.blocks[hi]
+	hi := uint16(value >> 16)
+	blk, ok := set.blocks[hi]
 	if !ok {
 		return false
 	}
 
-	lo := uint16(a & low16Mask)
+	lo := uint16(value & low16Mask)
 	return blk[lo>>wordShift]&(uint64(1)<<(lo&wordMask)) != 0
 }
 
 // Len returns the number of ASNs currently stored in s.
-func (s *Set) Len() int {
-	if s == nil {
+func (set *Set) Len() int {
+
+	if set == nil {
 		return 0
 	}
 
-	return s.count
+	return set.count
 }
 
 // Empty reports whether s contains no ASNs.
-func (s *Set) Empty() bool {
-	return s == nil || s.count == 0
+func (set *Set) Empty() bool {
+	return set == nil || set.count == 0
 }
 
 // Clone returns an independent deep copy of s.
 // If s is nil, Clone returns nil.
-func (s *Set) Clone() *Set {
+func (set *Set) Clone() *Set {
 
-	if s == nil {
+	if set == nil {
 		return nil
 	}
 
-	cp := &Set{
-		blocks: make(map[uint16]*[wordsPerBlock]uint64, len(s.blocks)),
-		count:  s.count,
+	cloned := &Set{
+		blocks: make(map[uint16]*[wordsPerBlock]uint64, len(set.blocks)),
+		count:  set.count,
 	}
 
-	for hi, blk := range s.blocks {
+	for hi, blk := range set.blocks {
 		blkCopy := *blk
-		cp.blocks[hi] = &blkCopy
+		cloned.blocks[hi] = &blkCopy
 	}
 
-	return cp
+	return cloned
 }
 
 // All returns an iterator yielding every ASN in s in strictly ascending
 // numeric order.
-func (s *Set) All() iter.Seq[ASN] {
+func (set *Set) All() iter.Seq[ASN] {
 
 	return func(yield func(ASN) bool) {
-		if s == nil || s.count == 0 {
+
+		if set == nil || set.count == 0 {
 			return
 		}
 
-		keys := make([]uint16, 0, len(s.blocks))
-		for hi := range s.blocks {
+		keys := make([]uint16, 0, len(set.blocks))
+		for hi := range set.blocks {
 			keys = append(keys, hi)
 		}
 
 		slices.Sort(keys)
 
 		for _, hi := range keys {
-			blk := s.blocks[hi]
+			blk := set.blocks[hi]
 			base := uint32(hi) << 16
 			for wordIdx, word := range blk {
 				for word != 0 {
@@ -172,14 +174,14 @@ func (s *Set) All() iter.Seq[ASN] {
 }
 
 // Slice returns all ASNs in s in strictly ascending numeric order.
-func (s *Set) Slice() []ASN {
+func (set *Set) Slice() []ASN {
 
-	if s == nil || s.count == 0 {
+	if set == nil || set.count == 0 {
 		return nil
 	}
 
-	out := make([]ASN, 0, s.count)
-	for a := range s.All() {
+	out := make([]ASN, 0, set.count)
+	for a := range set.All() {
 		out = append(out, a)
 	}
 

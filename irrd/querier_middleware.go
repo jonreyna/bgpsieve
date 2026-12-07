@@ -20,30 +20,33 @@ type QuerierMiddleware func(Querier) Querier
 func QuerierMiddlewarePolite(cfg PoliteConfig) QuerierMiddleware {
 
 	var (
-		mu       sync.Mutex
+		lock     sync.Mutex
 		backends = make(map[string]*backendPolite)
 	)
 
 	getBackend := func(name string) *backendPolite {
-		mu.Lock()
-		defer mu.Unlock()
-		bp, ok := backends[name]
+
+		lock.Lock()
+		defer lock.Unlock()
+		bpVal, ok := backends[name]
 		if !ok {
-			bp = &backendPolite{
+			bpVal = &backendPolite{
 				name: name,
 				cfg:  cfg,
 				tb:   newTokenBucket(cfg.RequestsPerSecond, cfg.Burst),
 				sem:  make(chan struct{}, max(cfg.MaxConcurrent, 1)),
 			}
 
-			backends[name] = bp
+			backends[name] = bpVal
 		}
 
-		return bp
+		return bpVal
 	}
 
 	return func(next Querier) Querier {
+
 		return QuerierFunc(func(ctx context.Context, req *BatchRequest) ([]Response, error) {
+
 			key := ""
 			if req != nil {
 				key = req.Backend
@@ -58,6 +61,7 @@ func QuerierMiddlewarePolite(cfg PoliteConfig) QuerierMiddleware {
 }
 
 func isClientInputError(err error) bool {
+
 	return errors.Is(err, ErrInvalidSource) ||
 		errors.Is(err, ErrInvalidCommand) ||
 		errors.Is(err, ErrExcludeUnsupported) ||

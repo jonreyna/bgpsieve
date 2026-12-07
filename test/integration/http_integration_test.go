@@ -26,13 +26,13 @@ func reserveLocalPort(t *testing.T) string {
 
 	t.Helper()
 
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("reserve port: %v", err)
 	}
 
-	addr := ln.Addr().String()
-	_ = ln.Close()
+	addr := listener.Addr().String()
+	_ = listener.Close()
 	return addr
 }
 
@@ -101,6 +101,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 
 	waited := false
 	t.Cleanup(func() {
+
 		if !waited {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
@@ -135,7 +136,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	}
 
 	// 1. /healthz, /v1/info, /v1/status.
-	for _, tc := range []struct {
+	for _, test := range []struct {
 		url  string
 		want string
 	}{
@@ -143,16 +144,16 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 		{baseURL + "/v1/info", "Alexandre Snarskii"},
 		{baseURL + "/v1/status", `"status":"healthy"`},
 	} {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, tc.url, http.NoBody)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, test.url, http.NoBody)
 		resp, reqErr := client.Do(req)
 		if reqErr != nil {
-			t.Fatalf("GET %s: %v", tc.url, reqErr)
+			t.Fatalf("GET %s: %v", test.url, reqErr)
 		}
 
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), tc.want) {
-			t.Fatalf("GET %s: status=%d body=%s", tc.url, resp.StatusCode, string(body))
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), test.want) {
+			t.Fatalf("GET %s: status=%d body=%s", test.url, resp.StatusCode, string(body))
 		}
 	}
 
@@ -238,8 +239,8 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 func scrubDaemonEnv(env []string) []string {
 
 	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		key, _, _ := strings.Cut(kv, "=")
+	for _, kvVal := range env {
+		key, _, _ := strings.Cut(kvVal, "=")
 		if strings.HasPrefix(key, "BGPSIEVE_") ||
 			strings.HasPrefix(key, "OTEL_") ||
 			key == "XDG_CONFIG_HOME" ||
@@ -247,7 +248,7 @@ func scrubDaemonEnv(env []string) []string {
 			continue
 		}
 
-		out = append(out, kv)
+		out = append(out, kvVal)
 	}
 
 	return out

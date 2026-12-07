@@ -43,15 +43,16 @@ func WithSources(sources ...string) ClientOption {
 // !n<agent>. Passing an empty string disables sending !n.
 func WithIdentify(agent string) ClientOption {
 
-	return func(c *clientConfig) {
+	return func(config *clientConfig) {
+
 		if agent == "" {
-			c.disableIdentify = true
-			c.identify = ""
+			config.disableIdentify = true
+			config.identify = ""
 			return
 		}
 
-		c.disableIdentify = false
-		c.identify = agent
+		config.disableIdentify = false
+		config.identify = agent
 	}
 }
 

@@ -52,42 +52,42 @@ func NewMemoryCache(maxEntries int, ttl, staleTTL time.Duration) *MemoryCache {
 
 // SetMaxBytes overrides the approximate memory-byte budget enforced by c.
 // Passing maxBytes <= 0 disables byte-based eviction.
-func (c *MemoryCache) SetMaxBytes(maxBytes int64) {
+func (cache *MemoryCache) SetMaxBytes(maxBytes int64) {
 
-	if c == nil {
+	if cache == nil {
 		return
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.maxBytes = maxBytes
-	c.evictForBudgetLocked(0)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.maxBytes = maxBytes
+	cache.evictForBudgetLocked(0)
 }
 
 // MaxBytes returns the approximate memory-byte budget enforced by c.
-func (c *MemoryCache) MaxBytes() int64 {
+func (cache *MemoryCache) MaxBytes() int64 {
 
-	if c == nil {
+	if cache == nil {
 		return 0
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.maxBytes
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	return cache.maxBytes
 }
 
 // Get retrieves key from the cache, promoting it to MRU when present and not
 // past StaleUntil.
-func (c *MemoryCache) Get(_ context.Context, key string) (*CachedExpansion, bool) {
+func (cache *MemoryCache) Get(_ context.Context, key string) (*CachedExpansion, bool) {
 
-	if c == nil || c.maxEntries <= 0 {
+	if cache == nil || cache.maxEntries <= 0 {
 		return nil, false
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 
-	elem, ok := c.items[key]
+	elem, ok := cache.items[key]
 	if !ok {
 		return nil, false
 	}
@@ -98,70 +98,70 @@ func (c *MemoryCache) Get(_ context.Context, key string) (*CachedExpansion, bool
 	}
 
 	if !item.val.StaleUntil.IsZero() && time.Now().After(item.val.StaleUntil) {
-		c.removeElementLocked(elem)
+		cache.removeElementLocked(elem)
 		return nil, false
 	}
 
-	c.order.MoveToFront(elem)
+	cache.order.MoveToFront(elem)
 	return item.val, true
 }
 
 // Set stores val under key, evicting least-recently-used entries when entry
 // count or byte budget is reached. Single entries exceeding half the byte
 // budget are skipped to prevent one huge expansion from flushing the cache.
-func (c *MemoryCache) Set(_ context.Context, key string, val *CachedExpansion) {
+func (cache *MemoryCache) Set(_ context.Context, key string, val *CachedExpansion) {
 
-	if c == nil || c.maxEntries <= 0 || val == nil {
+	if cache == nil || cache.maxEntries <= 0 || val == nil {
 		return
 	}
 
 	estBytes := estimateCachedBytes(val)
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 
-	if c.maxBytes > 0 && estBytes > c.maxBytes/2 {
+	if cache.maxBytes > 0 && estBytes > cache.maxBytes/2 {
 		return
 	}
 
-	if elem, ok := c.items[key]; ok {
+	if elem, ok := cache.items[key]; ok {
 		if item, itemOK := elem.Value.(*memoryCacheItem); itemOK {
-			c.curBytes -= item.bytes
+			cache.curBytes -= item.bytes
 			item.val = val
 			item.bytes = estBytes
-			c.curBytes += estBytes
+			cache.curBytes += estBytes
 		}
 
-		c.order.MoveToFront(elem)
-		c.evictForBudgetLocked(0)
+		cache.order.MoveToFront(elem)
+		cache.evictForBudgetLocked(0)
 		return
 	}
 
-	c.evictForBudgetLocked(estBytes)
+	cache.evictForBudgetLocked(estBytes)
 
-	elem := c.order.PushFront(&memoryCacheItem{key: key, val: val, bytes: estBytes})
-	c.items[key] = elem
-	c.curBytes += estBytes
+	elem := cache.order.PushFront(&memoryCacheItem{key: key, val: val, bytes: estBytes})
+	cache.items[key] = elem
+	cache.curBytes += estBytes
 }
 
 // Invalidate removes all entries matching filter and returns the removed count.
-func (c *MemoryCache) Invalidate(_ context.Context, filter CacheFilter) int {
+func (cache *MemoryCache) Invalidate(_ context.Context, filter CacheFilter) int {
 
-	if c == nil {
+	if cache == nil {
 		return 0
 	}
 
 	backend := strings.TrimSpace(filter.Backend)
 	obj := strings.ToUpper(strings.TrimSpace(filter.Object))
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 
 	removed := 0
-	for elem := c.order.Front(); elem != nil; {
+	for elem := cache.order.Front(); elem != nil; {
 		next := elem.Next()
 		if item, ok := elem.Value.(*memoryCacheItem); ok && matchesCacheFilter(item.val, backend, obj) {
-			c.removeElementLocked(elem)
+			cache.removeElementLocked(elem)
 			removed++
 		}
 
@@ -169,82 +169,82 @@ func (c *MemoryCache) Invalidate(_ context.Context, filter CacheFilter) int {
 	}
 
 	if removed > 0 {
-		c.invalidated.Add(int64(removed))
+		cache.invalidated.Add(int64(removed))
 	}
 
 	return removed
 }
 
 // Stats returns a point-in-time snapshot of cache telemetry.
-func (c *MemoryCache) Stats() CacheStats {
+func (cache *MemoryCache) Stats() CacheStats {
 
-	if c == nil {
+	if cache == nil {
 		return CacheStats{}
 	}
 
-	c.mu.Lock()
-	entries := c.order.Len()
-	c.mu.Unlock()
+	cache.mu.Lock()
+	entries := cache.order.Len()
+	cache.mu.Unlock()
 
 	return CacheStats{
 		Entries:         entries,
-		Hits:            c.hits.Load(),
-		Misses:          c.misses.Load(),
-		Coalesced:       c.coalesced.Load(),
-		StaleServed:     c.staleServed.Load(),
-		Evictions:       c.evictions.Load(),
-		Invalidations:   c.invalidated.Load(),
-		TTLSeconds:      int64(c.ttl.Seconds()),
-		StaleTTLSeconds: int64(c.staleTTL.Seconds()),
+		Hits:            cache.hits.Load(),
+		Misses:          cache.misses.Load(),
+		Coalesced:       cache.coalesced.Load(),
+		StaleServed:     cache.staleServed.Load(),
+		Evictions:       cache.evictions.Load(),
+		Invalidations:   cache.invalidated.Load(),
+		TTLSeconds:      int64(cache.ttl.Seconds()),
+		StaleTTLSeconds: int64(cache.staleTTL.Seconds()),
 	}
 }
 
-func (c *MemoryCache) recordOutcome(status CacheStatus) {
+func (cache *MemoryCache) recordOutcome(status CacheStatus) {
 
-	if c == nil {
+	if cache == nil {
 		return
 	}
 
 	switch status {
 	case CacheStatusHit:
-		c.hits.Add(1)
+		cache.hits.Add(1)
 
 	case CacheStatusMiss:
-		c.misses.Add(1)
+		cache.misses.Add(1)
 
 	case CacheStatusCoalesced:
-		c.coalesced.Add(1)
+		cache.coalesced.Add(1)
 
 	case CacheStatusStale:
-		c.staleServed.Add(1)
+		cache.staleServed.Add(1)
 	}
 }
 
-func (c *MemoryCache) evictForBudgetLocked(incomingBytes int64) {
+func (cache *MemoryCache) evictForBudgetLocked(incomingBytes int64) {
 
-	for c.order.Len() > 0 && ((incomingBytes > 0 && c.order.Len() >= c.maxEntries) ||
-		(c.maxBytes > 0 && c.curBytes+incomingBytes > c.maxBytes)) {
-		oldest := c.order.Back()
+	for cache.order.Len() > 0 && ((incomingBytes > 0 && cache.order.Len() >= cache.maxEntries) ||
+		(cache.maxBytes > 0 && cache.curBytes+incomingBytes > cache.maxBytes)) {
+		oldest := cache.order.Back()
 		if oldest == nil {
 			break
 		}
 
-		c.removeElementLocked(oldest)
-		c.evictions.Add(1)
+		cache.removeElementLocked(oldest)
+		cache.evictions.Add(1)
 	}
 }
 
-func (c *MemoryCache) removeElementLocked(elem *list.Element) {
+func (cache *MemoryCache) removeElementLocked(elem *list.Element) {
 
 	if item, ok := elem.Value.(*memoryCacheItem); ok {
-		delete(c.items, item.key)
-		c.curBytes -= item.bytes
-		if c.curBytes < 0 {
-			c.curBytes = 0
+		delete(cache.items, item.key)
+		cache.curBytes -= item.bytes
+		if cache.curBytes < 0 {
+			cache.curBytes = 0
 		}
 	}
 
-	c.order.Remove(elem)
+	cache.order.Remove(elem)
 }
 
 func estimateCachedBytes(val *CachedExpansion) int64 {

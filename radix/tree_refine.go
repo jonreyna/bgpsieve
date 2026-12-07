@@ -7,20 +7,20 @@ import "net/netip"
 // aggregate ranges [prefixLen, maxLen] and covered descendants with mask
 // length <= maxLen are marked as glue. Existing prefixes longer than maxLen
 // are preserved untouched.
-func (t *Tree) Refine(maxLen uint8) { t.RefineCapped(maxLen, nil) }
+func (tree *Tree) Refine(maxLen uint8) { tree.RefineCapped(maxLen, nil) }
 
 // RefineCapped is [Tree.Refine] with a cap for each entry: an entry's range
 // ends at the smaller of maxLen and limit(entry prefix), and an entry whose
 // cap is not longer than its own length stays exact. A more-specific entry
 // whose own range reaches past its ancestor's keeps a range of its own. A nil
 // limit makes RefineCapped the same as Refine.
-func (t *Tree) RefineCapped(maxLen uint8, limit func(netip.Prefix) uint8) {
+func (tree *Tree) RefineCapped(maxLen uint8, limit func(netip.Prefix) uint8) {
 
-	if t == nil || t.root == nil {
+	if tree == nil || tree.root == nil {
 		return
 	}
 
-	refineCap{maxLen: maxLen, limit: limit}.refineNode(t.root)
+	refineCap{maxLen: maxLen, limit: limit}.refineNode(tree.root)
 }
 
 // RefineLow sets the lower bound of more-specific matching to minLen
@@ -28,24 +28,24 @@ func (t *Tree) RefineCapped(maxLen uint8, limit func(netip.Prefix) uint8) {
 // AggregateLow = minLen (and AggregateHi = 32 or 128 if not already set by
 // [Tree.Refine]), and covered descendants with mask length <= minLen are
 // marked as glue.
-func (t *Tree) RefineLow(minLen uint8) { t.RefineLowCapped(minLen, nil) }
+func (tree *Tree) RefineLow(minLen uint8) { tree.RefineLowCapped(minLen, nil) }
 
 // RefineLowCapped is [Tree.RefineLow] with a cap for each entry: an entry's
 // AggregateHi is at most limit(entry prefix), and an entry whose cap falls
 // below minLen matches nothing and is removed. A nil limit makes
 // RefineLowCapped the same as RefineLow.
-func (t *Tree) RefineLowCapped(minLen uint8, limit func(netip.Prefix) uint8) {
+func (tree *Tree) RefineLowCapped(minLen uint8, limit func(netip.Prefix) uint8) {
 
-	if t == nil || t.root == nil {
+	if tree == nil || tree.root == nil {
 		return
 	}
 
 	maxBits := uint8(32)
-	if t.ipv6 {
+	if tree.ipv6 {
 		maxBits = 128
 	}
 
-	refineCap{maxLen: maxBits, limit: limit}.refineLowNode(t.root, minLen)
+	refineCap{maxLen: maxBits, limit: limit}.refineLowNode(tree.root, minLen)
 }
 
 var (
@@ -86,24 +86,24 @@ var (
 // within a standard IANA non-globally-routable martian/bogon range (RFC 1918,
 // RFC 6598, RFC 5737, RFC 3849, RFC 9637, RFC 6890, loopback, link-local,
 // ULA, multicast, and reserved space).
-func IsBogon(p netip.Prefix) bool {
+func IsBogon(prefix netip.Prefix) bool {
 
-	if !p.IsValid() {
+	if !prefix.IsValid() {
 		return false
 	}
 
-	p = p.Masked()
-	if p.Bits() == 0 {
+	prefix = prefix.Masked()
+	if prefix.Bits() == 0 {
 		return true
 	}
 
 	list := ipv4Bogons
-	if p.Addr().Is6() {
+	if prefix.Addr().Is6() {
 		list = ipv6Bogons
 	}
 
 	for _, bogon := range list {
-		if p.Bits() >= bogon.Bits() && bogon.Contains(p.Addr()) {
+		if prefix.Bits() >= bogon.Bits() && bogon.Contains(prefix.Addr()) {
 			return true
 		}
 	}
@@ -116,14 +116,14 @@ func IsBogon(p netip.Prefix) bool {
 //
 // StripBogons should be called on a raw tree prior to [Tree.Refine],
 // [Tree.RefineLow], [Tree.Aggregate], or [Tree.HyperAggregate].
-func (t *Tree) StripBogons() int {
+func (tree *Tree) StripBogons() int {
 
-	if t == nil || t.root == nil {
+	if tree == nil || tree.root == nil {
 		return 0
 	}
 
 	var toDelete []netip.Prefix
-	for e := range t.Entries() {
+	for e := range tree.Entries() {
 		if IsBogon(e.Prefix) {
 			toDelete = append(toDelete, e.Prefix)
 		}
@@ -131,7 +131,7 @@ func (t *Tree) StripBogons() int {
 
 	removed := 0
 	for _, p := range toDelete {
-		if t.Delete(p) {
+		if tree.Delete(p) {
 			removed++
 		}
 	}

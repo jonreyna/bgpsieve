@@ -19,11 +19,13 @@ import (
 func ExpanderMiddlewareTrace(tracer trace.Tracer) bgpsieve.ExpanderMiddleware {
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
+
 		if tracer == nil {
 			return next
 		}
 
 		return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 			attrs := expandSpanAttributes(req)
 			ctx, span := tracer.Start(ctx, "bgpsieve.Expand",
 				trace.WithSpanKind(trace.SpanKindInternal),
@@ -71,7 +73,7 @@ func recordExpandEvents(span trace.Span, raw *bgpsieve.RawResult) {
 		return
 	}
 
-	v4, v6, asns := rawCounts(raw)
+	ipv4, ipv6, asns := rawCounts(raw)
 	if raw.IRRdQueries == 0 {
 		span.AddEvent("expand.static_only_no_dial")
 	}
@@ -101,8 +103,8 @@ func recordExpandEvents(span trace.Span, raw *bgpsieve.RawResult) {
 	}
 
 	span.AddEvent("expand.completed", trace.WithAttributes(
-		attribute.Int("bgpsieve.ipv4_prefixes", v4),
-		attribute.Int("bgpsieve.ipv6_prefixes", v6),
+		attribute.Int("bgpsieve.ipv4_prefixes", ipv4),
+		attribute.Int("bgpsieve.ipv6_prefixes", ipv6),
 		attribute.Int("bgpsieve.asns", asns),
 		attribute.Int("bgpsieve.irrd_queries", raw.IRRdQueries),
 	))
@@ -113,25 +115,27 @@ func recordExpandEvents(span trace.Span, raw *bgpsieve.RawResult) {
 func TransformerMiddlewareTrace(tracer trace.Tracer) bgpsieve.TransformerMiddleware {
 
 	return func(next bgpsieve.Transformer) bgpsieve.Transformer {
+
 		if tracer == nil {
 			return next
 		}
 
 		return bgpsieve.TransformerFunc(func(ctx context.Context, raw *bgpsieve.RawResult, opts *bgpsieve.TransformOptions) (*bgpsieve.Result, error) {
-			var o bgpsieve.TransformOptions
+
+			var options bgpsieve.TransformOptions
 			if opts != nil {
-				o = *opts
+				options = *opts
 			}
 
 			ctx, span := tracer.Start(ctx, "bgpsieve.Transform",
 				trace.WithSpanKind(trace.SpanKindInternal),
 				trace.WithAttributes(
-					attribute.Bool("bgpsieve.aggregate", o.Aggregate),
-					attribute.Bool("bgpsieve.hyperaggregate", o.HyperAggregate),
-					attribute.Int("bgpsieve.refine_low", int(o.RefineLow)),
-					attribute.Int("bgpsieve.refine_high", int(o.RefineHigh)),
-					attribute.Bool("bgpsieve.strip_bogons", o.StripBogons),
-					attribute.Int("bgpsieve.max_prefixes", o.MaxPrefixes),
+					attribute.Bool("bgpsieve.aggregate", options.Aggregate),
+					attribute.Bool("bgpsieve.hyperaggregate", options.HyperAggregate),
+					attribute.Int("bgpsieve.refine_low", int(options.RefineLow)),
+					attribute.Int("bgpsieve.refine_high", int(options.RefineHigh)),
+					attribute.Bool("bgpsieve.strip_bogons", options.StripBogons),
+					attribute.Int("bgpsieve.max_prefixes", options.MaxPrefixes),
 				),
 			)
 
@@ -141,7 +145,7 @@ func TransformerMiddlewareTrace(tracer trace.Tracer) bgpsieve.TransformerMiddlew
 			if err != nil {
 				if errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) {
 					span.AddEvent("radix.max_prefixes.exceeded", trace.WithAttributes(
-						attribute.Int("bgpsieve.limit", o.MaxPrefixes),
+						attribute.Int("bgpsieve.limit", options.MaxPrefixes),
 					))
 				}
 
@@ -150,13 +154,13 @@ func TransformerMiddlewareTrace(tracer trace.Tracer) bgpsieve.TransformerMiddlew
 				return nil, err
 			}
 
-			recordTransformEvents(span, &o, res)
+			recordTransformEvents(span, &options, res)
 			return res, nil
 		})
 	}
 }
 
-func recordTransformEvents(span trace.Span, o *bgpsieve.TransformOptions, res *bgpsieve.Result) {
+func recordTransformEvents(span trace.Span, options *bgpsieve.TransformOptions, res *bgpsieve.Result) {
 
 	if res == nil {
 		return
@@ -168,11 +172,11 @@ func recordTransformEvents(span trace.Span, o *bgpsieve.TransformOptions, res *b
 		))
 	}
 
-	if o.RefineLow > 0 || o.RefineHigh > 0 {
+	if options.RefineLow > 0 || options.RefineHigh > 0 {
 		span.AddEvent("radix.refine.completed")
 	}
 
-	if o.Aggregate || o.HyperAggregate {
+	if options.Aggregate || options.HyperAggregate {
 		before := res.Stats.BeforeAggregateV4 + res.Stats.BeforeAggregateV6
 		after := res.Stats.IPv4Prefixes + res.Stats.IPv6Prefixes
 		reductionPct := 0.0
@@ -187,7 +191,7 @@ func recordTransformEvents(span trace.Span, o *bgpsieve.TransformOptions, res *b
 		))
 	}
 
-	if o.HyperAggregate {
+	if options.HyperAggregate {
 		span.AddEvent("radix.hyperaggregate.completed")
 	}
 }
@@ -197,11 +201,13 @@ func recordTransformEvents(span trace.Span, o *bgpsieve.TransformOptions, res *b
 func RendererMiddlewareTrace(tracer trace.Tracer) bgpsieve.RendererMiddleware {
 
 	return func(next bgpsieve.Renderer) bgpsieve.Renderer {
+
 		if tracer == nil {
 			return next
 		}
 
-		return bgpsieve.RendererFunc(func(ctx context.Context, w io.Writer, res *bgpsieve.Result, vendor bgpsieve.Vendor, opts *format.Options) error {
+		return bgpsieve.RendererFunc(func(ctx context.Context, writer io.Writer, res *bgpsieve.Result, vendor bgpsieve.Vendor, opts *format.Options) error {
+
 			genName := ""
 			listName := ""
 			asWidth := 0
@@ -223,10 +229,10 @@ func RendererMiddlewareTrace(tracer trace.Tracer) bgpsieve.RendererMiddleware {
 
 			defer span.End()
 
-			cw := &writeCount{w: w}
+			counter := &writeCount{w: writer}
 			var target io.Writer
-			if w != nil {
-				target = cw
+			if writer != nil {
+				target = counter
 			}
 
 			if err := next.Render(ctx, target, res, vendor, opts); err != nil {
@@ -241,7 +247,7 @@ func RendererMiddlewareTrace(tracer trace.Tracer) bgpsieve.RendererMiddleware {
 			}
 
 			span.AddEvent("format.completed", trace.WithAttributes(
-				attribute.Int64("bgpsieve.bytes_written", cw.n),
+				attribute.Int64("bgpsieve.bytes_written", counter.n),
 				attribute.Int("bgpsieve.entries_emitted", entries),
 			))
 
@@ -255,11 +261,13 @@ func RendererMiddlewareTrace(tracer trace.Tracer) bgpsieve.RendererMiddleware {
 func QuerierMiddlewareTrace(tracer trace.Tracer) irrd.QuerierMiddleware {
 
 	return func(next irrd.Querier) irrd.Querier {
+
 		if tracer == nil {
 			return next
 		}
 
 		return irrd.QuerierFunc(func(ctx context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
 			backend, cmdType, batchSize := batchTelemetryFields(req)
 			pipelined := req != nil && !req.Sequential
 
@@ -296,19 +304,19 @@ func recordQuerierEvents(span trace.Span, req *irrd.BatchRequest, resps []irrd.R
 
 	tokens := 0
 	payloadBytes := 0
-	for i, r := range resps {
-		tokens += len(r.Tokens)
-		payloadBytes += r.PayloadBytes
-		if r.Code == 'E' || r.Code == 'F' {
+	for i, request := range resps {
+		tokens += len(request.Tokens)
+		payloadBytes += request.PayloadBytes
+		if request.Code == 'E' || request.Code == 'F' {
 			cmd := ""
 			if req != nil && i < len(req.Commands) {
 				cmd = req.Commands[i]
 			}
 
 			span.AddEvent("irrd.reply.anomaly", trace.WithAttributes(
-				attribute.String("irrd.reply_code", replyCodeLabel(r.Code)),
+				attribute.String("irrd.reply_code", replyCodeLabel(request.Code)),
 				attribute.String("irrd.query", cmd),
-				attribute.String("irrd.message", r.Message),
+				attribute.String("irrd.message", request.Message),
 			))
 		}
 	}

@@ -34,7 +34,7 @@ func ciscoXRSpec() VendorSpec {
 	}
 }
 
-func formatCiscoXR(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatCiscoXR(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -44,54 +44,54 @@ func formatCiscoXR(ctx context.Context, w io.Writer, res *Result, opts *Options)
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeCiscoXRPrefixList(ew, res, &o)
+		writeCiscoXRPrefixList(writeBuf, res, &options)
 
 	case GenASPath:
-		writeCiscoXRASPath(ew, res, &o)
+		writeCiscoXRASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeCiscoXROASPath(ew, res, &o)
+		writeCiscoXROASPath(writeBuf, res, &options)
 
 	case GenEACL, GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Cisco IOS XR does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Cisco IOS XR does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Cisco IOS XR does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Cisco IOS XR does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeCiscoXRPrefixList(ew *writeState, res *Result, o *Options) {
+func writeCiscoXRPrefixList(writer *writeState, res *Result, options *Options) {
 
-	if !o.NoDelete {
-		ew.printf("no prefix-set %s\n", o.Name)
+	if !options.NoDelete {
+		writer.printf("no prefix-set %s\n", options.Name)
 	}
 
-	ew.printf("prefix-set %s\n", o.Name)
+	writer.printf("prefix-set %s\n", options.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	tree := res.primaryTree(options.IPv6)
 	needsComma := false
 	if tree != nil {
 		for e := range tree.Entries() {
-			writeCiscoXRPrefixEntry(ew, e, needsComma, o.Bgpq4Format)
+			writeCiscoXRPrefixEntry(writer, e, needsComma, options.Bgpq4Format)
 			needsComma = true
 		}
 	}
 
-	ew.writeString("\nend-set\n")
+	writer.writeString("\nend-set\n")
 }
 
-func writeCiscoXRPrefixEntry(ew *writeState, e radix.Entry, needsComma, bgpq4Indent bool) {
+func writeCiscoXRPrefixEntry(writer *writeState, entry radix.Entry, needsComma, bgpq4Indent bool) {
 
 	indent := "  "
 	if bgpq4Indent {
@@ -103,98 +103,98 @@ func writeCiscoXRPrefixEntry(ew *writeState, e radix.Entry, needsComma, bgpq4Ind
 		sep = ",\n" + indent
 	}
 
-	if !e.IsAggregate {
-		ew.printf("%s%s", sep, e.Prefix)
+	if !entry.IsAggregate {
+		writer.printf("%s%s", sep, entry.Prefix)
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("%s%s ge %d le %d", sep, e.Prefix, e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("%s%s ge %d le %d", sep, entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("%s%s le %d", sep, e.Prefix, e.AggregateHi)
+	writer.printf("%s%s le %d", sep, entry.Prefix, entry.AggregateHi)
 }
 
-func writeCiscoXRASPath(ew *writeState, res *Result, o *Options) {
+func writeCiscoXRASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("as-path-set %s", o.Name)
+	writer.printf("as-path-set %s", options.Name)
 
-	width := effectiveASWidth(o, ciscoXRDefaultASPathWidth)
+	width := effectiveASWidth(options, ciscoXRDefaultASPathWidth)
 	comma := false
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("\n  ios-regex '^%d(_%d)*$'", o.ASNumber, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("\n  ios-regex '^%d(_%d)*$'", options.ASNumber, options.ASNumber)
 		comma = true
 	}
 
 	linePrefix := "\n  ios-regex '^([0-9]+_)*("
-	if o.ASNumber != 0 {
-		linePrefix = fmt.Sprintf("\n  ios-regex '^%d(_[0-9]+)*_(", o.ASNumber)
+	if options.ASNumber != 0 {
+		linePrefix = fmt.Sprintf("\n  ios-regex '^%d(_[0-9]+)*_(", options.ASNumber)
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if o.ASNumber != 0 && a == o.ASNumber {
+		if options.ASNumber != 0 && a == options.ASNumber {
 			continue
 		}
 
-		writeCiscoXRASPathToken(ew, linePrefix, uint64(a), &comma, &nc, width)
+		writeCiscoXRASPathToken(writer, linePrefix, uint64(a), &comma, &lineCount, width)
 	}
 
-	if nc > 0 {
-		ew.writeString(")$'")
+	if lineCount > 0 {
+		writer.writeString(")$'")
 	}
 
-	ew.writeString("\nend-set\n")
+	writer.writeString("\nend-set\n")
 }
 
-func writeCiscoXROASPath(ew *writeState, res *Result, o *Options) {
+func writeCiscoXROASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("as-path-set %s", o.Name)
+	writer.printf("as-path-set %s", options.Name)
 
-	width := effectiveASWidth(o, ciscoXRDefaultOASPathWidth)
+	width := effectiveASWidth(options, ciscoXRDefaultOASPathWidth)
 	comma := false
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("\n  ios-regex '^(_%d)*$'", o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("\n  ios-regex '^(_%d)*$'", options.ASNumber)
 		comma = true
 	}
 
-	nc := 0
+	lineCount := 0
 	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+		if a == options.ASNumber {
 			continue
 		}
 
-		writeCiscoXRASPathToken(ew, "\n  ios-regex '^(_[0-9]+)*_(", uint64(a), &comma, &nc, width)
+		writeCiscoXRASPathToken(writer, "\n  ios-regex '^(_[0-9]+)*_(", uint64(a), &comma, &lineCount, width)
 	}
 
-	if nc > 0 {
-		ew.writeString(")$'")
+	if lineCount > 0 {
+		writer.writeString(")$'")
 	}
 
-	ew.writeString("\nend-set\n")
+	writer.writeString("\nend-set\n")
 }
 
-func writeCiscoXRASPathToken(ew *writeState, linePrefix string, a uint64, comma *bool, nc *int, width int) {
+func writeCiscoXRASPathToken(writer *writeState, linePrefix string, asnNumber uint64, comma *bool, lineCount *int, width int) {
 
-	if *nc == 0 {
+	if *lineCount == 0 {
 		if *comma {
-			ew.writeByte(',')
+			writer.writeByte(',')
 		}
 
-		ew.writeString(linePrefix)
-		ew.writeUint(a)
+		writer.writeString(linePrefix)
+		writer.writeUint(asnNumber)
 		*comma = true
 	} else {
-		ew.writeByte('|')
-		ew.writeUint(a)
+		writer.writeByte('|')
+		writer.writeUint(asnNumber)
 	}
 
-	*nc++
-	if width > 0 && *nc == width {
-		ew.writeString(")$'")
-		*nc = 0
+	*lineCount++
+	if width > 0 && *lineCount == width {
+		writer.writeString(")$'")
+		*lineCount = 0
 	}
 }

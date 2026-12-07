@@ -26,11 +26,13 @@ import (
 func EndpointMiddlewareTrace(tracer trace.Tracer, name string) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
+
 		if tracer == nil {
 			return next
 		}
 
 		return func(ctx context.Context, req any) (any, error) {
+
 			attrs := []attribute.KeyValue{attribute.String("bgpsieve.endpoint", name)}
 			if greq, ok := req.(*endpointGenerateRequest); ok && greq != nil {
 				attrs = append(attrs,
@@ -75,7 +77,9 @@ func EndpointMiddlewareConcurrency(maxConcurrent int) endpoint.Middleware {
 
 	sem := make(chan struct{}, maxConcurrent)
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
+
 		return func(ctx context.Context, req any) (any, error) {
+
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
@@ -90,17 +94,19 @@ func EndpointMiddlewareConcurrency(maxConcurrent int) endpoint.Middleware {
 
 // EndpointMiddlewareMetrics records canonical RED metrics (requests_total,
 // request_duration_seconds, requests_in_flight) at the Go kit endpoint layer.
-func EndpointMiddlewareMetrics(m *obs.ServiceMetrics, method string) endpoint.Middleware {
+func EndpointMiddlewareMetrics(metrics *obs.ServiceMetrics, method string) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
-		if m == nil {
+
+		if metrics == nil {
 			return next
 		}
 
 		return func(ctx context.Context, req any) (any, error) {
-			if m.InFlight != nil {
-				m.InFlight.With("method", method).Add(1)
-				defer m.InFlight.With("method", method).Add(-1)
+
+			if metrics.InFlight != nil {
+				metrics.InFlight.With("method", method).Add(1)
+				defer metrics.InFlight.With("method", method).Add(-1)
 			}
 
 			start := time.Now()
@@ -109,12 +115,12 @@ func EndpointMiddlewareMetrics(m *obs.ServiceMetrics, method string) endpoint.Mi
 
 			vendor, gen := extractVendorGen(req)
 			status := classifyEndpointStatus(resp, err)
-			if m.RequestDuration != nil {
-				m.RequestDuration.With("method", method, "vendor", vendor, "generation", gen).Observe(elapsed)
+			if metrics.RequestDuration != nil {
+				metrics.RequestDuration.With("method", method, "vendor", vendor, "generation", gen).Observe(elapsed)
 			}
 
-			if m.RequestsTotal != nil {
-				m.RequestsTotal.With("method", method, "vendor", vendor, "generation", gen, "status", status).Add(1)
+			if metrics.RequestsTotal != nil {
+				metrics.RequestsTotal.With("method", method, "vendor", vendor, "generation", gen, "status", status).Add(1)
 			}
 
 			return resp, err
@@ -127,11 +133,13 @@ func EndpointMiddlewareMetrics(m *obs.ServiceMetrics, method string) endpoint.Mi
 func EndpointMiddlewareLog(logger *slog.Logger, method string) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
+
 		if logger == nil {
 			return next
 		}
 
 		return func(ctx context.Context, req any) (any, error) {
+
 			start := time.Now()
 			resp, err := next(ctx, req)
 			durMs := time.Since(start).Milliseconds()
@@ -152,6 +160,7 @@ func EndpointMiddlewareLog(logger *slog.Logger, method string) endpoint.Middlewa
 func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) endpoint.Endpoint {
 
 	return func(ctx context.Context, request any) (any, error) {
+
 		greq, ok := request.(*endpointGenerateRequest)
 		if !ok || greq == nil {
 			return nil, bgpsieve.ErrNilRequest
@@ -293,13 +302,13 @@ func logEndpointError(ctx context.Context, logger *slog.Logger, method, vendor, 
 
 func logEndpointSuccess(ctx context.Context, logger *slog.Logger, method, vendor, gen, status string, durMs int64, resp any) {
 
-	v4, v6, asns, queries := 0, 0, 0, 0
+	ipv4, ipv6, asns, queries := 0, 0, 0, 0
 	cacheStatus := "MISS"
 	if gresp, ok := resp.(*endpointGenerateResponse); ok && gresp != nil {
 		cacheStatus = gresp.cacheStatus.HeaderValue()
 		if gresp.result != nil {
-			v4 = gresp.result.Stats.IPv4Prefixes
-			v6 = gresp.result.Stats.IPv6Prefixes
+			ipv4 = gresp.result.Stats.IPv4Prefixes
+			ipv6 = gresp.result.Stats.IPv6Prefixes
 			asns = gresp.result.Stats.ASNs
 			queries = gresp.result.Stats.IRRdQueries
 		}
@@ -310,8 +319,8 @@ func logEndpointSuccess(ctx context.Context, logger *slog.Logger, method, vendor
 		slog.String("vendor", vendor),
 		slog.String("generation", gen),
 		slog.String("status", status),
-		slog.Int("prefixes_v4", v4),
-		slog.Int("prefixes_v6", v6),
+		slog.Int("prefixes_v4", ipv4),
+		slog.Int("prefixes_v6", ipv6),
 		slog.Int("asns", asns),
 		slog.Int("irrd_queries", queries),
 		slog.String("cache_status", cacheStatus),
