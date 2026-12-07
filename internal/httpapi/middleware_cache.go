@@ -21,17 +21,6 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-type cacheRecorder interface {
-	recordOutcome(status CacheStatus)
-}
-
-type singleflightOutcome struct {
-	entry       *CachedExpansion
-	stale       *CachedExpansion
-	upstreamErr error
-	fromHit     bool
-}
-
 // ExpanderMiddlewareCache wraps a [bgpsieve.Expander] with vendor-agnostic
 // [RawCache] lookup, stale-if-error fallback, and detached singleflight.DoChan
 // coalescing so one caller disconnecting never aborts shared IRRd work.

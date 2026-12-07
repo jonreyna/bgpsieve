@@ -97,15 +97,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return serve(ctx, cfg, loadOpts, stderr)
 }
 
-type runMode int
-
-const (
-	modeServe runMode = iota
-	modeValidate
-	modePrint
-	modeVersion
-)
-
 func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, runMode, error) {
 
 	fs := flag.NewFlagSet("bgpsieved", flag.ContinueOnError)

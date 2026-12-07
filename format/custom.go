@@ -9,24 +9,6 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-type customTokenKind uint8
-
-const (
-	tokLiteral customTokenKind = iota + 1
-	tokNetwork
-	tokMaskLen
-	tokAggLow
-	tokAggHigh
-	tokName
-	tokMask
-	tokInvMask
-)
-
-type customToken struct {
-	kind customTokenKind
-	text string
-}
-
 // Custom is a compiled, stateless [Interface] implementing bgpq3 and
 // bgpq4's user-defined -F format string syntax (%n/%r, %l, %a, %A, %N, %m, %i,
 // %%, \n, \t, \\).

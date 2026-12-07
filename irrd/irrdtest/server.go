@@ -13,11 +13,6 @@ import (
 	"time"
 )
 
-type fixtureKey struct {
-	source string
-	query  string
-}
-
 // Server is a deterministic in-process mock IRRd TCP server speaking the
 // persistent IRRd wire protocol (!!, !s, !n, !e, !i, !a, !gas, !6as, !r, !m, !q).
 type Server struct {

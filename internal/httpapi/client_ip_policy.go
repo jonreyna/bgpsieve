@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-type clientIPKeyType struct{}
-
 // ClientIPPolicy derives the caller IP address from an incoming HTTP request,
 // honoring forwarded proxy headers only when RemoteAddr falls within a trusted
 // reverse-proxy CIDR.

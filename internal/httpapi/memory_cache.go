@@ -12,12 +12,6 @@ import (
 
 const defaultMemoryCacheMaxBytes int64 = 128 << 20 // 128 MiB default memory ceiling
 
-type memoryCacheItem struct {
-	key   string
-	val   *CachedExpansion
-	bytes int64
-}
-
 // MemoryCache is a concurrency-safe bounded LRU cache storing immutable
 // [CachedExpansion] values with TTL, stale-if-error retention, and both entry
 // count and approximate memory-byte ceilings.

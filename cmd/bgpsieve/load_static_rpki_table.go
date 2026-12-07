@@ -16,16 +16,6 @@ import (
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
-type rpkiCLIConfig struct {
-	vrpsSource    string
-	slurmPath     string
-	useIRRSource  bool
-	maxAge        time.Duration
-	maxBytes      int64
-	dropInvalid   bool
-	unknownPolicy bgpsieve.UnknownOriginPolicy
-}
-
 func loadStaticRPKITable(ctx context.Context, rc *rpkiCLIConfig) (*rpki.Table, error) {
 
 	if rc == nil || rc.vrpsSource == "" {
