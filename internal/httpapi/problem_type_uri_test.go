@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/internal/httpapi"
 	"github.com/jonreyna/bgpsieve/irrd"
 )
@@ -94,6 +95,11 @@ func TestProblemResponsesUseProblemTypeURI(t *testing.T) {
 			name: "batch item circuit open",
 			got:  func(*testing.T) string { return httpapi.ToBatchProblem(irrd.ErrCircuitOpen).Type },
 			want: httpapi.ProblemTypeURI("upstream_unavailable"),
+		},
+		{
+			name: "batch item emptied by rpki pruning",
+			got:  func(*testing.T) string { return httpapi.ToBatchProblem(bgpsieve.ErrAllInvalid).Type },
+			want: httpapi.ProblemTypeURI("not_found"),
 		},
 	}
 

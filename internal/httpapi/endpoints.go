@@ -242,7 +242,7 @@ func classifyEndpointStatus(resp any, err error) string {
 	case isValidationErr(err) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		return "400"
 
-	case errors.Is(err, bgpsieve.ErrObjectMissing):
+	case errors.Is(err, bgpsieve.ErrObjectMissing) || errors.Is(err, bgpsieve.ErrAllInvalid):
 		return "404"
 
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):

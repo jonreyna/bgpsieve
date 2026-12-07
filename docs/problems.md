@@ -29,7 +29,7 @@
 
 ## not_found
 
-**404 Not Found.** A request with `fail_on_missing` named an IRR object that doesn't exist, or its objects expanded to nothing; in a batch, only that item fails. It also means an administrative endpoint was called on a server that has no admin token configured, so those endpoints are turned off.
+**404 Not Found.** A request with `fail_on_missing` named an IRR object that doesn't exist, or its objects expanded to nothing, including when RPKI pruning dropped every prefix (`detail` says which); in a batch, only that item fails. It also means an administrative endpoint was called on a server that has no admin token configured, so those endpoints are turned off.
 
 ## not_implemented
 

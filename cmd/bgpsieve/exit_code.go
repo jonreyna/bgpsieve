@@ -16,13 +16,14 @@ import (
 )
 
 const (
-	exitCodeOK             = 0
-	exitCodeError          = 1
-	exitCodeIRRUnreachable = 2
-	exitCodeChanged        = 3
-	exitCodeMissing        = 4
-	exitCodeCapExceeded    = 5
-	exitCodeRPKIStale      = 6
+	exitCodeOK              = 0
+	exitCodeError           = 1
+	exitCodeIRRUnreachable  = 2
+	exitCodeChanged         = 3
+	exitCodeMissing         = 4
+	exitCodeCapExceeded     = 5
+	exitCodeRPKIStale       = 6
+	exitCodeRPKIUnavailable = 7
 )
 
 func exitCodeForError(compat bgpsieve.Compat, err error) int {
@@ -41,7 +42,7 @@ func exitCodeForError(compat bgpsieve.Compat, err error) int {
 	case errors.Is(err, rpki.ErrStaleData):
 		return exitCodeRPKIStale
 
-	case errors.Is(err, bgpsieve.ErrObjectMissing):
+	case errors.Is(err, bgpsieve.ErrObjectMissing) || errors.Is(err, bgpsieve.ErrAllInvalid):
 		return exitCodeMissing
 
 	case isCapExceededError(err):
@@ -53,6 +54,23 @@ func exitCodeForError(compat bgpsieve.Compat, err error) int {
 	default:
 		return exitCodeError
 	}
+}
+
+// exitCodeForRPKILoad maps a failure to load the --rpki-vrps or --rpki-slurm
+// input. Stale data and size caps keep their own codes; anything else, such
+// as an unreachable URL, exits 7 so it isn't mistaken for an IRR outage.
+func exitCodeForRPKILoad(compat bgpsieve.Compat, err error) int {
+
+	code := exitCodeForError(compat, err)
+	if compat != "" && compat != bgpsieve.CompatNative {
+		return code
+	}
+
+	if code == exitCodeRPKIStale || code == exitCodeCapExceeded {
+		return code
+	}
+
+	return exitCodeRPKIUnavailable
 }
 
 func isCapExceededError(err error) bool {

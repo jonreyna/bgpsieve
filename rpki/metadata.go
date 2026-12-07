@@ -7,8 +7,11 @@ import "time"
 type Metadata struct {
 	// GeneratedAt is the export timestamp declared by the validator JSON, if any.
 	GeneratedAt time.Time
-	// LoadedAt is the wall-clock timestamp (or file modification time) when the
-	// dataset was loaded.
+	// ModifiedAt is the source's own modification time (a file's mtime or an
+	// HTTP Last-Modified header), if any, used when GeneratedAt is zero.
+	ModifiedAt time.Time
+	// LoadedAt is the wall-clock time when the dataset was loaded. It says
+	// nothing about how old the data is, so freshness checks ignore it.
 	LoadedAt time.Time
 	// Source identifies where the dataset was loaded from (file path, URL, or "IRRd:RPKI").
 	Source string
@@ -20,8 +23,11 @@ type Metadata struct {
 	SLURMAdded int
 }
 
-// EffectiveTimestamp returns GeneratedAt when non-zero, otherwise LoadedAt.
+// EffectiveTimestamp returns the time the dataset's data dates from:
+// GeneratedAt when non-zero, otherwise ModifiedAt. It is zero when the
+// dataset declares neither.
 func (m *Metadata) EffectiveTimestamp() time.Time {
+
 	if m == nil {
 		return time.Time{}
 	}
@@ -30,5 +36,5 @@ func (m *Metadata) EffectiveTimestamp() time.Time {
 		return m.GeneratedAt
 	}
 
-	return m.LoadedAt
+	return m.ModifiedAt
 }

@@ -496,6 +496,9 @@ components:
           description: >-
             Prune prefixes whose origins are all RPKI-Invalid using the
             server-configured VRP table (VRP URLs are never accepted from requests).
+            Refinement (refine_low, refine_high) then stops at the longest length
+            RPKI allows for each prefix. Prefix generations only; an AS-path,
+            AS-set, or AS-list generation with this option is a 400.
         unknown_origin_policy:
           type: string
           enum: [keep, drop, lookup]

@@ -48,6 +48,7 @@ type longFlags struct {
 	rpkiSLURM     *string
 	rpkiIRRSource *bool
 	rpkiMaxAgeRaw *string
+	rpkiMaxBytes  *string
 	rpkiDropInv   *bool
 	unknownOrigin *string
 }
@@ -72,6 +73,7 @@ func registerLongFlags(set *getopt.Set, compat bgpsieve.Compat) *longFlags {
 		rpkiSLURM:     set.StringLong("rpki-slurm", 0, "", "path to RFC 8416 SLURM JSON file"),
 		rpkiIRRSource: set.BoolLong("rpki-irr-source", 0, "load covering RPKI pseudo-objects (including max-length) from IRRd source RPKI"),
 		rpkiMaxAgeRaw: set.StringLong("rpki-max-age", 0, "", "maximum allowed age of VRP dataset (default 24h)"),
+		rpkiMaxBytes:  set.StringLong("rpki-max-bytes", 0, "", "maximum size in bytes of the VRP and SLURM inputs (default 134217728)"),
 		rpkiDropInv:   set.BoolLong("rpki-drop-invalid", 0, "prune RPKI-Invalid prefixes before refinement and aggregation"),
 		unknownOrigin: set.StringLong("unknown-origin", 0, "", "policy for origin-unknown prefixes during RPKI pruning: keep, drop, or lookup"),
 	}
@@ -132,42 +134,88 @@ func resolveCommonTail(set *getopt.Set, lf *longFlags, matchRaw, sourcesRaw, ser
 
 func parseRPKIFlags(lf *longFlags) (rpkiCLIConfig, error) {
 
-	vrps := strings.TrimSpace(*lf.rpkiVRPs)
-	slurm := strings.TrimSpace(*lf.rpkiSLURM)
-	useIRR := *lf.rpkiIRRSource
-	dropInv := *lf.rpkiDropInv
+	rc := rpkiCLIConfig{
+		vrpsSource:   strings.TrimSpace(*lf.rpkiVRPs),
+		slurmPath:    strings.TrimSpace(*lf.rpkiSLURM),
+		useIRRSource: *lf.rpkiIRRSource,
+		dropInvalid:  *lf.rpkiDropInv,
+	}
 
-	if vrps != "" && useIRR {
+	rawAge := strings.TrimSpace(*lf.rpkiMaxAgeRaw)
+	rawBytes := strings.TrimSpace(*lf.rpkiMaxBytes)
+	rawPolicy := strings.TrimSpace(*lf.unknownOrigin)
+	if err := checkRPKIFlagsNeedDropInvalid(&rc, rawAge, rawBytes, rawPolicy); err != nil {
+		return rpkiCLIConfig{}, err
+	}
+
+	if rc.vrpsSource != "" && rc.useIRRSource {
 		return rpkiCLIConfig{}, errors.New("--rpki-vrps and --rpki-irr-source are mutually exclusive")
 	}
 
-	if dropInv && vrps == "" && !useIRR {
+	if rc.dropInvalid && rc.vrpsSource == "" && !rc.useIRRSource {
 		return rpkiCLIConfig{}, errors.New("--rpki-drop-invalid requires --rpki-vrps or --rpki-irr-source")
 	}
 
-	var maxAge time.Duration
-	if rawAge := strings.TrimSpace(*lf.rpkiMaxAgeRaw); rawAge != "" {
+	if rawAge != "" {
+		if rc.useIRRSource {
+			return rpkiCLIConfig{}, errors.New("--rpki-max-age can't check --rpki-irr-source, whose pseudo-objects carry no timestamp")
+		}
+
 		d, err := time.ParseDuration(rawAge)
 		if err != nil || d <= 0 {
 			return rpkiCLIConfig{}, fmt.Errorf("invalid --rpki-max-age duration %q (expected positive Go duration like 24h)", rawAge)
 		}
 
-		maxAge = d
+		rc.maxAge = d
 	}
 
-	policy := bgpsieve.UnknownOriginPolicy(strings.ToLower(strings.TrimSpace(*lf.unknownOrigin)))
-	if !policy.IsValid() {
+	if rawBytes != "" {
+		if rc.vrpsSource == "" && rc.slurmPath == "" {
+			return rpkiCLIConfig{}, errors.New("--rpki-max-bytes limits only the --rpki-vrps and --rpki-slurm inputs")
+		}
+
+		n, err := strconv.ParseInt(rawBytes, 10, 64)
+		if err != nil || n <= 0 {
+			return rpkiCLIConfig{}, fmt.Errorf("invalid --rpki-max-bytes %q (expected a positive number of bytes)", rawBytes)
+		}
+
+		rc.maxBytes = n
+	}
+
+	rc.unknownPolicy = bgpsieve.UnknownOriginPolicy(strings.ToLower(rawPolicy))
+	if !rc.unknownPolicy.IsValid() {
 		return rpkiCLIConfig{}, fmt.Errorf("invalid --unknown-origin policy %q (expected keep, drop, or lookup)", *lf.unknownOrigin)
 	}
 
-	return rpkiCLIConfig{
-		vrpsSource:    vrps,
-		slurmPath:     slurm,
-		useIRRSource:  useIRR,
-		maxAge:        maxAge,
-		dropInvalid:   dropInv,
-		unknownPolicy: policy,
-	}, nil
+	return rc, nil
+}
+
+// checkRPKIFlagsNeedDropInvalid rejects RPKI flags given without
+// --rpki-drop-invalid, which would otherwise do nothing and leave the user
+// believing the output was validated.
+func checkRPKIFlagsNeedDropInvalid(rc *rpkiCLIConfig, rawAge, rawBytes, rawPolicy string) error {
+
+	if rc.dropInvalid {
+		return nil
+	}
+
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"--rpki-vrps", rc.vrpsSource != ""},
+		{"--rpki-irr-source", rc.useIRRSource},
+		{"--rpki-slurm", rc.slurmPath != ""},
+		{"--rpki-max-age", rawAge != ""},
+		{"--rpki-max-bytes", rawBytes != ""},
+		{"--unknown-origin", rawPolicy != ""},
+	} {
+		if f.set {
+			return fmt.Errorf("%s has no effect without --rpki-drop-invalid", f.name)
+		}
+	}
+
+	return nil
 }
 
 func parseTimeoutFlag(raw string) (time.Duration, error) {

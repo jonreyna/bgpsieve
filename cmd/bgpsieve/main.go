@@ -15,6 +15,7 @@ import (
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 var version = "dev"
@@ -95,7 +96,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		exp = bgpsieve.MiddlewareExpanderLog(logger)(exp)
 	}
 
-	gen := buildGenerator(cfg, exp, reg, pool)
+	gen := buildGenerator(cfg, exp, reg, pool, stderr)
 	return executeGenerate(ctx, cfg, gen, prevBytes, stdout, stderr)
 }
 
@@ -105,9 +106,10 @@ func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, s
 		tbl, rpkiErr := loadStaticRPKITable(ctx, &cfg.rpki)
 		if rpkiErr != nil {
 			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", rpkiErr)
-			return exitCodeForError(cfg.compat, rpkiErr), false
+			return exitCodeForRPKILoad(cfg.compat, rpkiErr), false
 		}
 
+		warnMalformedVRPs(stderr, tbl)
 		cfg.request.RPKITable = tbl
 	}
 
@@ -120,9 +122,10 @@ func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, s
 		return exitCodeOK, true
 	}
 
-	// Validate everything except RPKITable (which is loaded from IRRd after expansion).
+	// The IRR source loads the real table after expansion, so validate with
+	// an empty one to still run every other RPKI check.
 	checkReq := cfg.request
-	checkReq.RPKIDropInvalid = false
+	checkReq.RPKITable = rpki.NewTable(nil, nil)
 	if valErr := checkReq.Validate(reg); valErr != nil {
 		_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", valErr)
 		return exitCodeError, false
@@ -131,10 +134,10 @@ func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, s
 	return exitCodeOK, true
 }
 
-func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry, pool *irrd.Pool) bgpsieve.Generator {
+func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry, pool *irrd.Pool, stderr io.Writer) bgpsieve.Generator {
 
 	if cfg.rpki.useIRRSource && cfg.request.RPKIDropInvalid {
-		return newIRRdRPKIGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), pool, cfg.rpki.slurmPath)
+		return newIRRdRPKIGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), pool, &cfg.rpki, stderr)
 	}
 
 	return bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
@@ -203,6 +206,16 @@ func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Gener
 	}
 
 	return exitCodeOK
+}
+
+// warnMalformedVRPs reports the VRP entries a loader skipped, since a
+// table missing entries can leave routes NotFound that should be Invalid.
+func warnMalformedVRPs(stderr io.Writer, tbl *rpki.Table) {
+
+	meta := tbl.Metadata()
+	if meta.Malformed > 0 {
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: rpki: skipped %d malformed VRP entries from %s\n", meta.Malformed, meta.Source)
+	}
 }
 
 func logRPKIDebugStats(stderr io.Writer, cfg *cliConfig, res *bgpsieve.Result) {
@@ -301,7 +314,8 @@ bgpsieve extensions:
   --rpki-slurm PATH    apply RFC 8416 SLURM local filters and assertions
   --rpki-irr-source    load covering RPKI pseudo-objects (with max-length) from IRRd source RPKI
   --rpki-max-age DUR   reject VRP datasets older than DUR (default: 24h)
-  --rpki-drop-invalid  prune RPKI-Invalid prefixes before refinement and aggregation
+  --rpki-max-bytes N   reject VRP or SLURM input larger than N bytes (default: 134217728)
+  --rpki-drop-invalid  prune RPKI-Invalid prefixes and cap refinement at what RPKI allows
   --unknown-origin POL policy for origin-unknown prefixes during RPKI pruning (keep, drop, lookup)
   --template-dir DIR   load startup *.tmpl vendor plugins from DIR
   --vendor NAME        select vendor by name (for example, arista, mikrotik7, template:custom)
@@ -313,9 +327,10 @@ Exit codes (native mode):
   1  usage, flag, validation, or general error
   2  IRR server unreachable, network error, or --timeout exceeded
   3  output changed compared to --previous FILE
-  4  IRR object missing or empty (--fail-on-missing)
+  4  IRR object missing or empty, or RPKI pruned every prefix (--fail-on-missing)
   5  safety cap exceeded (--max-prefixes, --max-asns, or range/payload limit)
-  6  RPKI VRP dataset is stale (--rpki-max-age exceeded)
+  6  RPKI VRP dataset is stale, undated, or dated in the future
+  7  RPKI VRP or SLURM input failed to load (unreachable URL, unreadable file, bad JSON)
 
 bgpsieve version %s
 Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)

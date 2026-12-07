@@ -27,7 +27,8 @@ type LoadOptions struct {
 	Now func() time.Time
 	// Source labels where the dataset came from (file path, URL, etc.).
 	Source string
-	// FallbackTimestamp supplies a timestamp (such as a file's mtime) used when
+	// FallbackTimestamp supplies the source's modification time (such as a
+	// file's mtime or an HTTP Last-Modified header), used for freshness when
 	// the JSON document does not declare an export timestamp.
 	FallbackTimestamp time.Time
 }

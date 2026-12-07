@@ -7,46 +7,20 @@ import "net/netip"
 // aggregate ranges [prefixLen, maxLen] and covered descendants with mask
 // length <= maxLen are marked as glue. Existing prefixes longer than maxLen
 // are preserved untouched.
-func (t *Tree) Refine(maxLen uint8) {
+func (t *Tree) Refine(maxLen uint8) { t.RefineCapped(maxLen, nil) }
+
+// RefineCapped is [Tree.Refine] with a cap for each entry: an entry's range
+// ends at the smaller of maxLen and limit(entry prefix), and an entry whose
+// cap is not longer than its own length stays exact. A more-specific entry
+// whose own range reaches past its ancestor's keeps a range of its own. A nil
+// limit makes RefineCapped the same as Refine.
+func (t *Tree) RefineCapped(maxLen uint8, limit func(netip.Prefix) uint8) {
+
 	if t == nil || t.root == nil {
 		return
 	}
 
-	refineNode(t.root, maxLen)
-}
-
-func refineNode(n *node, maxLen uint8) {
-
-	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
-	switch {
-	case !n.isGlue && nBits < maxLen:
-		n.isAggregate = true
-		n.aggregateLow = nBits
-		n.aggregateHi = maxLen
-		refineChildrenAfterGlue(n, maxLen)
-
-	case n.isGlue || nBits == maxLen:
-		if n.left != nil {
-			refineNode(n.left, maxLen)
-		}
-
-		if n.right != nil {
-			refineNode(n.right, maxLen)
-		}
-	}
-}
-
-func refineChildrenAfterGlue(n *node, maxLen uint8) {
-
-	if n.left != nil {
-		markGlueUpTo(n.left, maxLen)
-		refineNode(n.left, maxLen)
-	}
-
-	if n.right != nil {
-		markGlueUpTo(n.right, maxLen)
-		refineNode(n.right, maxLen)
-	}
+	refineCap{maxLen: maxLen, limit: limit}.refineNode(t.root)
 }
 
 // RefineLow sets the lower bound of more-specific matching to minLen
@@ -54,7 +28,13 @@ func refineChildrenAfterGlue(n *node, maxLen uint8) {
 // AggregateLow = minLen (and AggregateHi = 32 or 128 if not already set by
 // [Tree.Refine]), and covered descendants with mask length <= minLen are
 // marked as glue.
-func (t *Tree) RefineLow(minLen uint8) {
+func (t *Tree) RefineLow(minLen uint8) { t.RefineLowCapped(minLen, nil) }
+
+// RefineLowCapped is [Tree.RefineLow] with a cap for each entry: an entry's
+// AggregateHi is at most limit(entry prefix), and an entry whose cap falls
+// below minLen matches nothing and is removed. A nil limit makes
+// RefineLowCapped the same as RefineLow.
+func (t *Tree) RefineLowCapped(minLen uint8, limit func(netip.Prefix) uint8) {
 
 	if t == nil || t.root == nil {
 		return
@@ -65,56 +45,7 @@ func (t *Tree) RefineLow(minLen uint8) {
 		maxBits = 128
 	}
 
-	refineLowNode(t.root, minLen, maxBits)
-}
-
-func refineLowNode(n *node, minLen, maxBits uint8) {
-
-	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
-	switch {
-	case !n.isGlue && nBits <= minLen:
-		if !n.isAggregate {
-			n.isAggregate = true
-			n.aggregateLow = minLen
-			n.aggregateHi = maxBits
-		} else {
-			n.aggregateLow = minLen
-		}
-
-		if n.left != nil {
-			markGlueUpTo(n.left, minLen)
-			refineLowNode(n.left, minLen, maxBits)
-		}
-
-		if n.right != nil {
-			markGlueUpTo(n.right, minLen)
-			refineLowNode(n.right, minLen, maxBits)
-		}
-
-	case n.isGlue:
-		if n.left != nil {
-			refineLowNode(n.left, minLen, maxBits)
-		}
-
-		if n.right != nil {
-			refineLowNode(n.right, minLen, maxBits)
-		}
-	}
-}
-
-func markGlueUpTo(n *node, maxLen uint8) {
-
-	if uint8(n.prefix.Bits()) <= maxLen { //nolint:gosec // Masked prefix Bits is 0..128.
-		n.isGlue = true
-	}
-
-	if n.left != nil {
-		markGlueUpTo(n.left, maxLen)
-	}
-
-	if n.right != nil {
-		markGlueUpTo(n.right, maxLen)
-	}
+	refineCap{maxLen: maxBits, limit: limit}.refineLowNode(t.root, minLen)
 }
 
 var (

@@ -136,6 +136,10 @@ func (r *Request) Validate(reg *format.Registry) error {
 
 	vendor := r.effectiveVendor()
 	gen := r.effectiveGeneration()
+	if r.RPKIDropInvalid && !gen.IsPrefixMode() {
+		return &ValidationError{Field: "rpki_drop_invalid", Reason: fmt.Sprintf("RPKI pruning applies to prefixes, and %s output has none", gen)}
+	}
+
 	af, err := r.effectiveAF()
 	if err != nil {
 		return err

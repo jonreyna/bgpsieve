@@ -200,9 +200,15 @@ func (t *Table) ValidateDetail(prefix netip.Prefix, origin uint32) ValidationRes
 	}
 }
 
-// CheckFreshness verifies that the dataset's effective timestamp is within
-// maxAge of now, returning [ErrStaleData] if expired. A non-positive maxAge
-// disables the freshness check.
+// maxClockSkew is how far in the future a dataset's timestamp may lie before
+// [Table.CheckFreshness] stops trusting it.
+const maxClockSkew = 5 * time.Minute
+
+// CheckFreshness verifies that the dataset's effective timestamp (see
+// [Metadata.EffectiveTimestamp]) is within maxAge of now. It returns
+// [ErrStaleData] when the dataset is older, when its timestamp is more than
+// five minutes in the future, or when it has no timestamp, since its age is
+// then unknown. A non-positive maxAge disables the check.
 func (t *Table) CheckFreshness(now time.Time, maxAge time.Duration) error {
 
 	if t == nil || maxAge <= 0 {
@@ -210,12 +216,15 @@ func (t *Table) CheckFreshness(now time.Time, maxAge time.Duration) error {
 	}
 
 	ts := t.meta.EffectiveTimestamp()
-	if ts.IsZero() {
-		return nil
-	}
-
 	age := now.Sub(ts)
-	if age > maxAge {
+	switch {
+	case ts.IsZero():
+		return fmt.Errorf("%w: VRP dataset has no export or modification time, so its age is unknown", ErrStaleData)
+
+	case age < -maxClockSkew:
+		return fmt.Errorf("%w: VRP dataset time %s is %s in the future", ErrStaleData, ts.Format(time.RFC3339), (-age).Round(time.Second))
+
+	case age > maxAge:
 		return fmt.Errorf("%w: VRP dataset age %s exceeds max-age %s", ErrStaleData, age.Round(time.Second), maxAge)
 	}
 
@@ -256,4 +265,93 @@ func (t *Table) VRPsForASN(asn uint32) []VRP {
 	}
 
 	return slices.Clone(t.byASN[asn])
+}
+
+// MaxSafeLength returns the longest prefix length to which prefix can be
+// refined without admitting a more-specific route, announced by one of
+// origins, that RFC 6811 validation finds Invalid.
+//
+// When VRPs cover prefix, the result is the largest maxLength among the
+// covering VRPs that validate prefix for one of origins, or prefix's own
+// length when none does. When no VRP covers prefix, the result is one less
+// than the length of the shortest VRP inside prefix, whatever its ASN, or the
+// address family's maximum length when no VRP lies inside prefix. A nil Table
+// returns the address family's maximum length.
+func (t *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
+
+	if !prefix.IsValid() {
+		return 0
+	}
+
+	prefix = prefix.Masked()
+	familyMax := uint8(32)
+	var cur *trieNode
+	if prefix.Addr().Is6() {
+		familyMax = 128
+		if t != nil {
+			cur = t.v6
+		}
+	} else if t != nil {
+		cur = t.v4
+	}
+
+	addrBytes := prefix.Addr().AsSlice()
+	bits := prefix.Bits()
+	pLen := uint8(bits) //nolint:gosec // Masked prefix Bits is 0..128.
+	covered := false
+	longest := pLen
+
+	for depth := 0; cur != nil; depth++ {
+		for _, v := range cur.vrps {
+			covered = true
+			if v.ASN != 0 && v.MaxLength > longest && slices.Contains(origins, v.ASN) {
+				longest = v.MaxLength
+			}
+		}
+
+		if depth == bits {
+			break
+		}
+
+		bit := (addrBytes[depth/8] >> (7 - uint(depth%8))) & 1
+		cur = cur.child[bit]
+	}
+
+	switch {
+	case covered:
+		return longest
+
+	case cur == nil:
+		return familyMax
+
+	default:
+		return shortestVRPDepth(cur, pLen, familyMax) - 1
+	}
+}
+
+// shortestVRPDepth returns the depth of the shallowest VRP below n, which sits
+// at depth, or familyMax+1 when there is none.
+func shortestVRPDepth(n *trieNode, depth, familyMax uint8) uint8 {
+
+	level := []*trieNode{n}
+	for d := depth + 1; d <= familyMax && len(level) > 0; d++ {
+		var next []*trieNode
+		for _, x := range level {
+			for _, c := range x.child {
+				if c == nil {
+					continue
+				}
+
+				if len(c.vrps) > 0 {
+					return d
+				}
+
+				next = append(next, c)
+			}
+		}
+
+		level = next
+	}
+
+	return familyMax + 1
 }

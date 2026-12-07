@@ -291,6 +291,10 @@ func (m *RPKIManager) fetchURL(ctx context.Context, rawURL string, opts *rpki.Lo
 		return nil, fmt.Errorf("fetch configured RPKI VRPs: unexpected HTTP status %d", resp.StatusCode)
 	}
 
+	if lastModified, parseErr := http.ParseTime(resp.Header.Get("Last-Modified")); parseErr == nil {
+		opts.FallbackTimestamp = lastModified
+	}
+
 	return rpki.LoadJSON(resp.Body, opts)
 }
 

@@ -206,9 +206,17 @@ Load covering RPKI pseudo-objects (including \fBmax-length\fR) from the IRR serv
 .TP
 .B \-\-rpki\-max\-age \fIDURATION\fR
 Refuse VRP datasets older than \fIDURATION\fR (default \fB24h\fR), exiting \fB6\fR in native mode.
+A dataset's age comes from the export time in its JSON, or else from the file's modification time or the URL's \fBLast-Modified\fR header; a dataset with none of these, or with a time more than five minutes in the future, is refused as stale too.
+IRRd pseudo-objects carry no timestamp, so this flag can't be combined with \fB\-\-rpki\-irr\-source\fR.
+.TP
+.B \-\-rpki\-max\-bytes \fIN\fR
+Refuse a \fB\-\-rpki\-vrps\fR or \fB\-\-rpki\-slurm\fR input larger than \fIN\fR bytes (default \fB134217728\fR, 128 MiB), exiting \fB5\fR in native mode.
 .TP
 .B \-\-rpki\-drop\-invalid
 Prune RPKI-Invalid prefixes after bogon stripping and before refinement and aggregation. A prefix is dropped only when all of its origins are Invalid.
+The other RPKI flags do nothing without this one, so giving any of them alone is an error, and so is this flag with an AS-path, AS-set, or AS-list mode, whose output has no prefixes to prune.
+Refinement (\fB\-R\fR, \fB\-r\fR) then stops at the longest length RPKI allows for each prefix, so a range never admits a more-specific that validation marks Invalid: the largest \fBmaxLength\fR among the VRPs that make the prefix Valid; for a prefix no VRP covers, one less than the length of the shortest VRP inside it; and the prefix's own length when its origin is unknown and a VRP covers it.
+An entry that \fB\-r\fR would leave with no allowed length is removed.
 .TP
 .B \-\-unknown\-origin \fIPOLICY\fR
 Policy for origin-unknown prefixes (static prefixes or route-set members) during RPKI pruning: \fBkeep\fR (default), \fBdrop\fR, or \fBlookup\fR (query IRRd via \fB!r<prefix>,o\fR).
@@ -240,13 +248,16 @@ IRR server unreachable, network error, or \fB\-\-timeout\fR exceeded.
 Output changed compared to \fB\-\-previous\fR \fIFILE\fR (all personalities).
 .TP
 .B 4
-IRR object missing or expanded empty (\fB\-\-fail\-on\-missing\fR).
+IRR object missing or expanded empty, including when RPKI pruning dropped every prefix (\fB\-\-fail\-on\-missing\fR).
 .TP
 .B 5
-Safety cap exceeded (\fB\-\-max\-prefixes\fR, \fB\-\-max\-asns\fR, or range/payload limit).
+Safety cap exceeded (\fB\-\-max\-prefixes\fR, \fB\-\-max\-asns\fR, \fB\-\-rpki\-max\-bytes\fR, or range/payload limit).
 .TP
 .B 6
-RPKI VRP dataset is stale (\fB\-\-rpki\-max\-age\fR exceeded).
+RPKI VRP dataset is stale (\fB\-\-rpki\-max\-age\fR exceeded), has no timestamp, or is dated more than five minutes in the future.
+.TP
+.B 7
+RPKI VRP or SLURM input failed to load: an unreachable or failing URL, an unreadable file, or invalid JSON.
 .PP
 In \fBbgpq3\fR and \fBbgpq4\fR compatibility modes, errors exit \fB1\fR and \fB\-\-previous\fR changes exit \fB3\fR.
 .SH ENVIRONMENT

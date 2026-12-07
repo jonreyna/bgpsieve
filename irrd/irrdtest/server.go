@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -18,12 +19,13 @@ type fixtureKey struct {
 }
 
 // Server is a deterministic in-process mock IRRd TCP server speaking the
-// persistent IRRd wire protocol (!!, !s, !n, !e, !i, !a, !gas, !6as, !q).
+// persistent IRRd wire protocol (!!, !s, !n, !e, !i, !a, !gas, !6as, !r, !m, !q).
 type Server struct {
 	ln net.Listener
 
 	mu       sync.Mutex
 	fixtures map[fixtureKey][]string
+	routes   []routeObject
 	faults   FaultConfig
 	queries  []string
 	conns    map[net.Conn]struct{}
@@ -72,6 +74,25 @@ func (s *Server) SetFixture(source, query string, tokens ...string) {
 	}
 
 	s.fixtures[k] = append([]string(nil), tokens...)
+}
+
+// SetRouteObject registers an RPSL route or route6 object under source. Like
+// IRRd 4, the server keys the object by its prefix and origin together.
+// "!r<prefix>,L" returns every object that equals or covers the prefix, and
+// "!mroute,<prefix><origin>" (or "!mroute6,") returns the object with that
+// key, while a key without the origin is not found. A fixture set with
+// [Server.SetFixture] for the same command takes precedence.
+func (s *Server) SetRouteObject(source, rpsl string) error {
+
+	obj, err := parseRouteObject(source, rpsl)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routes = append(s.routes, obj)
+	return nil
 }
 
 // SetFaults replaces the server's active fault injection configuration.
@@ -366,6 +387,14 @@ func (s *Server) lookupTokens(cmd string, activeSources, excludedSets []string) 
 		return s.lookupRouteOriginsLocked(q[2:len(q)-2], activeSources)
 	}
 
+	if (strings.HasPrefix(q, "!R") && strings.HasSuffix(q, ",L")) || strings.HasPrefix(q, "!M") {
+		if toks, ok := s.lookupDirectLocked(q, activeSources, false); ok {
+			return toks, true
+		}
+
+		return s.lookupRouteObjectsLocked(q, activeSources)
+	}
+
 	if len(excludedSets) > 0 && strings.HasPrefix(q, "!I") && strings.HasSuffix(q, ",1") {
 		setName := q[2 : len(q)-2]
 		if toks, ok := s.expandSetMembersLocked(setName, activeSources, excludedSets); ok {
@@ -462,6 +491,38 @@ func (s *Server) lookupRouteOriginsLocked(prefixUpper string, activeSources []st
 
 	slices.Sort(origins)
 	return origins, true
+}
+
+// lookupRouteObjectsLocked answers "!r<prefix>,L" and "!m<class>,<key>" from
+// the objects registered with [Server.SetRouteObject].
+func (s *Server) lookupRouteObjectsLocked(q string, activeSources []string) ([]string, bool) {
+
+	var match func(*routeObject) bool
+	if strings.HasPrefix(q, "!M") {
+		class, key, _ := strings.Cut(q[2:], ",")
+		match = func(o *routeObject) bool { return o.class == class && o.key() == key }
+	} else {
+		p, err := netip.ParsePrefix(q[2 : len(q)-2])
+		if err != nil {
+			return nil, false
+		}
+
+		match = func(o *routeObject) bool { return o.covers(p) }
+	}
+
+	var (
+		tokens []string
+		found  bool
+	)
+
+	for i := range s.routes {
+		if o := &s.routes[i]; o.inSources(activeSources) && match(o) {
+			found = true
+			tokens = append(tokens, o.tokens...)
+		}
+	}
+
+	return tokens, found
 }
 
 func (s *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, excludedSets []string) ([]string, bool) {
