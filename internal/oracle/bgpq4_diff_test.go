@@ -281,7 +281,7 @@ func TestBgpq4v112Oracle(t *testing.T) {
 		// 4. -e -E -6 rejected in 1.17 (allowed/broken in 1.12).
 		_, _, goCode = runCLI(t, goBgpq4, []string{"-eE6", "2001:db8::/32"}, nil)
 		if goCode == 0 {
-			t.Errorf("expected -eE6 to fail in bgpq4 1.17 mode")
+			t.Error("expected -eE6 to fail in bgpq4 1.17 mode")
 		}
 	})
 }

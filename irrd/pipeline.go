@@ -35,7 +35,13 @@ type Pipeline struct {
 
 // NewPipeline wraps an already-handshaked IRRd connection in a full-duplex
 // [Pipeline].
-func NewPipeline(conn net.Conn, reader *bufio.Reader, buffered *bufio.Writer, window, maxPayloadBytes int, ioTimeout time.Duration) *Pipeline {
+func NewPipeline(
+	conn net.Conn,
+	reader *bufio.Reader,
+	buffered *bufio.Writer,
+	window, maxPayloadBytes int,
+	ioTimeout time.Duration,
+) *Pipeline {
 
 	if reader == nil {
 		reader = bufio.NewReaderSize(conn, pipelineReadBufSize)
@@ -69,12 +75,6 @@ func (pipeline *Pipeline) Broken() bool {
 	pipeline.mu.Lock()
 	defer pipeline.mu.Unlock()
 	return pipeline.broken
-}
-
-func (pipeline *Pipeline) markBroken() {
-	pipeline.mu.Lock()
-	pipeline.broken = true
-	pipeline.mu.Unlock()
 }
 
 // Execute runs commands using the pipeline's configured window depth.
@@ -140,17 +140,26 @@ func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []stri
 	return pipeline.runFullDuplex(ctx, commands, window)
 }
 
+func (pipeline *Pipeline) markBroken() {
+	pipeline.mu.Lock()
+	pipeline.broken = true
+	pipeline.mu.Unlock()
+}
+
 func (pipeline *Pipeline) applyDeadline(ctx context.Context) error {
 
+	var deadline time.Time
 	if dl, ok := ctx.Deadline(); ok {
-		return pipeline.conn.SetDeadline(dl)
+		deadline = dl
+	} else if pipeline.ioTimeout > 0 {
+		deadline = time.Now().Add(pipeline.ioTimeout)
 	}
 
-	if pipeline.ioTimeout > 0 {
-		return pipeline.conn.SetDeadline(time.Now().Add(pipeline.ioTimeout))
+	if err := pipeline.conn.SetDeadline(deadline); err != nil {
+		return fmt.Errorf("set pipeline deadline: %w", err)
 	}
 
-	return pipeline.conn.SetDeadline(time.Time{})
+	return nil
 }
 
 func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, window int) ([]Response, error) {
@@ -198,20 +207,14 @@ func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, 
 	return responses, nil
 }
 
-func mapContextErr(ctx context.Context, err error) error {
-
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
-	}
-
-	if dl, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(dl.Add(-2*time.Millisecond)) {
-		return context.DeadlineExceeded
-	}
-
-	return err
-}
-
-func (pipeline *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int, slots chan<- struct{}, readStop <-chan struct{}, done chan<- error) {
+func (pipeline *Pipeline) writeLoop(
+	commands []string,
+	window int,
+	inFlight chan<- int,
+	slots chan<- struct{},
+	readStop <-chan struct{},
+	done chan<- error,
+) {
 
 	defer close(inFlight)
 
@@ -263,4 +266,18 @@ func (pipeline *Pipeline) writeLoop(commands []string, window int, inFlight chan
 	}
 
 	done <- nil
+}
+
+func mapContextErr(ctx context.Context, err error) error {
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
+	if dl, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) &&
+		!time.Now().Before(dl.Add(-2*time.Millisecond)) {
+		return context.DeadlineExceeded
+	}
+
+	return err
 }

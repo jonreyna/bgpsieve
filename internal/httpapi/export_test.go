@@ -3,21 +3,24 @@ package httpapi
 import (
 	"bufio"
 	"io"
+	"net/http"
 
 	"github.com/jonreyna/bgpsieve"
 )
 
-// ProblemTypeURI exposes problemTypeURI to the external httpapi_test package.
-var ProblemTypeURI = problemTypeURI
+// ExportProblemTypeURI exposes problemTypeURI to the external httpapi_test package.
+func ExportProblemTypeURI(problemType string) string { return problemTypeURI(problemType) }
 
-// WriteProblem exposes writeProblem to the external httpapi_test package.
-var WriteProblem = writeProblem
+// ExportWriteProblem exposes writeProblem to the external httpapi_test package.
+func ExportWriteProblem(writer http.ResponseWriter, status int, problemType, detail string) {
+	writeProblem(writer, status, problemType, detail)
+}
 
-// ToBatchProblem exposes toBatchProblem to the external httpapi_test package.
-var ToBatchProblem = toBatchProblem
+// ExportToBatchProblem exposes toBatchProblem to the external httpapi_test package.
+func ExportToBatchProblem(err error) *BatchProblem { return toBatchProblem(err) }
 
-// RetryAfterSeconds exposes retryAfterSeconds to the external httpapi_test package.
-var RetryAfterSeconds = retryAfterSeconds
+// ExportRetryAfterSeconds exposes retryAfterSeconds to the external httpapi_test package.
+func ExportRetryAfterSeconds(err error) int64 { return retryAfterSeconds(err) }
 
 // WriteGenerateJSON streams env as generateJSON does, entries from res, for
 // the external httpapi_test package.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -57,7 +56,7 @@ func scanCompatFlag(args []string) (string, bool, error) {
 
 		if arg == "--compat" {
 			if i+1 >= len(args) {
-				return "", false, errors.New("--compat requires a value (native, bgpq3, or bgpq4)")
+				return "", false, fmt.Errorf("%w: --compat requires a value (native, bgpq3, or bgpq4)", errInvalidFlag)
 			}
 
 			return args[i+1], true, nil
@@ -81,7 +80,7 @@ func parseCompatValue(raw string) (bgpsieve.Compat, error) {
 		return bgpsieve.CompatBgpq4, nil
 
 	default:
-		return "", fmt.Errorf("invalid --compat mode %q (expected native, bgpq3, or bgpq4)", raw)
+		return "", fmt.Errorf("%w: invalid --compat mode %q (expected native, bgpq3, or bgpq4)", errInvalidFlag, raw)
 	}
 }
 

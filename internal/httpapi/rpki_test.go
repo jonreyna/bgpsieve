@@ -59,7 +59,7 @@ func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKI, nowFn func() time.Ti
 
 	promReg := stdprometheus.NewRegistry()
 	metrics := obs.ServiceMetricsPrometheus(promReg)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 
 	var mgr *httpapi.RPKIStore
 	if rpkiCfg != nil {
@@ -321,19 +321,19 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 
 	t.Parallel()
 
-	nowUnix := time.Now().UTC().Unix()
+	nowUnixSec := time.Now().UTC().Unix()
 	// Dataset A: AS100 valid for 192.0.2.0/24; AS200 invalid for 198.51.100.0/24 (and 203.0.113.0/24 invalid for AS100).
 	datasetA := fmt.Sprintf(`{"metadata":{"generated":%d},"roas":[
 		{"prefix":"192.0.2.0/24","maxLength":24,"asn":100},
 		{"prefix":"198.51.100.0/24","maxLength":24,"asn":999},
 		{"prefix":"203.0.113.0/24","maxLength":24,"asn":999}
-	]}`, nowUnix)
+	]}`, nowUnixSec)
 	// Dataset B: AS200 valid for 198.51.100.0/24; AS100 invalid for 192.0.2.0/24 and 203.0.113.0/24.
 	datasetB := fmt.Sprintf(`{"metadata":{"generated":%d},"roas":[
 		{"prefix":"192.0.2.0/24","maxLength":24,"asn":999},
 		{"prefix":"198.51.100.0/24","maxLength":24,"asn":200},
 		{"prefix":"203.0.113.0/24","maxLength":24,"asn":999}
-	]}`, nowUnix)
+	]}`, nowUnixSec)
 
 	var toggle atomic.Bool
 	vrpSrv := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

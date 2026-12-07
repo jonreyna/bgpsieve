@@ -24,46 +24,54 @@ type IRRdMetrics struct {
 	CircuitBreakerState metrics.Gauge
 }
 
+const (
+	metricsNamespace = "bgpsieve"
+	labelBackend     = "backend"
+	labelGeneration  = "generation"
+	labelMethod      = "method"
+	labelUnknown     = "unknown"
+)
+
 // IRRdMetricsPrometheus registers IRRd Prometheus collectors onto reg
 // (an isolated custom registry).
 func IRRdMetricsPrometheus(reg stdprometheus.Registerer) *IRRdMetrics {
 
 	queriesTotal := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "irrd_queries_total",
 		Help:      "Total upstream IRRd commands by backend, command type, and reply code.",
-	}, []string{"backend", "command", "reply_code"})
+	}, []string{labelBackend, "command", "reply_code"})
 
 	queryDur := stdprometheus.NewHistogramVec(stdprometheus.HistogramOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "irrd_query_duration_seconds",
 		Help:      "Upstream IRRd batch round-trip duration in seconds.",
 		Buckets:   []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30},
-	}, []string{"backend", "command"})
+	}, []string{labelBackend, "command"})
 
 	poolConns := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "irrd_pool_connections",
 		Help:      "Pooled IRRd connections by backend and state.",
-	}, []string{"backend", "state"})
+	}, []string{labelBackend, "state"})
 
 	poolEvictions := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "irrd_pool_evictions_total",
 		Help:      "Evicted IRRd connections by backend and reason.",
-	}, []string{"backend", "reason"})
+	}, []string{labelBackend, "reason"})
 
 	politeThrottled := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "irrd_polite_throttled_total",
 		Help:      "Outbound IRRd politeness throttling and circuit-open rejections.",
-	}, []string{"backend", "reason"})
+	}, []string{labelBackend, "reason"})
 
 	cbState := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "irrd_circuit_breaker_state",
 		Help:      "Upstream IRRd circuit breaker state (0=closed, 1=half-open, 2=open).",
-	}, []string{"backend"})
+	}, []string{labelBackend})
 
 	reg.MustRegister(queriesTotal, queryDur, poolConns, poolEvictions, politeThrottled, cbState)
 

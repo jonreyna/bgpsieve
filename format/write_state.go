@@ -7,6 +7,14 @@ import (
 	"strconv"
 )
 
+const (
+	protoIPv4     = "ip"
+	protoIPv6     = "ipv6"
+	emptyPrefixV4 = "0.0.0.0/0"
+	emptyPrefixV6 = "::/0"
+	decimalBase   = 10
+)
+
 type writeState struct {
 	bw     *bufio.Writer
 	ownBuf bool
@@ -50,7 +58,7 @@ func (state *writeState) writeUint(value uint64) {
 		return
 	}
 
-	b := strconv.AppendUint(state.numBuf[:0], value, 10)
+	b := strconv.AppendUint(state.numBuf[:0], value, decimalBase)
 	_, state.err = state.bw.Write(b)
 }
 

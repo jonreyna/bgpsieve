@@ -45,8 +45,8 @@ func TestProblemTypeURIHasDocumentedHeading(t *testing.T) {
 			t.Parallel()
 
 			want := "https://github.com/jonreyna/bgpsieve/blob/main/docs/problems.md#" + test.problemType
-			if got := httpapi.ProblemTypeURI(test.problemType); got != want {
-				t.Errorf("httpapi.ProblemTypeURI(%q) = %q, want %q", test.problemType, got, want)
+			if got := httpapi.ExportProblemTypeURI(test.problemType); got != want {
+				t.Errorf("httpapi.ExportProblemTypeURI(%q) = %q, want %q", test.problemType, got, want)
 			}
 
 			if !strings.Contains(string(doc), "\n## "+test.problemType+"\n") {
@@ -72,7 +72,7 @@ func TestProblemResponsesUseProblemTypeURI(t *testing.T) {
 				t.Helper()
 
 				rec := httptest.NewRecorder()
-				httpapi.WriteProblem(rec, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
+				httpapi.ExportWriteProblem(rec, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 
 				var body struct {
 					Type string `json:"type"`
@@ -84,22 +84,22 @@ func TestProblemResponsesUseProblemTypeURI(t *testing.T) {
 
 				return body.Type
 			},
-			want: httpapi.ProblemTypeURI("rate_limited"),
+			want: httpapi.ExportProblemTypeURI("rate_limited"),
 		},
 		{
 			name: "batch item timeout",
-			got:  func(*testing.T) string { return httpapi.ToBatchProblem(context.DeadlineExceeded).Type },
-			want: httpapi.ProblemTypeURI("upstream_timeout"),
+			got:  func(*testing.T) string { return httpapi.ExportToBatchProblem(context.DeadlineExceeded).Type },
+			want: httpapi.ExportProblemTypeURI("upstream_timeout"),
 		},
 		{
 			name: "batch item circuit open",
-			got:  func(*testing.T) string { return httpapi.ToBatchProblem(irrd.ErrCircuitOpen).Type },
-			want: httpapi.ProblemTypeURI("upstream_unavailable"),
+			got:  func(*testing.T) string { return httpapi.ExportToBatchProblem(irrd.ErrCircuitOpen).Type },
+			want: httpapi.ExportProblemTypeURI("upstream_unavailable"),
 		},
 		{
 			name: "batch item emptied by rpki pruning",
-			got:  func(*testing.T) string { return httpapi.ToBatchProblem(bgpsieve.ErrAllInvalid).Type },
-			want: httpapi.ProblemTypeURI("not_found"),
+			got:  func(*testing.T) string { return httpapi.ExportToBatchProblem(bgpsieve.ErrAllInvalid).Type },
+			want: httpapi.ExportProblemTypeURI("not_found"),
 		},
 	}
 

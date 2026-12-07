@@ -163,7 +163,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 					}
 
 					if !cfg.request.ASN32 || !cfg.request.UseAQuery || !cfg.request.UseServerExclude {
-						t.Errorf("expected ASN32, UseAQuery, and UseServerExclude enabled")
+						t.Error("expected ASN32, UseAQuery, and UseServerExclude enabled")
 					}
 				},
 			},
@@ -240,7 +240,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 
 					t.Helper()
 					if !cfg.request.AllowSpecialASNs || !cfg.request.AllowAS23456 || !cfg.request.ASN32 {
-						t.Errorf("expected AllowSpecialASNs, AllowAS23456, ASN32")
+						t.Error("expected AllowSpecialASNs, AllowAS23456, ASN32")
 					}
 				},
 			},
@@ -251,7 +251,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 
 					t.Helper()
 					if !cfg.request.HyperAggregate {
-						t.Errorf("expected HyperAggregate=true")
+						t.Error("expected HyperAggregate=true")
 					}
 				},
 			},
@@ -330,7 +330,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 		}
 
 		if err := cfg.request.Validate(nil); err == nil {
-			t.Fatalf("expected Validate error for bgpq4 -t -J")
+			t.Fatal("expected Validate error for bgpq4 -t -J")
 		}
 	})
 }
@@ -357,7 +357,7 @@ func TestParseCLIArgsBgpq3AndNativePersonalities(t *testing.T) {
 		}
 
 		if cfg.request.UseAQuery || cfg.request.UseServerExclude {
-			t.Errorf("bgpq3 mode must not enable IRRd 4 !a/!e by default")
+			t.Error("bgpq3 mode must not enable IRRd 4 !a/!e by default")
 		}
 
 		for _, args := range [][]string{
@@ -385,7 +385,7 @@ func TestParseCLIArgsBgpq3AndNativePersonalities(t *testing.T) {
 		}
 
 		if cfg.request.UseAQuery || !cfg.request.UseServerExclude {
-			t.Errorf("native mode should keep UseAQuery=false and UseServerExclude=true")
+			t.Error("native mode should keep UseAQuery=false and UseServerExclude=true")
 		}
 
 		cfgK, err := parseCLIArgs([]string{"bgpsieve", "-K", "192.0.2.0/24"}, emptyEnv)

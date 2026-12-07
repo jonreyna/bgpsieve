@@ -38,7 +38,7 @@ func ExpanderMiddlewareLog(logger *slog.Logger) bgpsieve.ExpanderMiddleware {
 
 			if err != nil {
 				logger.ErrorContext(ctx, "irrd expansion failed",
-					slog.String("backend", backend),
+					slog.String(labelBackend, backend),
 					slog.Int("object_count", objectCount),
 					slog.Int64("duration_ms", durMs),
 					slog.Any("error", err),
@@ -54,7 +54,7 @@ func ExpanderMiddlewareLog(logger *slog.Logger) bgpsieve.ExpanderMiddleware {
 			}
 
 			logger.DebugContext(ctx, "irrd expansion completed",
-				slog.String("backend", backend),
+				slog.String(labelBackend, backend),
 				slog.Int("object_count", objectCount),
 				slog.Int("prefixes_v4", v4Count),
 				slog.Int("prefixes_v6", v6Count),
@@ -87,7 +87,7 @@ func QuerierMiddlewareLog(logger *slog.Logger) irrd.QuerierMiddleware {
 			backend, cmdType, batchSize := batchTelemetryFields(req)
 			if err != nil {
 				logger.WarnContext(ctx, "irrd batch failed",
-					slog.String("backend", backend),
+					slog.String(labelBackend, backend),
 					slog.String("command", cmdType),
 					slog.Int("batch_size", batchSize),
 					slog.Int64("duration_ms", durMs),
@@ -98,7 +98,7 @@ func QuerierMiddlewareLog(logger *slog.Logger) irrd.QuerierMiddleware {
 			}
 
 			logger.DebugContext(ctx, "irrd batch queried",
-				slog.String("backend", backend),
+				slog.String(labelBackend, backend),
 				slog.String("command", cmdType),
 				slog.Int("batch_size", batchSize),
 				slog.Int("responses", len(resps)),
@@ -110,11 +110,13 @@ func QuerierMiddlewareLog(logger *slog.Logger) irrd.QuerierMiddleware {
 	}
 }
 
-func rawCounts(raw *bgpsieve.RawResult) (ipv4, ipv6, asns int) {
+func rawCounts(raw *bgpsieve.RawResult) (int, int, int) {
 
 	if raw == nil {
 		return 0, 0, 0
 	}
+
+	var ipv4, ipv6, asns int
 
 	if raw.V4 != nil {
 		ipv4 = raw.V4.Len()

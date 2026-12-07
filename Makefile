@@ -14,21 +14,23 @@ help: ## Show available make targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\n  make <target>\n\nTargets:\n"} \
 		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-build: ## Build all Go packages and binaries
-	$(GO) build ./...
+build: ## Build bgpsieve and bgpsieved binaries into bin/
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -o bin/bgpsieve ./cmd/bgpsieve
+	CGO_ENABLED=0 $(GO) build -trimpath -o bin/bgpsieved ./cmd/bgpsieved
 
 test: ## Run unit tests
-	$(GO) test ./...
+	$(GO) test -shuffle=on ./...
 
 race: ## Run unit tests with race detector (-count=3)
-	$(GO) test -race -count=3 ./...
+	$(GO) test -race -shuffle=on -count=3 ./...
 
 cover: ## Run tests with race detector and generate coverage.out
-	$(GO) test -race -coverprofile=coverage.out ./...
+	$(GO) test -race -shuffle=on -coverprofile=coverage.out ./...
 	$(GO) tool cover -func=coverage.out
 
 test-integration: ## Run hermetic integration tests (//go:build integration)
-	$(GO) test -tags=integration -race ./...
+	$(GO) test -tags=integration -race -shuffle=on ./...
 
 test-live: ## Run live IRRd smoke tests (//go:build live_irrd)
 	$(GO) test -tags=live_irrd -v ./...
@@ -76,8 +78,8 @@ lint: ## Check for binaries, formatting, and lint with the pinned golangci-lint
 vet: ## Run go vet across all packages
 	$(GO) vet ./...
 
-vuln: ## Run govulncheck vulnerability scan
-	govulncheck ./...
+vuln: ## Run pinned govulncheck vulnerability scan
+	./.githooks/pre-commit --vuln
 
 shellcheck: ## Lint all shell scripts with shellcheck
 	shellcheck scripts/*.sh .githooks/pre-commit

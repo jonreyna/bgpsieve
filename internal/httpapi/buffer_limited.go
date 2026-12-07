@@ -52,7 +52,12 @@ func (buffer *bufferLimited) Write(data []byte) (int, error) {
 		}
 	}
 
-	return buffer.buf.Write(data)
+	n, err := buffer.buf.Write(data)
+	if err != nil {
+		return n, fmt.Errorf("write limited buffer: %w", err)
+	}
+
+	return n, nil
 }
 
 // String returns the accumulated buffer contents.

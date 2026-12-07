@@ -90,7 +90,7 @@ func (compiled *Template) Format(ctx context.Context, writer io.Writer, res *Res
 			return ctxErr
 		}
 
-		return err
+		return fmt.Errorf("execute template: %w", err)
 	}
 
 	return nil

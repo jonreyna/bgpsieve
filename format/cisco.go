@@ -86,11 +86,11 @@ func formatCisco(ctx context.Context, writer io.Writer, res *Result, opts *Optio
 
 func writeCiscoPrefixList(writer *writeState, res *Result, options *Options) {
 
-	afProto := "ip"
-	emptyPrefix := "0.0.0.0/0"
+	afProto := protoIPv4
+	emptyPrefix := emptyPrefixV4
 	if options.IPv6 {
-		afProto = "ipv6"
-		emptyPrefix = "::/0"
+		afProto = protoIPv6
+		emptyPrefix = emptyPrefixV6
 	}
 
 	if !options.NoDelete {
@@ -121,9 +121,9 @@ func writeCiscoPrefixList(writer *writeState, res *Result, options *Options) {
 			seq++
 		}
 
-		entryAF := "ip"
+		entryAF := protoIPv4
 		if entry.Prefix.Addr().Is6() {
-			entryAF = "ipv6"
+			entryAF = protoIPv6
 		}
 
 		writeCiscoPrefixEntry(writer, entryAF, options.Name, seqStr, entry)
@@ -197,26 +197,31 @@ func writeCiscoEACLEntry(writer *writeState, entry radix.Entry) {
 	}
 }
 
+const (
+	ipv4Bits     = 32
+	ipv4FullMask = 0xffffffff
+)
+
 func ipv4PrefixMask(bits uint32) uint32 {
 
 	if bits == 0 {
 		return 0
 	}
 
-	if bits >= 32 {
-		return 0xffffffff
+	if bits >= ipv4Bits {
+		return ipv4FullMask
 	}
 
-	return 0xffffffff << (32 - bits)
+	return ipv4FullMask << (ipv4Bits - bits)
 }
 
 func ipv4SuffixMask(bits uint32) uint32 {
 
-	if bits >= 32 {
+	if bits >= ipv4Bits {
 		return 0
 	}
 
-	return 0xffffffff >> bits
+	return ipv4FullMask >> bits
 }
 
 func uint32ToIPv4(v uint32) netip.Addr {

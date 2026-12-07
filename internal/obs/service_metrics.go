@@ -35,58 +35,58 @@ type ServiceMetrics struct {
 func ServiceMetricsPrometheus(reg stdprometheus.Registerer) *ServiceMetrics {
 
 	reqTotal := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "requests_total",
 		Help:      "Total bgpsieve service invocations by method, vendor, generation, and status.",
-	}, []string{"method", "vendor", "generation", "status"})
+	}, []string{labelMethod, "vendor", labelGeneration, "status"})
 
 	reqDur := stdprometheus.NewHistogramVec(stdprometheus.HistogramOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "request_duration_seconds",
 		Help:      "Duration of bgpsieve service calls in seconds.",
 		Buckets:   []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30},
-	}, []string{"method", "vendor", "generation"})
+	}, []string{labelMethod, "vendor", labelGeneration})
 
 	inFlight := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "requests_in_flight",
 		Help:      "Number of in-flight bgpsieve service requests.",
-	}, []string{"method"})
+	}, []string{labelMethod})
 
 	cacheLookups := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "cache_lookups_total",
 		Help:      "Total raw-expansion cache lookups by result.",
 	}, []string{"result"})
 
 	prefixes := stdprometheus.NewHistogramVec(stdprometheus.HistogramOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "expansion_prefixes",
 		Help:      "Number of prefixes expanded per request.",
 		Buckets:   []float64{0, 1, 10, 100, 1_000, 10_000, 50_000, 250_000},
 	}, []string{"family"})
 
 	asns := stdprometheus.NewHistogramVec(stdprometheus.HistogramOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "expansion_asns",
 		Help:      "Number of ASNs expanded per request.",
 		Buckets:   []float64{0, 1, 10, 100, 1_000, 5_000, 15_000, 50_000},
-	}, []string{"generation"})
+	}, []string{labelGeneration})
 
 	rpkiVRPs := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "rpki_vrps",
 		Help:      "Number of active RPKI VRPs loaded in the validation table.",
 	}, nil)
 
 	rpkiAge := stdprometheus.NewGaugeVec(stdprometheus.GaugeOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "rpki_age_seconds",
 		Help:      "Age of the active RPKI VRP dataset in seconds.",
 	}, nil)
 
 	rpkiRefresh := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
-		Namespace: "bgpsieve",
+		Namespace: metricsNamespace,
 		Name:      "rpki_refresh_total",
 		Help:      "Total RPKI VRP refresh attempts by result.",
 	}, []string{"result"})

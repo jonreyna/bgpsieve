@@ -25,7 +25,11 @@ func (limit *writeLimit) Write(data []byte) (int, error) {
 		return 0, fmt.Errorf("%w: JSON response exceeds %d byte limit", ErrLimitExceeded, limit.maxBytes)
 	}
 
-	n, err := limit.w.Write(data)
-	limit.written += n
-	return n, err
+	written, err := limit.w.Write(data)
+	limit.written += written
+	if err != nil {
+		return written, fmt.Errorf("write limited JSON response: %w", err)
+	}
+
+	return written, nil
 }

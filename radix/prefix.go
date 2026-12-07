@@ -1,11 +1,22 @@
 package radix
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
 )
+
+const (
+	bitsPerByte        = 8
+	fullByteMask       = 0xFF
+	decimalBase        = 10
+	maxByteValue       = 255
+	lastIPv4OctetIndex = 3
+)
+
+var errInvalidMaskLength = errors.New("invalid mask length")
 
 // ParsePrefix parses an IPv4 or IPv6 CIDR prefix or bare IP address into a
 // canonical masked [netip.Prefix].
@@ -104,13 +115,13 @@ func PrefixInverseMask(prefix netip.Prefix) netip.Addr {
 
 func fillMaskBytes(dst []byte, bits int) {
 
-	full := bits / 8
+	full := bits / bitsPerByte
 	for i := range full {
-		dst[i] = 0xFF
+		dst[i] = fullByteMask
 	}
 
-	if rem := bits % 8; rem != 0 {
-		dst[full] = byte(0xFF << (8 - rem))
+	if rem := bits % bitsPerByte; rem != 0 {
+		dst[full] = byte(fullByteMask << (bitsPerByte - rem))
 	}
 }
 
@@ -137,7 +148,7 @@ func parseIPv4DecimalOctets(s string) (netip.Addr, bool) {
 	rest := s
 	for i := range 4 {
 		var part string
-		if i < 3 {
+		if i < lastIPv4OctetIndex {
 			var found bool
 			part, rest, found = strings.Cut(rest, ".")
 			if !found {
@@ -175,8 +186,8 @@ func parseDecimalOctet(part string) (byte, bool) {
 			return 0, false
 		}
 
-		val = val*10 + int(ch-'0')
-		if val > 255 {
+		val = val*decimalBase + int(ch-'0')
+		if val > maxByteValue {
 			return 0, false
 		}
 	}
@@ -189,7 +200,7 @@ func parseMaskLen(raw string, maxBits int, compatClamp bool) (int, error) {
 	start := 0
 	if raw[0] == '-' {
 		if !compatClamp || len(raw) == 1 {
-			return 0, fmt.Errorf("negative mask length %q", raw)
+			return 0, fmt.Errorf("%w: negative %q", errInvalidMaskLength, raw)
 		}
 
 		start = 1
@@ -197,7 +208,7 @@ func parseMaskLen(raw string, maxBits int, compatClamp bool) (int, error) {
 
 	for i := start; i < len(raw); i++ {
 		if raw[i] < '0' || raw[i] > '9' {
-			return 0, fmt.Errorf("non-numeric mask length %q", raw)
+			return 0, fmt.Errorf("%w: non-numeric %q", errInvalidMaskLength, raw)
 		}
 	}
 
@@ -207,7 +218,7 @@ func parseMaskLen(raw string, maxBits int, compatClamp bool) (int, error) {
 			return maxBits, nil
 		}
 
-		return 0, fmt.Errorf("mask length %q out of range", raw)
+		return 0, fmt.Errorf("%w: %q out of range", errInvalidMaskLength, raw)
 	}
 
 	if bits < 0 || bits > maxBits {
@@ -215,7 +226,7 @@ func parseMaskLen(raw string, maxBits int, compatClamp bool) (int, error) {
 			return maxBits, nil
 		}
 
-		return 0, fmt.Errorf("mask length %d out of range [0,%d]", bits, maxBits)
+		return 0, fmt.Errorf("%w: %d out of range [0,%d]", errInvalidMaskLength, bits, maxBits)
 	}
 
 	return bits, nil

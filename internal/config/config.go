@@ -51,6 +51,49 @@ type Config struct {
 	Source string `yaml:"-"`
 }
 
+// ErrInvalidConfig indicates that configuration values are missing, malformed,
+// or mutually inconsistent.
+var ErrInvalidConfig = errors.New("invalid config")
+
+const (
+	defaultReadHeaderTimeout = 5 * time.Second
+	defaultReadTimeout       = 15 * time.Second
+	defaultWriteTimeout      = 60 * time.Second
+	defaultIdleTimeout       = 120 * time.Second
+	defaultShutdownTimeout   = 15 * time.Second
+
+	defaultUpstreamTimeout = 30 * time.Second
+	defaultMaxIdlePerKey   = 4
+	defaultMaxTotalConns   = 32
+	defaultDialTimeout     = 5 * time.Second
+	defaultMaxConnLifetime = 10 * time.Minute
+
+	defaultPoliteRPS           = 5.0
+	defaultPoliteBurst         = 10
+	defaultPoliteMaxConcurrent = 2
+	defaultPipelineWindow      = 64
+	defaultCircuitFailures     = 5
+	defaultCircuitOpenDuration = 60 * time.Second
+
+	defaultCacheTTL        = 20 * time.Minute
+	defaultCacheStaleTTL   = 2 * time.Hour
+	defaultCacheMaxEntries = 2048
+
+	defaultRateLimitRPM          = 10
+	defaultNoCacheLimitRPM       = 1
+	defaultMaxTrackedClientIPs   = 10000
+	defaultMaxObjectsPerRequest  = 100
+	defaultMaxASNsUnauth         = 15000
+	defaultMaxBatchUnauth        = 10
+	defaultMaxPrefixes           = 500000
+	defaultMaxExpandedRange      = 65536
+	defaultMaxIRRdPayloadBytes   = 33554432
+	defaultMaxConcurrentRequests = 64
+
+	defaultRPKIRefreshInterval = 15 * time.Minute
+	yamlIndentSpaces           = 2
+)
+
 // Default returns a [Config] populated with safe production defaults.
 func Default() *Config {
 
@@ -60,11 +103,11 @@ func Default() *Config {
 			TrustedProxies: TrustedProxies{
 				Header: "X-Forwarded-For",
 			},
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      60 * time.Second,
-			IdleTimeout:       120 * time.Second,
-			ShutdownTimeout:   15 * time.Second,
+			ReadHeaderTimeout: defaultReadHeaderTimeout,
+			ReadTimeout:       defaultReadTimeout,
+			WriteTimeout:      defaultWriteTimeout,
+			IdleTimeout:       defaultIdleTimeout,
+			ShutdownTimeout:   defaultShutdownTimeout,
 		},
 		UI: UI{
 			Enabled: true,
@@ -76,46 +119,46 @@ func Default() *Config {
 		IRRd: IRRd{
 			DefaultBackend:  "ntt",
 			Identify:        "bgpsieve/1.0.0 (+https://github.com/jonreyna/bgpsieve)",
-			UpstreamTimeout: 30 * time.Second,
+			UpstreamTimeout: defaultUpstreamTimeout,
 			Backends: map[string]string{
 				"ntt":  "rr.ntt.net:43",
 				"radb": "whois.radb.net:43",
 			},
 			Pool: Pool{
-				MaxIdlePerKey:   4,
-				MaxTotalConns:   32,
-				DialTimeout:     5 * time.Second,
-				MaxConnLifetime: 10 * time.Minute,
+				MaxIdlePerKey:   defaultMaxIdlePerKey,
+				MaxTotalConns:   defaultMaxTotalConns,
+				DialTimeout:     defaultDialTimeout,
+				MaxConnLifetime: defaultMaxConnLifetime,
 			},
 			Polite: Polite{
 				Enabled:                 true,
-				RequestsPerSecond:       5.0,
-				Burst:                   10,
-				MaxConcurrentPerBackend: 2,
-				PipelineWindow:          64,
-				CircuitFailureThreshold: 5,
-				CircuitOpenDuration:     60 * time.Second,
+				RequestsPerSecond:       defaultPoliteRPS,
+				Burst:                   defaultPoliteBurst,
+				MaxConcurrentPerBackend: defaultPoliteMaxConcurrent,
+				PipelineWindow:          defaultPipelineWindow,
+				CircuitFailureThreshold: defaultCircuitFailures,
+				CircuitOpenDuration:     defaultCircuitOpenDuration,
 			},
 		},
 		Cache: Cache{
-			TTL:        20 * time.Minute,
-			StaleTTL:   2 * time.Hour,
-			MaxEntries: 2048,
+			TTL:        defaultCacheTTL,
+			StaleTTL:   defaultCacheStaleTTL,
+			MaxEntries: defaultCacheMaxEntries,
 		},
 		Limits: Limits{
-			RateLimitRPMPerIP:        10,
-			NoCacheLimitRPMPerIP:     1,
-			MaxTrackedClientIPs:      10000,
-			MaxObjectsPerRequest:     100,
-			MaxASNsUnauth:            15000,
-			MaxBatchUnauth:           10,
-			MaxPrefixes:              500000,
-			MaxExpandedRangePrefixes: 65536,
-			MaxIRRdPayloadBytes:      33554432,
-			MaxConcurrentRequests:    64,
+			RateLimitRPMPerIP:        defaultRateLimitRPM,
+			NoCacheLimitRPMPerIP:     defaultNoCacheLimitRPM,
+			MaxTrackedClientIPs:      defaultMaxTrackedClientIPs,
+			MaxObjectsPerRequest:     defaultMaxObjectsPerRequest,
+			MaxASNsUnauth:            defaultMaxASNsUnauth,
+			MaxBatchUnauth:           defaultMaxBatchUnauth,
+			MaxPrefixes:              defaultMaxPrefixes,
+			MaxExpandedRangePrefixes: defaultMaxExpandedRange,
+			MaxIRRdPayloadBytes:      defaultMaxIRRdPayloadBytes,
+			MaxConcurrentRequests:    defaultMaxConcurrentRequests,
 		},
 		RPKI: RPKI{
-			RefreshInterval: 15 * time.Minute,
+			RefreshInterval: defaultRPKIRefreshInterval,
 			MaxAge:          rpki.DefaultMaxAge,
 			MaxBytes:        rpki.DefaultMaxBytes,
 			MaxVRPs:         rpki.DefaultMaxVRPs,
@@ -175,7 +218,7 @@ func Load(opts *LoadOptions) (*Config, error) {
 func (config *Config) RedactedYAML() ([]byte, error) {
 
 	if config == nil {
-		return nil, errors.New("config is nil")
+		return nil, fmt.Errorf("%w: config is nil", ErrInvalidConfig)
 	}
 
 	cloned := *config
@@ -186,7 +229,7 @@ func (config *Config) RedactedYAML() ([]byte, error) {
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
+	enc.SetIndent(yamlIndentSpaces)
 	if err := enc.Encode(&cloned); err != nil {
 		return nil, fmt.Errorf("encode config yaml: %w", err)
 	}
@@ -203,7 +246,7 @@ func (config *Config) RedactedYAML() ([]byte, error) {
 func (config *Config) Validate() error {
 
 	if config == nil {
-		return errors.New("config is nil")
+		return fmt.Errorf("%w: config is nil", ErrInvalidConfig)
 	}
 
 	if err := validateServer(&config.Server); err != nil {
@@ -237,7 +280,7 @@ func (config *Config) Validate() error {
 	return validateRPKI(&config.RPKI)
 }
 
-func discoverPath(options *LoadOptions, getenv func(string) string) (path string, explicit bool, err error) {
+func discoverPath(options *LoadOptions, getenv func(string) string) (string, bool, error) {
 
 	if p := strings.TrimSpace(options.ConfigPath); p != "" {
 		if _, statErr := os.Stat(p); statErr != nil {
@@ -319,7 +362,7 @@ func decodeFile(path string, dst *Config) (err error) {
 	clean := filepath.Clean(path)
 	file, err := os.Open(clean)
 	if err != nil {
-		return err
+		return fmt.Errorf("open config file %q: %w", clean, err)
 	}
 
 	defer func() {
@@ -331,7 +374,7 @@ func decodeFile(path string, dst *Config) (err error) {
 	dec := yaml.NewDecoder(file)
 	dec.KnownFields(true)
 	if decErr := dec.Decode(dst); decErr != nil && !errors.Is(decErr, io.EOF) {
-		return decErr
+		return fmt.Errorf("decode config yaml: %w", decErr)
 	}
 
 	return nil
@@ -575,14 +618,14 @@ func ParseBackendsSpec(raw string) (map[string]string, error) {
 		name = strings.TrimSpace(name)
 		addr = strings.TrimSpace(addr)
 		if !ok || name == "" || addr == "" {
-			return nil, fmt.Errorf("invalid backend %q: expected name=host[:port]", entry)
+			return nil, fmt.Errorf("%w: invalid backend %q: expected name=host[:port]", ErrInvalidConfig, entry)
 		}
 
 		out[name] = addr
 	}
 
 	if len(out) == 0 {
-		return nil, errors.New("at least one backend entry is required")
+		return nil, fmt.Errorf("%w: at least one backend entry is required", ErrInvalidConfig)
 	}
 
 	return out, nil
@@ -652,7 +695,7 @@ func splitCSV(raw string) []string {
 func validateServer(server *Server) error {
 
 	if strings.TrimSpace(server.Listen) == "" {
-		return errors.New("server.listen must not be empty")
+		return fmt.Errorf("%w: server.listen must not be empty", ErrInvalidConfig)
 	}
 
 	if _, _, err := net.SplitHostPort(strings.TrimSpace(server.Listen)); err != nil {
@@ -664,19 +707,20 @@ func validateServer(server *Server) error {
 			return fmt.Errorf("server.metrics_listen %q: %w", server.MetricsListen, err)
 		}
 	} else if server.EnablePprof {
-		return errors.New("server.enable_pprof requires server.metrics_listen to be set")
+		return fmt.Errorf("%w: server.enable_pprof requires server.metrics_listen to be set", ErrInvalidConfig)
 	}
 
-	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.WriteTimeout <= 0 || server.IdleTimeout <= 0 || server.ShutdownTimeout <= 0 {
-		return errors.New("server timeouts must all be positive")
+	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.WriteTimeout <= 0 ||
+		server.IdleTimeout <= 0 || server.ShutdownTimeout <= 0 {
+		return fmt.Errorf("%w: server timeouts must all be positive", ErrInvalidConfig)
 	}
 
 	if server.ReadHeaderTimeout > server.ReadTimeout {
-		return errors.New("server.read_header_timeout must be <= server.read_timeout")
+		return fmt.Errorf("%w: server.read_header_timeout must be <= server.read_timeout", ErrInvalidConfig)
 	}
 
 	if server.HSTSMaxAge < 0 {
-		return errors.New("server.hsts_max_age must not be negative")
+		return fmt.Errorf("%w: server.hsts_max_age must not be negative", ErrInvalidConfig)
 	}
 
 	for _, origin := range server.CORSAllowedOrigins {
@@ -698,16 +742,18 @@ func validateCORSOrigin(origin string) error {
 
 	options := strings.TrimSpace(origin)
 	if options == "" || options == "*" || strings.EqualFold(options, "null") {
-		return fmt.Errorf("server.cors_allowed_origins: invalid origin %q", origin)
+		return fmt.Errorf("%w: server.cors_allowed_origins: invalid origin %q", ErrInvalidConfig, origin)
 	}
 
 	if strings.HasSuffix(options, "/") {
-		return fmt.Errorf("server.cors_allowed_origins: origin %q must not have a trailing slash", origin)
+		return fmt.Errorf(
+			"%w: server.cors_allowed_origins: origin %q must not have a trailing slash", ErrInvalidConfig, origin,
+		)
 	}
 
 	u, err := url.Parse(options)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
-		return fmt.Errorf("server.cors_allowed_origins: invalid origin URL %q", origin)
+		return fmt.Errorf("%w: server.cors_allowed_origins: invalid origin URL %q", ErrInvalidConfig, origin)
 	}
 
 	return nil
@@ -720,7 +766,7 @@ func validateLogging(limit *Logging) error {
 		limit.Level = strings.ToLower(strings.TrimSpace(limit.Level))
 
 	default:
-		return fmt.Errorf("logging.level %q must be debug, info, warn, or error", limit.Level)
+		return fmt.Errorf("%w: logging.level %q must be debug, info, warn, or error", ErrInvalidConfig, limit.Level)
 	}
 
 	switch strings.ToLower(strings.TrimSpace(limit.Format)) {
@@ -728,7 +774,7 @@ func validateLogging(limit *Logging) error {
 		limit.Format = strings.ToLower(strings.TrimSpace(limit.Format))
 
 	default:
-		return fmt.Errorf("logging.format %q must be json, gcp_json, or text", limit.Format)
+		return fmt.Errorf("%w: logging.format %q must be json, gcp_json, or text", ErrInvalidConfig, limit.Format)
 	}
 
 	return nil
@@ -737,15 +783,17 @@ func validateLogging(limit *Logging) error {
 func validateIRRd(icVal *IRRd) error {
 
 	if len(icVal.Backends) == 0 {
-		return errors.New("irrd.backends must define at least one allowlisted backend")
+		return fmt.Errorf("%w: irrd.backends must define at least one allowlisted backend", ErrInvalidConfig)
 	}
 
 	if strings.TrimSpace(icVal.DefaultBackend) == "" {
-		return errors.New("irrd.default_backend must not be empty")
+		return fmt.Errorf("%w: irrd.default_backend must not be empty", ErrInvalidConfig)
 	}
 
 	if _, ok := icVal.Backends[icVal.DefaultBackend]; !ok {
-		return fmt.Errorf("irrd.default_backend %q is not present in irrd.backends", icVal.DefaultBackend)
+		return fmt.Errorf(
+			"%w: irrd.default_backend %q is not present in irrd.backends", ErrInvalidConfig, icVal.DefaultBackend,
+		)
 	}
 
 	for name, addr := range icVal.Backends {
@@ -758,15 +806,16 @@ func validateIRRd(icVal *IRRd) error {
 	}
 
 	if strings.ContainsAny(icVal.Identify, "\r\n") {
-		return errors.New("irrd.identify must not contain CR or LF characters")
+		return fmt.Errorf("%w: irrd.identify must not contain CR or LF characters", ErrInvalidConfig)
 	}
 
 	if icVal.UpstreamTimeout <= 0 {
-		return errors.New("irrd.upstream_timeout must be positive")
+		return fmt.Errorf("%w: irrd.upstream_timeout must be positive", ErrInvalidConfig)
 	}
 
-	if icVal.Pool.MaxIdlePerKey <= 0 || icVal.Pool.MaxTotalConns <= 0 || icVal.Pool.DialTimeout <= 0 || icVal.Pool.MaxConnLifetime <= 0 {
-		return errors.New("irrd.pool settings must all be positive")
+	if icVal.Pool.MaxIdlePerKey <= 0 || icVal.Pool.MaxTotalConns <= 0 ||
+		icVal.Pool.DialTimeout <= 0 || icVal.Pool.MaxConnLifetime <= 0 {
+		return fmt.Errorf("%w: irrd.pool settings must all be positive", ErrInvalidConfig)
 	}
 
 	return validateIRRdPolite(&icVal.Polite)
@@ -780,7 +829,7 @@ func validateIRRdPolite(prefix *Polite) error {
 
 	if prefix.RequestsPerSecond <= 0 || prefix.Burst <= 0 || prefix.MaxConcurrentPerBackend <= 0 ||
 		prefix.PipelineWindow <= 0 || prefix.CircuitFailureThreshold <= 0 || prefix.CircuitOpenDuration <= 0 {
-		return errors.New("irrd.polite settings must all be positive when enabled")
+		return fmt.Errorf("%w: irrd.polite settings must all be positive when enabled", ErrInvalidConfig)
 	}
 
 	return nil
@@ -789,15 +838,15 @@ func validateIRRdPolite(prefix *Polite) error {
 func validateCache(ccVal *Cache) error {
 
 	if ccVal.TTL < 0 || ccVal.StaleTTL < 0 {
-		return errors.New("cache.ttl and cache.stale_ttl must be >= 0")
+		return fmt.Errorf("%w: cache.ttl and cache.stale_ttl must be >= 0", ErrInvalidConfig)
 	}
 
 	if ccVal.StaleTTL > 0 && ccVal.TTL > 0 && ccVal.StaleTTL < ccVal.TTL {
-		return errors.New("cache.stale_ttl must be >= cache.ttl")
+		return fmt.Errorf("%w: cache.stale_ttl must be >= cache.ttl", ErrInvalidConfig)
 	}
 
 	if ccVal.MaxEntries < 0 {
-		return errors.New("cache.max_entries must be >= 0")
+		return fmt.Errorf("%w: cache.max_entries must be >= 0", ErrInvalidConfig)
 	}
 
 	return nil
@@ -806,13 +855,13 @@ func validateCache(ccVal *Cache) error {
 func validateLimits(lcVal *Limits) error {
 
 	if lcVal.RateLimitRPMPerIP < 0 || lcVal.NoCacheLimitRPMPerIP < 0 {
-		return errors.New("limits rate limits must be >= 0")
+		return fmt.Errorf("%w: limits rate limits must be >= 0", ErrInvalidConfig)
 	}
 
 	if lcVal.MaxTrackedClientIPs <= 0 || lcVal.MaxObjectsPerRequest <= 0 || lcVal.MaxASNsUnauth <= 0 ||
-		lcVal.MaxBatchUnauth <= 0 || lcVal.MaxPrefixes <= 0 || lcVal.MaxExpandedRangePrefixes <= 0 || lcVal.MaxIRRdPayloadBytes <= 0 ||
-		lcVal.MaxConcurrentRequests <= 0 {
-		return errors.New("limits resource ceilings must all be positive")
+		lcVal.MaxBatchUnauth <= 0 || lcVal.MaxPrefixes <= 0 || lcVal.MaxExpandedRangePrefixes <= 0 ||
+		lcVal.MaxIRRdPayloadBytes <= 0 || lcVal.MaxConcurrentRequests <= 0 {
+		return fmt.Errorf("%w: limits resource ceilings must all be positive", ErrInvalidConfig)
 	}
 
 	return nil
@@ -831,7 +880,7 @@ func validatePlugins(pc *Plugins) error {
 	}
 
 	if !info.IsDir() {
-		return fmt.Errorf("plugins.template_dir %q is not a directory", dir)
+		return fmt.Errorf("%w: plugins.template_dir %q is not a directory", ErrInvalidConfig, dir)
 	}
 
 	return nil
@@ -840,11 +889,11 @@ func validatePlugins(pc *Plugins) error {
 func validateSecurity(spanCtx *Security) error {
 
 	if spanCtx.AdminToken != "" && strings.TrimSpace(spanCtx.AdminToken) == "" {
-		return errors.New("security.admin_token must not be whitespace-only")
+		return fmt.Errorf("%w: security.admin_token must not be whitespace-only", ErrInvalidConfig)
 	}
 
 	if strings.ContainsAny(spanCtx.AdminToken, "\r\n") {
-		return errors.New("security.admin_token must not contain CR or LF characters")
+		return fmt.Errorf("%w: security.admin_token must not contain CR or LF characters", ErrInvalidConfig)
 	}
 
 	return nil
@@ -857,34 +906,34 @@ func validateRPKI(record *RPKI) error {
 	slurm := strings.TrimSpace(record.SLURMPath)
 
 	if path != "" && rawURL != "" {
-		return errors.New("rpki.vrps_path and rpki.vrps_url are mutually exclusive")
+		return fmt.Errorf("%w: rpki.vrps_path and rpki.vrps_url are mutually exclusive", ErrInvalidConfig)
 	}
 
 	if slurm != "" && path == "" && rawURL == "" {
-		return errors.New("rpki.slurm_path requires rpki.vrps_path or rpki.vrps_url")
+		return fmt.Errorf("%w: rpki.slurm_path requires rpki.vrps_path or rpki.vrps_url", ErrInvalidConfig)
 	}
 
 	if rawURL != "" {
 		parsed, err := url.Parse(rawURL)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return fmt.Errorf("rpki.vrps_url %q must be a valid http or https URL", record.VRPsURL)
+			return fmt.Errorf("%w: rpki.vrps_url %q must be a valid http or https URL", ErrInvalidConfig, record.VRPsURL)
 		}
 	}
 
 	if record.RefreshInterval <= 0 {
-		return errors.New("rpki.refresh_interval must be positive")
+		return fmt.Errorf("%w: rpki.refresh_interval must be positive", ErrInvalidConfig)
 	}
 
 	if record.MaxAge <= 0 {
-		return errors.New("rpki.max_age must be positive")
+		return fmt.Errorf("%w: rpki.max_age must be positive", ErrInvalidConfig)
 	}
 
 	if record.MaxBytes <= 0 {
-		return errors.New("rpki.max_bytes must be positive")
+		return fmt.Errorf("%w: rpki.max_bytes must be positive", ErrInvalidConfig)
 	}
 
 	if record.MaxVRPs <= 0 {
-		return errors.New("rpki.max_vrps must be positive")
+		return fmt.Errorf("%w: rpki.max_vrps must be positive", ErrInvalidConfig)
 	}
 
 	return nil

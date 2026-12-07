@@ -16,7 +16,8 @@ const TransitionASN ASN = 23456
 var ErrInvalidASN = errors.New("invalid asn")
 
 const (
-	maxASN16 = 65535
+	maxASN16  = 65535
+	asn16Bits = 16
 
 	doc16Start ASN = 64496
 	doc16End   ASN = 64511
@@ -67,7 +68,7 @@ func Parse(input string) (ASN, error) {
 			return 0, fmt.Errorf("%w: %q", ErrInvalidASN, raw)
 		}
 
-		return ASN((uint32(high) << 16) | uint32(lo)), nil
+		return ASN((uint32(high) << asn16Bits) | uint32(lo)), nil
 	}
 
 	if !isAllASCIIDigits(input) {
@@ -97,7 +98,7 @@ func (value ASN) FormatAsdot() string {
 		return value.FormatAsplain()
 	}
 
-	hi := uint64(value >> 16)
+	hi := uint64(value >> asn16Bits)
 	lo := uint64(value & maxASN16)
 	return strconv.FormatUint(hi, 10) + "." + strconv.FormatUint(lo, 10)
 }
@@ -147,9 +148,9 @@ func parseUint16Digits(raw string) (uint16, error) {
 		return 0, ErrInvalidASN
 	}
 
-	v, err := strconv.ParseUint(raw, 10, 16)
+	v, err := strconv.ParseUint(raw, 10, asn16Bits)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("parse uint16: %w", err)
 	}
 
 	return uint16(v), nil

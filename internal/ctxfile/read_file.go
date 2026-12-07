@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,7 +18,12 @@ const chunkSize = 64 << 10
 // limit+1 bytes, so a caller can tell a file over limit by len(data) > limit.
 // When ctx ends, ReadFile returns ctx's error, closing the file to end a read
 // blocked on it.
-func ReadFile(ctx context.Context, path string, limit int64, check func(fs.FileInfo) error) (data []byte, info fs.FileInfo, err error) {
+func ReadFile(
+	ctx context.Context,
+	path string,
+	limit int64,
+	check func(fs.FileInfo) error,
+) ([]byte, fs.FileInfo, error) {
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, ctxErr
@@ -25,16 +31,18 @@ func ReadFile(ctx context.Context, path string, limit int64, check func(fs.FileI
 
 	file, err := os.Open(path) //nolint:gosec // G304: callers pass paths the operator named.
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("open %q: %w", path, err)
 	}
 
-	stop := context.AfterFunc(ctx, func() { _ = file.Close() }) //nolint:gosec // G104: ReadFile then returns ctx's error, so the close error is moot.
+	//nolint:errcheck,gosec // G104: ReadFile then returns ctx's error, so the close error is moot.
+	stop := context.AfterFunc(ctx, func() { _ = file.Close() })
 
-	info, err = file.Stat()
+	info, err := file.Stat()
 	if err == nil && check != nil {
 		err = check(info)
 	}
 
+	var data []byte
 	if err == nil {
 		data, err = readAll(ctx, file, limit)
 	}
@@ -75,7 +83,7 @@ func readAll(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
 		}
 
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read file: %w", err)
 		}
 	}
 }

@@ -30,16 +30,16 @@ func (status CacheStatus) HeaderValue() string {
 
 	switch status {
 	case CacheStatusHit:
-		return "HIT"
+		return string(CacheStatusHit)
 
 	case CacheStatusStale:
-		return "STALE"
+		return string(CacheStatusStale)
 
 	case CacheStatusMiss, CacheStatusCoalesced:
-		return "MISS"
+		return string(CacheStatusMiss)
 
 	default:
-		return "MISS"
+		return string(CacheStatusMiss)
 	}
 }
 
@@ -105,7 +105,9 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 	}
 
 	var second strings.Builder
-	fmt.Fprintf(&second, "v2|b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|ro=%t|ru=%t|o=%s|x=%s",
+	fmt.Fprintf(
+		&second,
+		"v2|b=%s|s=%s|af=%s|ep=%t|va=%t|a32=%t|a23=%t|as=%t|ml=%d|md=%d|ma=%d|mr=%d|ro=%t|ru=%t|o=%s|x=%s",
 		backend,
 		strings.Join(sources, ","),
 		family,

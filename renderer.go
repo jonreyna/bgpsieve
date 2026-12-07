@@ -38,7 +38,13 @@ func NewRenderer(reg *format.Registry) RendererFunc {
 		reg = format.DefaultRegistry()
 	}
 
-	return RendererFunc(func(ctx context.Context, writer io.Writer, res *Result, vendor Vendor, opts *format.Options) error {
+	return RendererFunc(func(
+		ctx context.Context,
+		writer io.Writer,
+		res *Result,
+		vendor Vendor,
+		opts *format.Options,
+	) error {
 
 		if err := ctx.Err(); err != nil {
 			return err

@@ -38,12 +38,12 @@ func exitCodeFromError(err error, stderr io.Writer) int {
 
 	if exit, ok := errors.AsType[*errorExit](err); ok {
 		if exit.err != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", exit.err)
+			_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", exit.err) //nolint:errcheck // best-effort CLI error output
 		}
 
 		return exit.code
 	}
 
-	_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err)
+	_, _ = fmt.Fprintf(stderr, "bgpsieve: %v\n", err) //nolint:errcheck // best-effort CLI error output
 	return exitCodeError
 }

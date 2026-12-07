@@ -58,7 +58,7 @@ func ParsePseudoObjects(rpsl string) ([]VRP, int) {
 
 		// Starting a new route/route6 attribute begins a fresh stanza even
 		// when blank lines were omitted.
-		if (lookupKey == "route" || lookupKey == "route6") && cur.started {
+		if (lookupKey == rpslKeyRoute || lookupKey == rpslKeyRoute6) && cur.started {
 			flush()
 		}
 
@@ -103,7 +103,7 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 
 		key := strings.ToLower(strings.TrimSuffix(tok, ":"))
 		v := tokens[i+1]
-		if (key == "route" || key == "route6") && cur.started {
+		if (key == rpslKeyRoute || key == rpslKeyRoute6) && cur.started {
 			flush()
 		}
 
@@ -122,7 +122,12 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 // included) whose prefix covers it. A "key not found" or empty reply means no
 // ROA covers that prefix. Any other reply fails the load, since a table with
 // gaps would make routes look NotFound when they are Invalid.
-func LoadFromIRRd(ctx context.Context, querier irrd.Querier, backend, addr string, prefixes []netip.Prefix) (*Table, error) {
+func LoadFromIRRd(
+	ctx context.Context,
+	querier irrd.Querier,
+	backend, addr string,
+	prefixes []netip.Prefix,
+) (*Table, error) {
 
 	now := time.Now().UTC()
 	meta := Metadata{
@@ -151,7 +156,9 @@ func LoadFromIRRd(ctx context.Context, querier irrd.Querier, backend, addr strin
 	}
 
 	if len(resps) != len(cmds) {
-		return nil, fmt.Errorf("load RPKI from IRRd: %d replies for %d queries: %w", len(resps), len(cmds), irrd.ErrMalformedReply)
+		return nil, fmt.Errorf(
+			"load RPKI from IRRd: %d replies for %d queries: %w", len(resps), len(cmds), irrd.ErrMalformedReply,
+		)
 	}
 
 	var vrps []VRP

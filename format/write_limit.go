@@ -1,6 +1,7 @@
 package format
 
 import (
+	"fmt"
 	"io"
 )
 
@@ -26,7 +27,11 @@ func (limit *writeLimit) Write(data []byte) (int, error) {
 		return 0, ErrOutputLimitExceeded
 	}
 
-	n, err := limit.w.Write(data)
-	limit.remaining -= int64(n)
-	return n, err
+	written, err := limit.w.Write(data)
+	limit.remaining -= int64(written)
+	if err != nil {
+		return written, fmt.Errorf("write template output: %w", err)
+	}
+
+	return written, nil
 }

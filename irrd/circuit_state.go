@@ -16,12 +16,14 @@ const (
 	CircuitOpen
 )
 
+const circuitStateClosed = "closed"
+
 // String returns the canonical lowercase name of s.
 func (state CircuitState) String() string {
 
 	switch state {
 	case CircuitClosed:
-		return "closed"
+		return circuitStateClosed
 
 	case CircuitHalfOpen:
 		return "half_open"

@@ -45,14 +45,14 @@ func TestCLIRPKIPruning(t *testing.T) {
 	// !a4 intentionally returns all three without per-AS origin; bgpq4 mode must NOT use !a4 when RPKI pruning is enabled.
 	srv.SetFixture("", "!a4AS-CUST", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
 
-	nowUnix := time.Now().UTC().Unix()
+	nowUnixSec := time.Now().UTC().Unix()
 	freshVRPJSON := fmt.Sprintf(`{
 		"metadata": {"generated": %d},
 		"roas": [
 			{"prefix": "192.0.2.0/24", "maxLength": 24, "asn": "AS100", "ta": "arin"},
 			{"prefix": "198.51.100.0/24", "maxLength": 24, "asn": "AS100", "ta": "arin"}
 		]
-	}`, nowUnix)
+	}`, nowUnixSec)
 
 	t.Run("vrps_file_prunes_invalid_in_native_and_bgpq4_modes_with_debug_stats", func(t *testing.T) {
 
@@ -130,8 +130,8 @@ func TestCLIRPKIPruning(t *testing.T) {
 
 		t.Parallel()
 
-		staleUnix := time.Now().UTC().Add(-48 * time.Hour).Unix()
-		staleJSON := fmt.Sprintf(`{"metadata":{"generated":%d},"roas":[{"prefix":"192.0.2.0/24","maxLength":24,"asn":100}]}`, staleUnix)
+		staleUnixSec := time.Now().UTC().Add(-48 * time.Hour).Unix()
+		staleJSON := fmt.Sprintf(`{"metadata":{"generated":%d},"roas":[{"prefix":"192.0.2.0/24","maxLength":24,"asn":100}]}`, staleUnixSec)
 		stalePath := writeTempRPKIFile(t, "stale.json", staleJSON)
 
 		var out, errBuf bytes.Buffer

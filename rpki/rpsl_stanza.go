@@ -6,6 +6,11 @@ import (
 	"strings"
 )
 
+const (
+	rpslKeyRoute  = "route"
+	rpslKeyRoute6 = "route6"
+)
+
 type rpslStanza struct {
 	started   bool
 	prefix    string
@@ -17,7 +22,7 @@ type rpslStanza struct {
 func (stanza *rpslStanza) applyField(key, val string) bool {
 
 	switch key {
-	case "route", "route6":
+	case rpslKeyRoute, rpslKeyRoute6:
 		stanza.started = true
 		stanza.prefix = val
 		return true

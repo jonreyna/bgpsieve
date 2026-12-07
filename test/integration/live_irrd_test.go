@@ -15,6 +15,8 @@ import (
 
 // TestLiveIRRdSmoke runs a small fixed set of queries serially against a live
 // IRRd server so public operators are not hit by parallel bursts.
+//
+//nolint:paralleltest // Polite live IRRd rate limit requires serial execution.
 func TestLiveIRRdSmoke(t *testing.T) {
 
 	host := strings.TrimSpace(os.Getenv("BGPSIEVE_LIVE_IRRD_HOST"))
@@ -55,7 +57,7 @@ func TestLiveIRRdSmoke(t *testing.T) {
 	}
 
 	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) { //nolint:paralleltest // Polite live IRRd queries stay serial.
 
 			qCtx, qCancel := context.WithTimeout(ctx, 25*time.Second)
 			defer qCancel()

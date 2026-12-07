@@ -8,7 +8,8 @@ import (
 )
 
 const (
-	uiContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+	uiContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; " +
+		"img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 )
 
 // htmlCacheControl revalidates the pages on every load and tells proxies not

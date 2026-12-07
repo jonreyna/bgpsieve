@@ -74,15 +74,22 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		}
 	}
 
+	const (
+		cliPoolMaxIdle  = 1
+		cliPoolMaxConns = 4
+	)
+
 	pool := irrd.NewPool(&irrd.PoolConfig{
-		MaxIdlePerKey: 1,
-		MaxTotalConns: 4,
+		MaxIdlePerKey: cliPoolMaxIdle,
+		MaxTotalConns: cliPoolMaxConns,
 		Identify:      "bgpsieve/" + version,
 		LocalAddr:     cfg.localAddr,
 	})
 
 	defer func() {
+
 		if closeErr := pool.Close(); closeErr != nil && cfg.debugLevel > 0 {
+			//nolint:errcheck // best-effort stderr diagnostic
 			_, _ = fmt.Fprintf(stderr, "bgpsieve: close irrd pool: %v\n", closeErr)
 		}
 	}()
@@ -110,25 +117,23 @@ func prepareRequest(ctx context.Context, cfg *cliConfig, reg *format.Registry, s
 	}
 
 	if !cfg.rpki.useIRRSource {
-		if valErr := cfg.request.Validate(reg); valErr != nil {
-			return valErr
-		}
-
-		return nil
+		return cfg.request.Validate(reg)
 	}
 
 	// The IRR source loads the real table after expansion, so validate with
 	// an empty one to still run every other RPKI check.
 	checkReq := cfg.request
 	checkReq.RPKITable = rpki.NewTable(nil, nil)
-	if valErr := checkReq.Validate(reg); valErr != nil {
-		return valErr
-	}
-
-	return nil
+	return checkReq.Validate(reg)
 }
 
-func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry, pool *irrd.Pool, stderr io.Writer) bgpsieve.Generator {
+func buildGenerator(
+	cfg *cliConfig,
+	exp bgpsieve.Expander,
+	reg *format.Registry,
+	pool *irrd.Pool,
+	stderr io.Writer,
+) bgpsieve.GeneratorFunc {
 
 	if cfg.rpki.useIRRSource && cfg.request.RPKIDropInvalid {
 		return newIRRdRPKIGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), pool, &cfg.rpki, stderr)
@@ -137,7 +142,13 @@ func buildGenerator(cfg *cliConfig, exp bgpsieve.Expander, reg *format.Registry,
 	return bgpsieve.NewGenerator(exp, bgpsieve.DefaultTransformer(), bgpsieve.NewRenderer(reg), reg)
 }
 
-func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) error {
+func executeGenerate(
+	ctx context.Context,
+	cfg *cliConfig,
+	gen bgpsieve.Generator,
+	prev *previousOutput,
+	stdout, stderr io.Writer,
+) error {
 
 	if prev == nil {
 		return executeStreaming(ctx, cfg, gen, stdout, stderr)
@@ -148,7 +159,8 @@ func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator
 
 func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) error {
 
-	buffered := bufio.NewWriterSize(stdout, 64*1024)
+	const stdoutBufSize = 64 * 1024
+	buffered := bufio.NewWriterSize(stdout, stdoutBufSize)
 	res, err := gen.Generate(ctx, &cfg.request, buffered)
 	if err != nil {
 		if errors.Is(err, syscall.EPIPE) {
@@ -171,7 +183,13 @@ func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generato
 	return nil
 }
 
-func executeWithPrevious(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, prev *previousOutput, stdout, stderr io.Writer) error {
+func executeWithPrevious(
+	ctx context.Context,
+	cfg *cliConfig,
+	gen bgpsieve.Generator,
+	prev *previousOutput,
+	stdout, stderr io.Writer,
+) error {
 
 	var buf bytes.Buffer
 	res, err := gen.Generate(ctx, &cfg.request, &buf)
@@ -202,14 +220,19 @@ func warnMalformedVRPs(stderr io.Writer, tbl *rpki.Table) {
 
 	meta := tbl.Metadata()
 	if meta.Malformed > 0 {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: rpki: skipped %d malformed VRP entries from %s\n", meta.Malformed, meta.Source)
+		//nolint:errcheck // best-effort stderr warning
+		_, _ = fmt.Fprintf(
+			stderr, "bgpsieve: rpki: skipped %d malformed VRP entries from %s\n", meta.Malformed, meta.Source,
+		)
 	}
 }
 
 func logRPKIDebugStats(stderr io.Writer, cfg *cliConfig, res *bgpsieve.Result) {
 
 	if cfg.debugLevel > 0 && cfg.request.RPKIDropInvalid && res != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: rpki: valid=%d notfound=%d dropped_invalid=%d\n",
+		//nolint:errcheck // best-effort stderr debug stats
+		_, _ = fmt.Fprintf(
+			stderr, "bgpsieve: rpki: valid=%d notfound=%d dropped_invalid=%d\n",
 			res.Stats.RPKIValid, res.Stats.RPKINotFound, res.Stats.RPKIDroppedInvalid)
 	}
 }
@@ -235,14 +258,16 @@ func buildRegistry(templateDir string) (*format.Registry, error) {
 	return reg, nil
 }
 
+const cliAttribution = "Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) " +
+	"with bgpq4 compatibility (https://github.com/bgp/bgpq4)\n"
+
 func writeVersion(w io.Writer) {
-	_, _ = fmt.Fprintf(w, "bgpsieve version %s\nBased on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)\n", version)
+	//nolint:errcheck // best-effort CLI version output
+	_, _ = fmt.Fprintf(w, "bgpsieve version %s\n%s", version, cliAttribution)
 }
 
-func writeUsage(w io.Writer) {
-
-	_, _ = fmt.Fprintf(w, `Usage: bgpsieve [-h host[:port]] [-S sources] [-P|E|G <num>|f <num>|t|z] [-2346ABbDdHJjNnpTUXxsw] [-R len] <OBJECTS>... [EXCEPT <OBJECTS>...]
-
+const cliUsageTemplate = "Usage: bgpsieve [-h host[:port]] [-S sources] [-P|E|G <num>|f <num>|t|z] " +
+	"[-2346ABbDdHJjNnpTUXxsw] [-R len] <OBJECTS>... [EXCEPT <OBJECTS>...]\n" + `
 bgpq3-compatible flags:
   -2          allow routes belonging to AS23456 (transition-as)
   -3          keep 32-bit ASNs in bgpq3 mode (always on in native and bgpq4 modes)
@@ -322,6 +347,8 @@ Exit codes (native mode):
   7  RPKI VRP or SLURM input failed to load (unreachable URL, unreadable file, bad JSON)
 
 bgpsieve version %s
-Based on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026) with bgpq4 compatibility (https://github.com/bgp/bgpq4)
-`, version)
+` + cliAttribution
+
+func writeUsage(w io.Writer) {
+	_, _ = fmt.Fprintf(w, cliUsageTemplate, version) //nolint:errcheck // best-effort CLI help output
 }

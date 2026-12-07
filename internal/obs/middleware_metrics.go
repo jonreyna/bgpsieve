@@ -52,7 +52,7 @@ func observeExpanderMetrics(metrics *ServiceMetrics, req *bgpsieve.ExpandRequest
 			genLabel = "prefix"
 		}
 
-		metrics.ASNsCount.With("generation", genLabel).Observe(float64(asns))
+		metrics.ASNsCount.With(labelGeneration, genLabel).Observe(float64(asns))
 	}
 }
 
@@ -76,11 +76,17 @@ func QuerierMiddlewareMetrics(metrics *IRRdMetrics) irrd.QuerierMiddleware {
 	}
 }
 
-func observeQuerierMetrics(metrics *IRRdMetrics, req *irrd.BatchRequest, resps []irrd.Response, err error, elapsed float64) {
+func observeQuerierMetrics(
+	metrics *IRRdMetrics,
+	req *irrd.BatchRequest,
+	resps []irrd.Response,
+	err error,
+	elapsed float64,
+) {
 
 	backend, cmdType, batchSize := batchTelemetryFields(req)
 	if metrics.QueryDuration != nil {
-		metrics.QueryDuration.With("backend", backend, "command", cmdType).Observe(elapsed)
+		metrics.QueryDuration.With(labelBackend, backend, "command", cmdType).Observe(elapsed)
 	}
 
 	if metrics.QueriesTotal == nil {
@@ -92,12 +98,12 @@ func observeQuerierMetrics(metrics *IRRdMetrics, req *irrd.BatchRequest, resps [
 		if errors.Is(err, irrd.ErrCircuitOpen) {
 			code = "circuit_open"
 			if metrics.PoliteThrottled != nil {
-				metrics.PoliteThrottled.With("backend", backend, "reason", "circuit_open").Add(1)
+				metrics.PoliteThrottled.With(labelBackend, backend, "reason", "circuit_open").Add(1)
 			}
 		}
 
 		count := max(batchSize, 1)
-		metrics.QueriesTotal.With("backend", backend, "command", cmdType, "reply_code", code).Add(float64(count))
+		metrics.QueriesTotal.With(labelBackend, backend, "command", cmdType, "reply_code", code).Add(float64(count))
 		return
 	}
 
@@ -107,26 +113,26 @@ func observeQuerierMetrics(metrics *IRRdMetrics, req *irrd.BatchRequest, resps [
 			c = classifyIRRdCommand(req.Commands[i])
 		}
 
-		metrics.QueriesTotal.With("backend", backend, "command", c, "reply_code", replyCodeLabel(request.Code)).Add(1)
+		metrics.QueriesTotal.With(labelBackend, backend, "command", c, "reply_code", replyCodeLabel(request.Code)).Add(1)
 	}
 }
 
-func batchTelemetryFields(req *irrd.BatchRequest) (backend, cmdType string, batchSize int) {
+func batchTelemetryFields(req *irrd.BatchRequest) (string, string, int) {
 
 	if req == nil {
-		return "unknown", "unknown", 0
+		return labelUnknown, labelUnknown, 0
 	}
 
-	backend = req.Backend
+	backend := req.Backend
 	if backend == "" {
 		backend = req.Addr
 	}
 
 	if backend == "" {
-		backend = "unknown"
+		backend = labelUnknown
 	}
 
-	batchSize = len(req.Commands)
+	batchSize := len(req.Commands)
 	if batchSize == 0 {
 		return backend, "empty", 0
 	}
@@ -176,6 +182,6 @@ func replyCodeLabel(code byte) string {
 		return "F"
 
 	default:
-		return "unknown"
+		return labelUnknown
 	}
 }

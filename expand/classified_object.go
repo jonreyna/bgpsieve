@@ -26,7 +26,7 @@ func classifyObject(raw string) (classifiedObject, error) {
 	}
 
 	if hasPrefixFold(obj, "AS-") {
-		if len(obj) == 3 {
+		if len(obj) == len("AS-") {
 			return classifiedObject{}, fmt.Errorf("%w: %q", ErrInvalidObject, raw)
 		}
 
@@ -34,7 +34,7 @@ func classifyObject(raw string) (classifiedObject, error) {
 	}
 
 	if hasPrefixFold(obj, "RS-") {
-		if len(obj) == 3 {
+		if len(obj) == len("RS-") {
 			return classifiedObject{}, fmt.Errorf("%w: %q", ErrInvalidObject, raw)
 		}
 
@@ -59,11 +59,11 @@ func classifyObject(raw string) (classifiedObject, error) {
 func classifyASObject(raw, source, obj string) (classifiedObject, error) {
 
 	if _, sub, hasColon := strings.Cut(obj, ":"); hasColon {
-		if hasPrefixFold(sub, "AS-") && len(sub) > 3 {
+		if hasPrefixFold(sub, "AS-") && len(sub) > len("AS-") {
 			return classifiedObject{kind: kindASSet, source: source, name: obj}, nil
 		}
 
-		if hasPrefixFold(sub, "RS-") && len(sub) > 3 {
+		if hasPrefixFold(sub, "RS-") && len(sub) > len("RS-") {
 			return classifiedObject{kind: kindRouteSet, source: source, name: obj}, nil
 		}
 
@@ -78,7 +78,7 @@ func classifyASObject(raw, source, obj string) (classifiedObject, error) {
 	return classifiedObject{kind: kindASN, source: source, name: obj, asNum: a}, nil
 }
 
-func splitPinnedSource(raw string) (source, obj string, pinned bool, err error) {
+func splitPinnedSource(raw string) (string, string, bool, error) {
 
 	lhs, rhs, hasDoubleColon := strings.Cut(raw, "::")
 	if !hasDoubleColon {
@@ -154,7 +154,7 @@ func isSubSetToken(tok string) bool {
 	}
 
 	if hasPrefixFold(tok, "AS-") {
-		return len(tok) > 3
+		return len(tok) > len("AS-")
 	}
 
 	// Hierarchical RPSL AS-SETs take the form AS<num>:AS-<name> (or chained segments).
@@ -165,7 +165,7 @@ func isSubSetToken(tok string) bool {
 			return false
 		}
 
-		return hasPrefixFold(rest, "AS-") && len(rest) > 3
+		return hasPrefixFold(rest, "AS-") && len(rest) > len("AS-")
 	}
 
 	return false

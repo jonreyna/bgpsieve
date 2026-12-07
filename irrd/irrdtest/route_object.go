@@ -70,7 +70,9 @@ func (route *routeObject) key() string { return strings.ToUpper(route.prefix.Str
 
 // covers reports whether the object's prefix equals or contains p.
 func (route *routeObject) covers(p netip.Prefix) bool {
-	return route.prefix.Addr().Is4() == p.Addr().Is4() && route.prefix.Bits() <= p.Bits() && route.prefix.Contains(p.Addr())
+	return route.prefix.Addr().Is4() == p.Addr().Is4() &&
+		route.prefix.Bits() <= p.Bits() &&
+		route.prefix.Contains(p.Addr())
 }
 
 // inSources reports whether the object belongs to one of activeSources, or

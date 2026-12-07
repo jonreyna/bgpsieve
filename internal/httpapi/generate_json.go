@@ -3,9 +3,10 @@ package httpapi
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
+	"fmt"
 
 	"github.com/jonreyna/bgpsieve"
+	"github.com/jonreyna/bgpsieve/radix"
 )
 
 // generateJSON is a [GenerateResponse] ready to stream. Every field but the
@@ -25,12 +26,12 @@ type generateJSON struct {
 func newGenerateJSON(env *GenerateResponse, res *bgpsieve.Result, withEntries bool) (*generateJSON, error) {
 
 	if len(env.Entries) > 0 {
-		return nil, errors.New("generate JSON envelope already holds entries")
+		return nil, fmt.Errorf("%w: generate JSON envelope already holds entries", errUnexpectedEntries)
 	}
 
 	head, err := json.Marshal(env)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("marshal generate JSON envelope: %w", err)
 	}
 
 	g := &generateJSON{head: head[:len(head)-1]}
@@ -48,7 +49,7 @@ func newGenerateJSON(env *GenerateResponse, res *bgpsieve.Result, withEntries bo
 func (encoder *generateJSON) writeTo(buffered *bufio.Writer) error {
 
 	if _, err := buffered.Write(encoder.head); err != nil {
-		return err
+		return fmt.Errorf("write generate JSON head: %w", err)
 	}
 
 	if encoder.result != nil {
@@ -57,51 +58,61 @@ func (encoder *generateJSON) writeTo(buffered *bufio.Writer) error {
 		}
 	}
 
-	return buffered.WriteByte('}')
+	if err := buffered.WriteByte('}'); err != nil {
+		return fmt.Errorf("write generate JSON closing brace: %w", err)
+	}
+
+	return nil
 }
 
 func writeEntries(buffered *bufio.Writer, res *bgpsieve.Result) error {
 
 	if _, err := buffered.WriteString(`,"entries":[`); err != nil {
-		return err
+		return fmt.Errorf("write generate JSON entries prefix: %w", err)
 	}
 
 	first := true
-	writeEntry := func(dto GenerateEntryDTO) error {
-
-		if !first {
-			if err := buffered.WriteByte(','); err != nil {
-				return err
-			}
-		}
-
-		first = false
-		b, err := json.Marshal(dto)
-		if err != nil {
-			return err
-		}
-
-		_, err = buffered.Write(b)
+	if err := writeTreeEntries(buffered, res.V4, &first); err != nil {
 		return err
 	}
 
-	if res.V4 != nil {
-		for e := range res.V4.Entries() {
-			if err := writeEntry(toEntryDTO(e.Prefix.String(), e.IsAggregate, e.AggregateLow, e.AggregateHi)); err != nil {
-				return err
+	if err := writeTreeEntries(buffered, res.V6, &first); err != nil {
+		return err
+	}
+
+	if err := buffered.WriteByte(']'); err != nil {
+		return fmt.Errorf("write generate JSON entries suffix: %w", err)
+	}
+
+	return nil
+}
+
+func writeTreeEntries(buffered *bufio.Writer, tree *radix.Tree, first *bool) error {
+
+	if tree == nil {
+		return nil
+	}
+
+	for entry := range tree.Entries() {
+		if !*first {
+			if err := buffered.WriteByte(','); err != nil {
+				return fmt.Errorf("write generate JSON entry separator: %w", err)
 			}
+		}
+
+		*first = false
+		dto := toEntryDTO(entry.Prefix.String(), entry.IsAggregate, entry.AggregateLow, entry.AggregateHi)
+		encoded, err := json.Marshal(dto)
+		if err != nil {
+			return fmt.Errorf("marshal generate JSON entry: %w", err)
+		}
+
+		if _, err := buffered.Write(encoded); err != nil {
+			return fmt.Errorf("write generate JSON entry: %w", err)
 		}
 	}
 
-	if res.V6 != nil {
-		for e := range res.V6.Entries() {
-			if err := writeEntry(toEntryDTO(e.Prefix.String(), e.IsAggregate, e.AggregateLow, e.AggregateHi)); err != nil {
-				return err
-			}
-		}
-	}
-
-	return buffered.WriteByte(']')
+	return nil
 }
 
 // resultEntryCount reports how many prefix entries res holds.

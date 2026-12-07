@@ -348,7 +348,8 @@ func (server *Server) handleQuery(conn net.Conn, cmd string, activeSources, excl
 
 	header := fmt.Sprintf("A%d\n", len(payload))
 	if faults.DropMidPayload {
-		half := max(len(payload)/2, 1)
+		const halfDivisor = 2
+		half := max(len(payload)/halfDivisor, 1)
 		if err := server.writeBytes(conn, []byte(header+payload[:half])); err != nil {
 			return false
 		}
@@ -522,7 +523,11 @@ func (server *Server) lookupRouteObjectsLocked(query string, activeSources []str
 	return tokens, found
 }
 
-func (server *Server) expandAQueryLocked(setName string, ipv6 bool, activeSources, excludedSets []string) ([]string, bool) {
+func (server *Server) expandAQueryLocked(
+	setName string,
+	ipv6 bool,
+	activeSources, excludedSets []string,
+) ([]string, bool) {
 
 	members, found := server.expandSetMembersLocked(setName, activeSources, excludedSets)
 	if !found {
@@ -700,14 +705,17 @@ func (server *Server) writeBytes(conn net.Conn, data []byte) error {
 	server.mu.Unlock()
 
 	if chunk <= 0 || chunk >= len(data) {
-		_, err := conn.Write(data)
-		return err
+		if _, err := conn.Write(data); err != nil {
+			return fmt.Errorf("write mock irrd response: %w", err)
+		}
+
+		return nil
 	}
 
 	for offset := 0; offset < len(data); offset += chunk {
 		end := min(offset+chunk, len(data))
 		if _, err := conn.Write(data[offset:end]); err != nil {
-			return err
+			return fmt.Errorf("write mock irrd chunk: %w", err)
 		}
 	}
 

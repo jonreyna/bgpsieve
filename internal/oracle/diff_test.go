@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ func setupOracleServer(t *testing.T) *irrdtest.Server {
 	return srv
 }
 
-func runCLI(t *testing.T, bin string, args, extraEnv []string) (stdout, stderr string, exitCode int) {
+func runCLI(t *testing.T, bin string, args, extraEnv []string) (string, string, int) {
 
 	t.Helper()
 
@@ -158,7 +159,7 @@ func buildDifferentialCases() []oracleCase {
 
 	v4Pfx := []string{"10.0.0.0/22", "10.0.0.0/24", "10.0.1.0/24", "192.0.2.0/24", "192.0.2.0/25", "192.0.2.128/25"}
 	v6Pfx := []string{"2001:db8::/32", "2001:db8::/33", "2001:db8:8000::/33", "2001:db8:1::/48"}
-	mixedPfx := append(append([]string{}, v4Pfx...), v6Pfx...)
+	mixedPfx := slices.Concat(v4Pfx, v6Pfx)
 	with := func(flags []string, objs ...string) []string {
 
 		out := make([]string, 0, len(flags)+len(objs))
@@ -479,7 +480,7 @@ func assertJSONSemanticallyEqual(t *testing.T, cJSON, goJSON string) {
 }
 
 // TestIntentionalCBugFixes documents and verifies the Section 2.4 intentional
-// bug fixes where Go bgpsieve deliberately diverges from C bgpq3 v0.1.38.
+// fixes where Go bgpsieve deliberately diverges from C bgpq3 v0.1.38.
 func TestIntentionalCBugFixes(t *testing.T) {
 
 	t.Parallel()
@@ -488,7 +489,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 	goBin := buildGoCLI(t)
 	srv := setupOracleServer(t)
 
-	// Bug #1: C bgpq3 crashes or mis-indexes on AS65535 (/65535 typo) in Juniper/Nokia/Huawei.
+	// Upstream defect #1: C bgpq3 crashes or mis-indexes on AS65535 (/65535 typo) in Juniper/Nokia/Huawei.
 	t.Run("bug1_as65535_no_crash", func(t *testing.T) {
 
 		t.Parallel()
@@ -499,7 +500,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		}
 	})
 
-	// Bug #2: C bgpq3 -F reads before format pointer and prints extra blank line on \n suffix.
+	// Upstream defect #2: C bgpq3 -F reads before format pointer and prints extra blank line on \n suffix.
 	t.Run("bug2_custom_format_trailing_newline", func(t *testing.T) {
 
 		t.Parallel()
@@ -510,7 +511,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		}
 	})
 
-	// Bug #3: C bgpq3 has uninitialized max on single-length RPSL range ^n.
+	// Upstream defect #3: C bgpq3 has uninitialized max on single-length RPSL range ^n.
 	t.Run("bug3_single_length_range", func(t *testing.T) {
 
 		t.Parallel()
@@ -521,7 +522,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		}
 	})
 
-	// Bug #7: Cisco & Huawei -f 0 with single ASN erroneously emits "deny .*" in C.
+	// Upstream defect #7: Cisco & Huawei -f 0 with single ASN erroneously emits "deny .*" in C.
 	t.Run("bug7_cisco_and_huawei_f0_single_asn", func(t *testing.T) {
 
 		t.Parallel()
@@ -539,7 +540,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		}
 	})
 
-	// Bug #8: Cisco EACL /32 outputs host 255.255.255.255 in Go (C erroneously outputs host 0.0.0.0).
+	// Upstream defect #8: Cisco EACL /32 outputs host 255.255.255.255 in Go (C erroneously outputs host 0.0.0.0).
 	t.Run("bug8_cisco_eacl_host32_netmask", func(t *testing.T) {
 
 		t.Parallel()
@@ -555,7 +556,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		}
 	})
 
-	// Bug #9: RADB leading-zero decimal IPv4 (010.0.0.0/24 -> 10.0.0.0/24, not octal 8.0.0.0/24).
+	// Upstream defect #9: RADB leading-zero decimal IPv4 (010.0.0.0/24 -> 10.0.0.0/24, not octal 8.0.0.0/24).
 	t.Run("bug9_leading_zero_ipv4_decimal", func(t *testing.T) {
 
 		t.Parallel()
@@ -566,7 +567,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		}
 	})
 
-	// Bug #15: Nokia classic -NG emits trailing exit\ncommit\n in Go (omitted in C).
+	// Upstream defect #15: Nokia classic -NG emits trailing exit\ncommit\n in Go (omitted in C).
 	t.Run("bug15_nokia_classic_oaspath_commit", func(t *testing.T) {
 
 		t.Parallel()

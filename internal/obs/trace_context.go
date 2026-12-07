@@ -2,6 +2,7 @@ package obs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,6 +10,13 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/otel/trace"
+)
+
+var (
+	// ErrInvalidLogLevel indicates an unsupported logging level name.
+	ErrInvalidLogLevel = errors.New("invalid log level")
+	// ErrInvalidLogFormat indicates an unsupported logging format name.
+	ErrInvalidLogFormat = errors.New("invalid log format")
 )
 
 // TraceContext decorates any [slog.Handler] to automatically attach
@@ -29,7 +37,9 @@ type TraceContext struct {
 
 // Handle attaches OpenTelemetry trace context fields from ctx before delegating
 // to the underlying handler.
-func (handler TraceContext) Handle(ctx context.Context, request slog.Record) error { //nolint:gocritic // slog.Handler interface requires slog.Record by value.
+//
+//nolint:gocritic // slog.Handler interface requires slog.Record by value.
+func (handler TraceContext) Handle(ctx context.Context, request slog.Record) error {
 
 	if spanCtx := trace.SpanFromContext(ctx).SpanContext(); spanCtx.IsValid() {
 		if handler.GCPFormat {
@@ -38,10 +48,11 @@ func (handler TraceContext) Handle(ctx context.Context, request slog.Record) err
 				traceVal = "projects/" + handler.GCPProjectID + "/traces/" + traceVal
 			}
 
+			//nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/* keys.
 			request.AddAttrs(
-				slog.String("logging.googleapis.com/trace", traceVal),                   //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/trace key.
-				slog.String("logging.googleapis.com/spanId", spanCtx.SpanID().String()), //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/spanId key.
-				slog.Bool("logging.googleapis.com/trace_sampled", spanCtx.IsSampled()),  //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/trace_sampled key.
+				slog.String("logging.googleapis.com/trace", traceVal),
+				slog.String("logging.googleapis.com/spanId", spanCtx.SpanID().String()),
+				slog.Bool("logging.googleapis.com/trace_sampled", spanCtx.IsSampled()),
 			)
 		} else {
 			request.AddAttrs(
@@ -51,7 +62,11 @@ func (handler TraceContext) Handle(ctx context.Context, request slog.Record) err
 		}
 	}
 
-	return handler.Handler.Handle(ctx, request)
+	if err := handler.Handler.Handle(ctx, request); err != nil {
+		return fmt.Errorf("handle trace log record: %w", err)
+	}
+
+	return nil
 }
 
 // WithAttrs preserves [TraceContext] wrapping when attributes are bound.
@@ -92,7 +107,7 @@ func ParseLogLevel(raw string) (slog.Level, error) {
 		return slog.LevelError, nil
 
 	default:
-		return slog.LevelInfo, fmt.Errorf("invalid log level %q: expected debug, info, warn, or error", raw)
+		return slog.LevelInfo, fmt.Errorf("%w %q: expected debug, info, warn, or error", ErrInvalidLogLevel, raw)
 	}
 }
 
@@ -124,7 +139,7 @@ func NewLogger(writer io.Writer, format string, levelVar *slog.LevelVar) (*slog.
 		base = slog.NewTextHandler(writer, &slog.HandlerOptions{Level: levelVar})
 
 	default:
-		return nil, fmt.Errorf("invalid log format %q: expected json, gcp_json, or text", format)
+		return nil, fmt.Errorf("%w %q: expected json, gcp_json, or text", ErrInvalidLogFormat, format)
 	}
 
 	return slog.New(TraceContext{

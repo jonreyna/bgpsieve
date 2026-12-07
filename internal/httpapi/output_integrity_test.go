@@ -27,6 +27,8 @@ import (
 // serveAllowingAbort serves r with h and reports whether h aborted the
 // response with http.ErrAbortHandler, which net/http's server turns into a
 // connection reset. Any other panic is passed on.
+//
+//nolint:nonamedreturns // defer recover reports whether http.ErrAbortHandler panicked.
 func serveAllowingAbort(handler http.Handler, writer http.ResponseWriter, request *http.Request) (aborted bool) {
 
 	defer func() {
@@ -356,10 +358,12 @@ func TestServerMaxPrefixesCapsRequestsAndBatches(t *testing.T) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", http.NoBody))
 
+		type statusLimits struct {
+			MaxPrefixes int `json:"max_prefixes"`
+		}
+
 		var got struct {
-			Limits struct {
-				MaxPrefixes int `json:"max_prefixes"`
-			} `json:"limits"`
+			Limits statusLimits `json:"limits"`
 		}
 
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {

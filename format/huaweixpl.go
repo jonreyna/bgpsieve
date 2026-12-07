@@ -73,9 +73,9 @@ func formatHuaweiXPL(ctx context.Context, writer io.Writer, res *Result, opts *O
 
 func writeHuaweiXPLPrefixList(writer *writeState, res *Result, options *Options) {
 
-	afProto := "ip"
+	afProto := protoIPv4
 	if options.IPv6 {
-		afProto = "ipv6"
+		afProto = protoIPv6
 	}
 
 	if !options.NoDelete {
@@ -109,7 +109,10 @@ func writeHuaweiXPLPrefixEntry(writer *writeState, entry radix.Entry, needsComma
 	}
 
 	if int(entry.AggregateLow) > entry.Prefix.Bits() {
-		writer.printf("%s %s %d ge %d le %d", sep, entry.Prefix.Addr(), entry.Prefix.Bits(), entry.AggregateLow, entry.AggregateHi)
+		writer.printf(
+			"%s %s %d ge %d le %d",
+			sep, entry.Prefix.Addr(), entry.Prefix.Bits(), entry.AggregateLow, entry.AggregateHi,
+		)
 		return
 	}
 

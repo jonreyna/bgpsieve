@@ -468,8 +468,8 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 		origin uint32 // 0 means the origin is unknown, as for a static prefix.
 	}
 
-	newVRP := func(prefix string, maxLength uint8, asn uint32) rpki.VRP {
-		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: asn}
+	newVRP := func(prefix string, maxLength uint8, originASN uint32) rpki.VRP {
+		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: originASN}
 	}
 
 	newRange := func(prefix string, low, hi uint8) radix.Entry {

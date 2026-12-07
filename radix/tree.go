@@ -7,6 +7,12 @@ import (
 	"net/netip"
 )
 
+const (
+	ipv4Bits   = 32
+	uint64Bits = 64
+	ipv6Bits   = 128
+)
+
 // Tree is a compressed binary Patricia radix tree storing IPv4 or IPv6
 // prefixes for a single address family.
 //
@@ -58,30 +64,6 @@ func (tree *Tree) Len() int {
 	}
 
 	return countActive(tree.root)
-}
-
-func countActive(count *node) int {
-
-	total := 0
-	if !count.isGlue {
-		total++
-	}
-
-	for s := count.son; s != nil; s = s.son {
-		if !s.isGlue {
-			total++
-		}
-	}
-
-	if count.left != nil {
-		total += countActive(count.left)
-	}
-
-	if count.right != nil {
-		total += countActive(count.right)
-	}
-
-	return total
 }
 
 // Insert adds p (canonicalized via [netip.Prefix.Masked]) to t.
@@ -138,59 +120,6 @@ func (tree *Tree) Insert(prefix netip.Prefix) bool {
 			return false
 		}
 	}
-}
-
-func (tree *Tree) insertGlueSplit(slot **node, cur *node, prefix netip.Prefix, entryBytes int) {
-
-	glue := &node{
-		prefix: netip.PrefixFrom(prefix.Addr(), entryBytes).Masked(),
-		parent: cur.parent,
-		isGlue: true,
-	}
-
-	leaf := &node{
-		prefix: prefix,
-		parent: glue,
-	}
-
-	if bitIsSet(prefix, entryBytes+1) {
-		glue.left = cur
-		glue.right = leaf
-	} else {
-		glue.left = leaf
-		glue.right = cur
-	}
-
-	cur.parent = glue
-	*slot = glue
-	tree.nodeCount += 2
-}
-
-func (tree *Tree) insertSupernet(slot **node, cur *node, p netip.Prefix, entryBytes int) {
-
-	count := &node{
-		prefix: p,
-		parent: cur.parent,
-	}
-
-	if bitIsSet(cur.prefix, entryBytes+1) {
-		count.right = cur
-	} else {
-		count.left = cur
-	}
-
-	cur.parent = count
-	*slot = count
-	tree.nodeCount++
-}
-
-func childSlot(cur *node, p netip.Prefix, bit1Based int) **node {
-
-	if bitIsSet(p, bit1Based) {
-		return &cur.right
-	}
-
-	return &cur.left
 }
 
 // Lookup performs a longest-prefix match for p in t, returning the most
@@ -257,6 +186,93 @@ func (tree *Tree) Delete(p netip.Prefix) bool {
 
 	tree.unlinkNode(n)
 	return true
+}
+
+// Clone returns an independent deep copy of t backed by a single contiguous
+// node slab. This allows cached raw expansion trees to be shared safely across
+// concurrent callers before applying [Tree.Refine], [Tree.RefineLow],
+// [Tree.Aggregate], or [Tree.HyperAggregate].
+//
+// If t is nil, Clone returns nil.
+func (tree *Tree) Clone() *Tree {
+
+	if tree == nil {
+		return nil
+	}
+
+	cloned := &Tree{
+		ipv6:      tree.ipv6,
+		nodeCount: tree.nodeCount,
+	}
+
+	if tree.root == nil {
+		return cloned
+	}
+
+	slab := make([]node, tree.nodeCount)
+	idx := 0
+	cloned.root = cloneNode(tree.root, nil, slab, &idx)
+	return cloned
+}
+
+// Entries returns an iterator over all active (non-glue) entries in t in
+// deterministic pre-order (bit-0 child before bit-1 child), matching bgpq3's
+// canonical output ordering. Any secondary aggregated ranges attached to a
+// node are emitted immediately after the node itself.
+func (tree *Tree) Entries() iter.Seq[Entry] {
+
+	return func(yield func(Entry) bool) {
+
+		if tree == nil || tree.root == nil {
+			return
+		}
+
+		walkEntries(tree.root, yield)
+	}
+}
+
+func (tree *Tree) insertGlueSplit(slot **node, cur *node, prefix netip.Prefix, entryBytes int) {
+
+	glue := &node{
+		prefix: netip.PrefixFrom(prefix.Addr(), entryBytes).Masked(),
+		parent: cur.parent,
+		isGlue: true,
+	}
+
+	leaf := &node{
+		prefix: prefix,
+		parent: glue,
+	}
+
+	if bitIsSet(prefix, entryBytes+1) {
+		glue.left = cur
+		glue.right = leaf
+	} else {
+		glue.left = leaf
+		glue.right = cur
+	}
+
+	cur.parent = glue
+	*slot = glue
+	tree.nodeCount += 2
+}
+
+func (tree *Tree) insertSupernet(slot **node, cur *node, p netip.Prefix, entryBytes int) {
+
+	count := &node{
+		prefix: p,
+		parent: cur.parent,
+	}
+
+	if bitIsSet(cur.prefix, entryBytes+1) {
+		count.right = cur
+	} else {
+		count.left = cur
+	}
+
+	cur.parent = count
+	*slot = count
+	tree.nodeCount++
 }
 
 func (tree *Tree) findExactNode(prefix netip.Prefix) *node {
@@ -347,31 +363,46 @@ func (tree *Tree) replaceInParent(oldNode, newNode *node) {
 	}
 }
 
-// Clone returns an independent deep copy of t backed by a single contiguous
-// node slab. This allows cached raw expansion trees to be shared safely across
-// concurrent callers before applying [Tree.Refine], [Tree.RefineLow],
-// [Tree.Aggregate], or [Tree.HyperAggregate].
-//
-// If t is nil, Clone returns nil.
-func (tree *Tree) Clone() *Tree {
+func (tree *Tree) validFamily(prefix netip.Prefix) bool {
 
-	if tree == nil {
-		return nil
+	if !prefix.IsValid() || prefix.Addr().Zone() != "" {
+		return false
 	}
 
-	cloned := &Tree{
-		ipv6:      tree.ipv6,
-		nodeCount: tree.nodeCount,
+	return prefix.Addr().Is6() == tree.ipv6
+}
+
+func countActive(count *node) int {
+
+	total := 0
+	if !count.isGlue {
+		total++
 	}
 
-	if tree.root == nil {
-		return cloned
+	for s := count.son; s != nil; s = s.son {
+		if !s.isGlue {
+			total++
+		}
 	}
 
-	slab := make([]node, tree.nodeCount)
-	idx := 0
-	cloned.root = cloneNode(tree.root, nil, slab, &idx)
-	return cloned
+	if count.left != nil {
+		total += countActive(count.left)
+	}
+
+	if count.right != nil {
+		total += countActive(count.right)
+	}
+
+	return total
+}
+
+func childSlot(cur *node, p netip.Prefix, bit1Based int) **node {
+
+	if bitIsSet(p, bit1Based) {
+		return &cur.right
+	}
+
+	return &cur.left
 }
 
 func cloneNode(src, parent *node, slab []node, idx *int) *node {
@@ -402,22 +433,6 @@ func cloneNode(src, parent *node, slab []node, idx *int) *node {
 	return dst
 }
 
-// Entries returns an iterator over all active (non-glue) entries in t in
-// deterministic pre-order (bit-0 child before bit-1 child), matching bgpq3's
-// canonical output ordering. Any secondary aggregated ranges attached to a
-// node are emitted immediately after the node itself.
-func (tree *Tree) Entries() iter.Seq[Entry] {
-
-	return func(yield func(Entry) bool) {
-
-		if tree == nil || tree.root == nil {
-			return
-		}
-
-		walkEntries(tree.root, yield)
-	}
-}
-
 func walkEntries(count *node, yield func(Entry) bool) bool {
 
 	if !count.isGlue {
@@ -443,15 +458,6 @@ func walkEntries(count *node, yield func(Entry) bool) bool {
 	}
 
 	return true
-}
-
-func (tree *Tree) validFamily(prefix netip.Prefix) bool {
-
-	if !prefix.IsValid() || prefix.Addr().Zone() != "" {
-		return false
-	}
-
-	return prefix.Addr().Is6() == tree.ipv6
 }
 
 func candidateEntry(count *node) (Entry, bool) {
@@ -481,31 +487,31 @@ func eqBits(first, second netip.Prefix) int {
 	}
 
 	loDiff := binary.BigEndian.Uint64(a16[8:]) ^ binary.BigEndian.Uint64(b16[8:])
-	return min(64+bits.LeadingZeros64(loDiff), limit)
+	return min(uint64Bits+bits.LeadingZeros64(loDiff), limit)
 }
 
 func bitIsSet(prefix netip.Prefix, bit1Based int) bool {
 
 	if prefix.Addr().Is4() {
-		if bit1Based < 1 || bit1Based > 32 {
+		if bit1Based < 1 || bit1Based > ipv4Bits {
 			return false
 		}
 
 		a4 := prefix.Addr().As4()
 		v := binary.BigEndian.Uint32(a4[:])
-		return v&(uint32(1)<<(32-bit1Based)) != 0
+		return v&(uint32(1)<<(ipv4Bits-bit1Based)) != 0
 	}
 
-	if bit1Based < 1 || bit1Based > 128 {
+	if bit1Based < 1 || bit1Based > ipv6Bits {
 		return false
 	}
 
 	a16 := prefix.Addr().As16()
-	if bit1Based <= 64 {
+	if bit1Based <= uint64Bits {
 		hi := binary.BigEndian.Uint64(a16[:8])
-		return hi&(uint64(1)<<(64-bit1Based)) != 0
+		return hi&(uint64(1)<<(uint64Bits-bit1Based)) != 0
 	}
 
 	lo := binary.BigEndian.Uint64(a16[8:])
-	return lo&(uint64(1)<<(128-bit1Based)) != 0
+	return lo&(uint64(1)<<(ipv6Bits-bit1Based)) != 0
 }

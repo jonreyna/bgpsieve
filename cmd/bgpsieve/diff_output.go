@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func diffOutput(previous, current []byte) (changed bool, added, removed int) {
+func diffOutput(previous, current []byte) (bool, int, int) {
 
 	if bytes.Equal(previous, current) {
 		return false, 0, 0
@@ -13,6 +13,8 @@ func diffOutput(previous, current []byte) (changed bool, added, removed int) {
 
 	prevCounts := countOutputLines(previous)
 	curCounts := countOutputLines(current)
+	added := 0
+	removed := 0
 
 	for line, curN := range curCounts {
 		prevN := prevCounts[line]

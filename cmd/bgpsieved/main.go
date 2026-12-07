@@ -62,7 +62,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 
 	if mode == modeVersion {
-		_, _ = fmt.Fprintf(stdout, "bgpsieved version %s\nBased on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026)\n", version)
+		//nolint:errcheck // best-effort CLI version output
+		_, _ = fmt.Fprintf(
+			stdout,
+			"bgpsieved version %s\nBased on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026)\n",
+			version,
+		)
 		return nil
 	}
 
@@ -77,6 +82,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			return err
 		}
 
+		//nolint:errcheck // best-effort CLI validation output
 		_, _ = fmt.Fprintf(stdout, "config valid (config_source=%s)\n", cfg.Source)
 		return nil
 	}
@@ -126,11 +132,11 @@ func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, run
 	fsVal.Var(&backends, "backend", "allowlisted IRRd backend as name=host[:port] (repeatable)")
 
 	if err := fsVal.Parse(args); err != nil {
-		return nil, modeServe, err
+		return nil, modeServe, fmt.Errorf("parse flags: %w", err)
 	}
 
 	if fsVal.NArg() > 0 {
-		return nil, modeServe, fmt.Errorf("unexpected positional arguments: %v", fsVal.Args())
+		return nil, modeServe, fmt.Errorf("%w: %v", errUnexpectedArgs, fsVal.Args())
 	}
 
 	opts := &config.LoadOptions{
@@ -175,33 +181,22 @@ func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, run
 	}
 }
 
+const (
+	otelShutdownTimeout    = 5 * time.Second
+	serverErrorChanCap     = 2
+	initialRPKILoadTimeout = 60 * time.Second
+)
+
+var errUnexpectedArgs = errors.New("unexpected args")
+
 func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions, logOut io.Writer) error {
 
-	lvl, err := obs.ParseLogLevel(cfg.Logging.Level)
+	logger, levelVar, err := initServerLogger(ctx, cfg, logOut)
 	if err != nil {
 		return err
 	}
 
-	levelVar := new(slog.LevelVar)
-	levelVar.Set(lvl)
-
-	logger, err := obs.NewLogger(logOut, cfg.Logging.Format, levelVar)
-	if err != nil {
-		return err
-	}
-
-	logger.InfoContext(ctx, "config loaded",
-		slog.String("config_source", cfg.Source),
-		slog.String("listen", cfg.Server.Listen),
-		slog.String("log_level", cfg.Logging.Level),
-		slog.String("log_format", cfg.Logging.Format),
-		slog.Bool("public_polite_mode", cfg.IRRd.Polite.Enabled),
-	)
-
-	tracing, err := obs.NewTracing(ctx, &obs.OTelConfig{
-		ServiceVersion: version,
-	})
-
+	tracing, err := obs.NewTracing(ctx, &obs.OTelConfig{ServiceVersion: version})
 	if err != nil {
 		return err
 	}
@@ -209,19 +204,12 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	baseCtx := context.WithoutCancel(ctx)
 	defer func() {
 
-		sdCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+		sdCtx, cancel := context.WithTimeout(baseCtx, otelShutdownTimeout)
 		defer cancel()
 		if sdErr := tracing.Shutdown(sdCtx); sdErr != nil {
 			logger.WarnContext(sdCtx, "otel shutdown failed", slog.Any("error", sdErr))
 		}
 	}()
-
-	tracer := tracing.Tracer("github.com/jonreyna/bgpsieve/cmd/bgpsieved")
-
-	reg, err := buildRegistry(cfg.Plugins.TemplateDir)
-	if err != nil {
-		return err
-	}
 
 	promReg := stdprometheus.NewRegistry()
 	promReg.MustRegister(
@@ -229,78 +217,16 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		promcollectors.NewProcessCollector(promcollectors.ProcessCollectorOpts{}),
 	)
 
-	svcMetrics := obs.ServiceMetricsPrometheus(promReg)
-	irrdMetrics := obs.IRRdMetricsPrometheus(promReg)
-
-	backendNames := make([]string, 0, len(cfg.IRRd.Backends))
-	for name := range cfg.IRRd.Backends {
-		backendNames = append(backendNames, name)
-	}
-
-	statusTracker := httpapi.NewBackendStatus(backendNames)
-	pool := newIRRdPool(cfg, irrdMetrics)
-	defer func() {
-		if closeErr := pool.Close(); closeErr != nil {
-			logger.WarnContext(baseCtx, "irrd pool close failed", slog.Any("error", closeErr))
-		}
-	}()
-
-	querier := buildQuerier(cfg, pool, irrdMetrics, statusTracker, tracer, logger)
-	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
-
-	exp := bgpsieve.ExpanderChain(
-		obs.ExpanderMiddlewareLog(logger),
-		obs.ExpanderMiddlewareMetrics(svcMetrics),
-		obs.ExpanderMiddlewareTrace(tracer),
-		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
-			TTL:             cfg.Cache.TTL,
-			StaleTTL:        cfg.Cache.StaleTTL,
-			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
-			Metrics:         svcMetrics,
-			Logger:          logger,
-		}),
-	)(bgpsieve.NewExpander(querier))
-
-	xform := obs.TransformerMiddlewareTrace(tracer)(bgpsieve.DefaultTransformer())
-	rend := obs.RendererMiddlewareTrace(tracer)(bgpsieve.NewRenderer(reg))
-	limiter := httpapi.NewIPRateLimit(
-		cfg.Limits.RateLimitRPMPerIP,
-		cfg.Limits.NoCacheLimitRPMPerIP,
-		cfg.Limits.MaxTrackedClientIPs,
-	)
-
 	ready := new(atomic.Bool)
 	ready.Store(true)
 
-	rpkiMgr, rpkiDone := startRPKIManager(ctx, cfg, svcMetrics, logger)
-	defer func() { <-rpkiDone }()
-
-	var uiHandler http.Handler
-	if cfg.UI.Enabled {
-		uiHandler, err = webui.NewHandler(docs.OpenAPISpec)
-		if err != nil {
-			return err
-		}
+	tracer := tracing.Tracer("github.com/jonreyna/bgpsieve/cmd/bgpsieved")
+	mainHandler, cleanup, err := buildMainHandler(ctx, baseCtx, cfg, promReg, levelVar, ready, tracer, logger)
+	if err != nil {
+		return err
 	}
 
-	mainHandler := httpapi.NewHandler(&httpapi.ServerDeps{
-		Config:        cfg,
-		Version:       version,
-		Registry:      reg,
-		Expander:      exp,
-		Transformer:   xform,
-		Renderer:      rend,
-		Cache:         cache,
-		Limiter:       limiter,
-		BackendStatus: statusTracker,
-		RPKIStore:     rpkiMgr,
-		Metrics:       svcMetrics,
-		Tracer:        tracer,
-		Logger:        logger,
-		LevelVar:      levelVar,
-		Ready:         ready,
-		UIHandler:     uiHandler,
-	})
+	defer cleanup()
 
 	mainSrv := newHTTPServer(cfg, mainHandler)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.Listen)
@@ -311,7 +237,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	var serveWG sync.WaitGroup
 	defer serveWG.Wait()
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, serverErrorChanCap)
 	serveWG.Go(func() {
 		if srvErr := mainSrv.Serve(listener); srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", srvErr)
@@ -330,6 +256,133 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	}
 
 	return waitForShutdown(ctx, baseCtx, cfg, loadOpts, levelVar, ready, mainSrv, metricsSrv, logger, errCh)
+}
+
+func initServerLogger(ctx context.Context, cfg *config.Config, logOut io.Writer) (*slog.Logger, *slog.LevelVar, error) {
+
+	lvl, err := obs.ParseLogLevel(cfg.Logging.Level)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(lvl)
+
+	logger, err := obs.NewLogger(logOut, cfg.Logging.Format, levelVar)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	logger.InfoContext(ctx, "config loaded",
+		slog.String("config_source", cfg.Source),
+		slog.String("listen", cfg.Server.Listen),
+		slog.String("log_level", cfg.Logging.Level),
+		slog.String("log_format", cfg.Logging.Format),
+		slog.Bool("public_polite_mode", cfg.IRRd.Polite.Enabled),
+	)
+
+	return logger, levelVar, nil
+}
+
+func buildMainHandler(
+	ctx context.Context,
+	baseCtx context.Context,
+	cfg *config.Config,
+	promReg *stdprometheus.Registry,
+	levelVar *slog.LevelVar,
+	ready *atomic.Bool,
+	tracer trace.Tracer,
+	logger *slog.Logger,
+) (http.Handler, func(), error) {
+
+	reg, err := buildRegistry(cfg.Plugins.TemplateDir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	svcMetrics := obs.ServiceMetricsPrometheus(promReg)
+	irrdMetrics := obs.IRRdMetricsPrometheus(promReg)
+	statusTracker, pool, cache, exp := buildExpanderPipeline(cfg, svcMetrics, irrdMetrics, tracer, logger)
+
+	var uiHandler http.Handler
+	if cfg.UI.Enabled {
+		uiHandler, err = webui.NewHandler(docs.OpenAPISpec)
+		if err != nil {
+			if closeErr := pool.Close(); closeErr != nil {
+				logger.WarnContext(baseCtx, "irrd pool close failed", slog.Any("error", closeErr))
+			}
+
+			return nil, nil, err
+		}
+	}
+
+	rpkiMgr, rpkiDone := startRPKIManager(ctx, cfg, svcMetrics, logger)
+	cleanup := func() {
+
+		<-rpkiDone
+		if closeErr := pool.Close(); closeErr != nil {
+			logger.WarnContext(baseCtx, "irrd pool close failed", slog.Any("error", closeErr))
+		}
+	}
+
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
+		Config:      cfg,
+		Version:     version,
+		Registry:    reg,
+		Expander:    exp,
+		Transformer: obs.TransformerMiddlewareTrace(tracer)(bgpsieve.DefaultTransformer()),
+		Renderer:    obs.RendererMiddlewareTrace(tracer)(bgpsieve.NewRenderer(reg)),
+		Cache:       cache,
+		Limiter: httpapi.NewIPRateLimit(
+			cfg.Limits.RateLimitRPMPerIP,
+			cfg.Limits.NoCacheLimitRPMPerIP,
+			cfg.Limits.MaxTrackedClientIPs,
+		),
+		BackendStatus: statusTracker,
+		RPKIStore:     rpkiMgr,
+		Metrics:       svcMetrics,
+		Tracer:        tracer,
+		Logger:        logger,
+		LevelVar:      levelVar,
+		Ready:         ready,
+		UIHandler:     uiHandler,
+	})
+
+	return handler, cleanup, nil
+}
+
+func buildExpanderPipeline(
+	cfg *config.Config,
+	svcMetrics *obs.ServiceMetrics,
+	irrdMetrics *obs.IRRdMetrics,
+	tracer trace.Tracer,
+	logger *slog.Logger,
+) (*httpapi.BackendStatus, *irrd.Pool, *httpapi.MemoryCache, bgpsieve.ExpanderFunc) {
+
+	backendNames := make([]string, 0, len(cfg.IRRd.Backends))
+	for name := range cfg.IRRd.Backends {
+		backendNames = append(backendNames, name)
+	}
+
+	statusTracker := httpapi.NewBackendStatus(backendNames)
+	pool := newIRRdPool(cfg, irrdMetrics)
+	querier := buildQuerier(cfg, pool, irrdMetrics, statusTracker, tracer, logger)
+	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
+
+	exp := bgpsieve.ExpanderChain(
+		obs.ExpanderMiddlewareLog(logger),
+		obs.ExpanderMiddlewareMetrics(svcMetrics),
+		obs.ExpanderMiddlewareTrace(tracer),
+		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
+			TTL:             cfg.Cache.TTL,
+			StaleTTL:        cfg.Cache.StaleTTL,
+			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
+			Metrics:         svcMetrics,
+			Logger:          logger,
+		}),
+	)(bgpsieve.NewExpander(querier))
+
+	return statusTracker, pool, cache, exp.Expand
 }
 
 func startMetricsServer(
@@ -438,7 +491,7 @@ func buildQuerier(
 	tracker *httpapi.BackendStatus,
 	tracer trace.Tracer,
 	logger *slog.Logger,
-) irrd.Querier {
+) irrd.QuerierFunc {
 
 	var chain []irrd.QuerierMiddleware
 	chain = append(chain,
@@ -474,7 +527,8 @@ func buildQuerier(
 		}))
 	}
 
-	return irrd.QuerierChain(chain[0], chain[1:]...)(pool)
+	querier := irrd.QuerierChain(chain[0], chain[1:]...)(pool)
+	return irrd.QuerierFunc(querier.QueryBatch)
 }
 
 func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
@@ -488,7 +542,12 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 	}
 }
 
-func shutdownServers(baseCtx context.Context, timeout time.Duration, mainSrv, metricsSrv *http.Server, logger *slog.Logger) {
+func shutdownServers(
+	baseCtx context.Context,
+	timeout time.Duration,
+	mainSrv, metricsSrv *http.Server,
+	logger *slog.Logger,
+) {
 
 	sdCtx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
@@ -564,7 +623,7 @@ func startRPKIManager(
 	})
 
 	if mgr.Enabled() {
-		initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		initCtx, cancel := context.WithTimeout(ctx, initialRPKILoadTimeout)
 		if err := mgr.Refresh(initCtx); err != nil && logger != nil {
 			logger.WarnContext(ctx, "initial rpki vrps load failed",
 				slog.Duration("retry_interval", cfg.RPKI.RefreshInterval),

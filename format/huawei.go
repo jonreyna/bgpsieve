@@ -73,11 +73,11 @@ func formatHuawei(ctx context.Context, writer io.Writer, res *Result, opts *Opti
 
 func writeHuaweiPrefixList(writer *writeState, res *Result, options *Options) {
 
-	afProto := "ip"
-	emptyPrefix := "0.0.0.0/0"
+	afProto := protoIPv4
+	emptyPrefix := emptyPrefixV4
 	if options.IPv6 {
-		afProto = "ipv6"
-		emptyPrefix = "::/0"
+		afProto = protoIPv6
+		emptyPrefix = emptyPrefixV6
 	}
 
 	if !options.NoDelete {
@@ -91,9 +91,9 @@ func writeHuaweiPrefixList(writer *writeState, res *Result, options *Options) {
 	}
 
 	for entry := range tree.Entries() {
-		entryAF := "ip"
+		entryAF := protoIPv4
 		if entry.Prefix.Addr().Is6() {
-			entryAF = "ipv6"
+			entryAF = protoIPv6
 		}
 
 		writeHuaweiPrefixEntry(writer, entryAF, options.Name, entry)

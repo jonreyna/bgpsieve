@@ -162,7 +162,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	req1, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/generate", strings.NewReader(genPayload))
 	req1.Header.Set("Content-Type", "application/json")
 	req1.Header.Set("Accept", "text/plain")
-	req1.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	req1.Header.Set("Traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 	resp1, err := client.Do(req1)
 	if err != nil {
 		t.Fatalf("POST /v1/generate: %v", err)
