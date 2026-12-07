@@ -44,8 +44,16 @@ func (l *lazyPlainTextWriter) commitHeaders() {
 	l.w.WriteHeader(http.StatusOK)
 }
 
+// flush writes what bw still holds and commits the headers if no write has
+// yet. A limit error on the final bytes leaves the headers uncommitted when
+// nothing was sent before, so the caller can still answer with a problem.
 func (l *lazyPlainTextWriter) flush(bw *bufio.Writer) (int, error) {
+
 	buffered := bw.Buffered()
+	if err := bw.Flush(); err != nil {
+		return buffered, err
+	}
+
 	l.commitHeaders()
-	return buffered, bw.Flush()
+	return buffered, nil
 }

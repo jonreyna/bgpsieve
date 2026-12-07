@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -79,7 +80,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 		)(makeGenerateEndpoint(deps.Expander, deps.Transformer))
 	}
 
-	encoder := encodeStreamingGenerateResponse(deps.Renderer, deps.Logger)
+	encoder := encodeStreamingGenerateResponse(deps.Renderer)
 	mountGen := func(name string, dec kithttp.DecodeRequestFunc) http.Handler {
 		srv := kithttp.NewServer(buildEP(name), dec, encoder, serverOpts...)
 		return wrapGenerateTransport(name, sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, srv)
@@ -88,7 +89,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	batchEP := endpoint.Chain(
 		MiddlewareEndpointTrace(deps.Tracer, "generate_batch"),
 		MiddlewareEndpointRateLimit(deps.Limiter),
-	)(makeBatchEndpoint(deps.Expander, deps.Transformer, deps.Renderer))
+	)(makeBatchEndpoint(deps.Expander, deps.Transformer, deps.Renderer, deps.Config.Limits.MaxPrefixes))
 
 	batchSrv := kithttp.NewServer(batchEP, decodeBatchRequest(deps), encodeBatchResponse, serverOpts...)
 
@@ -158,7 +159,7 @@ func setCacheResponseHeaders(w http.ResponseWriter, etag string, status CacheSta
 	}
 }
 
-func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger) kithttp.EncodeResponseFunc {
+func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeResponseFunc {
 
 	return func(ctx context.Context, w http.ResponseWriter, response any) error {
 		resp, ok := response.(*endpointGenerateResponse)
@@ -178,7 +179,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 		vendor := resolvedVendor(&resp.request)
 
 		if prefersPlainText(resp.accept) {
-			return streamPlainText(ctx, w, rend, resp, vendor, fmtOpts, logger, span)
+			return streamPlainText(ctx, w, rend, resp, vendor, fmtOpts, span)
 		}
 
 		buf := newLimitedBuffer(maxJSONRenderBytes)
@@ -186,10 +187,30 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer, logger *slog.Logger
 			return err
 		}
 
+		env := toGenerateEnvelope(resp, buf.String())
+		body, err := newGenerateJSON(&env, resp.result, resolvedGeneration(&resp.request).IsPrefixMode())
+		if err != nil {
+			return err
+		}
+
 		setCacheResponseHeaders(w, resp.etag, resp.cacheStatus, resp.publicCacheable)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		return json.NewEncoder(w).Encode(toGenerateEnvelope(resp, buf.String()))
+		bw := bufio.NewWriterSize(newWriterLimited(w, maxJSONResponseBytes), 32*1024)
+		err = body.writeTo(bw)
+		if err == nil {
+			err = bw.WriteByte('\n')
+		}
+
+		if err == nil {
+			err = bw.Flush()
+		}
+
+		if err != nil {
+			abortResponse(ctx, fmt.Errorf("JSON body after headers were sent: %w", err))
+		}
+
+		return nil
 	}
 }
 
@@ -240,8 +261,13 @@ func wrapGenerateTransport(
 			}
 		}
 
+		// Deferred so an aborted response, which unwinds with
+		// http.ErrAbortHandler, is still counted and logged.
+		defer func() {
+			finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+		}()
+
 		next.ServeHTTP(rec, r.WithContext(ctx))
-		finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
 	})
 }
 
@@ -256,6 +282,10 @@ func finalizeTransportTelemetry(
 ) {
 
 	status := strconv.Itoa(statusCode)
+	if tel.aborted {
+		status = "aborted"
+	}
+
 	if m != nil {
 		if m.RequestDuration != nil {
 			m.RequestDuration.With("method", method, "vendor", tel.vendor, "generation", tel.generation).Observe(elapsed.Seconds())
@@ -297,7 +327,6 @@ func streamPlainText(
 	resp *endpointGenerateResponse,
 	vendor bgpsieve.Vendor,
 	opts *format.Options,
-	logger *slog.Logger,
 	span trace.Span,
 ) error {
 
@@ -326,28 +355,16 @@ func streamPlainText(
 			return err
 		}
 
-		if tel := requestTelemetryFromContext(ctx); tel != nil {
-			tel.err = err
-		}
-
-		if logger != nil {
-			logger.ErrorContext(ctx, "stream render failed after headers committed", slog.Any("error", err))
-		}
-
-		return nil
+		abortResponse(ctx, fmt.Errorf("stream render after headers were sent: %w", err))
 	}
 
 	buffered, err := lazy.flush(bw)
 	if err != nil {
-		if tel := requestTelemetryFromContext(ctx); tel != nil {
-			tel.err = err
+		if !lazy.committed {
+			return err
 		}
 
-		if logger != nil {
-			logger.ErrorContext(ctx, "stream flush failed", slog.Any("error", err))
-		}
-
-		return nil
+		abortResponse(ctx, fmt.Errorf("stream flush after headers were sent: %w", err))
 	}
 
 	span.AddEvent("http.stream.flushed", trace.WithAttributes(attribute.Int("http.bytes_flushed", buffered)))
@@ -454,6 +471,7 @@ func makeInfoHandler(deps *ServerDeps) http.HandlerFunc {
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
 				"max_batch_unauth":        deps.Config.Limits.MaxBatchUnauth,
+				"max_prefixes":            deps.Config.Limits.MaxPrefixes,
 				"rate_limit_rpm_per_ip":   deps.Config.Limits.RateLimitRPMPerIP,
 			},
 		})
@@ -493,6 +511,7 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 				"max_objects_per_request": deps.Config.Limits.MaxObjectsPerRequest,
 				"max_asns_unauth":         deps.Config.Limits.MaxASNsUnauth,
 				"max_batch_unauth":        deps.Config.Limits.MaxBatchUnauth,
+				"max_prefixes":            deps.Config.Limits.MaxPrefixes,
 				"rate_limit_rpm_per_ip":   deps.Config.Limits.RateLimitRPMPerIP,
 			},
 		})

@@ -15,6 +15,10 @@ type LimitsConfig struct {
 	MaxASNsUnauth int `yaml:"max_asns_unauth"`
 	// MaxBatchUnauth caps items allowed in an unauthenticated batch request.
 	MaxBatchUnauth int `yaml:"max_batch_unauth"`
+	// MaxPrefixes caps the prefixes one request emits, and the prefixes a
+	// batch's items emit together. A request's own max_prefixes may set a
+	// lower cap but not a higher one. It bounds memory and JSON body size.
+	MaxPrefixes int `yaml:"max_prefixes"`
 	// MaxExpandedRangePrefixes caps RPSL prefix-range expansion cardinality.
 	MaxExpandedRangePrefixes int `yaml:"max_expanded_range_prefixes"`
 	// MaxIRRdPayloadBytes caps any single IRRd A<len> wire payload allocation.

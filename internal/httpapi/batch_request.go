@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -51,6 +52,10 @@ type BatchItemResult struct {
 	Result *GenerateResponse `json:"result,omitempty"`
 	// Error holds RFC 9457 problem details when the item failed.
 	Error *BatchProblem `json:"error,omitempty"`
+
+	// filter supplies Result's prefix entries, which are streamed when the
+	// batch is encoded; nil for failed items and AS-mode results.
+	filter *bgpsieve.Result
 }
 
 // BatchProblem describes an RFC 9457 error scoped to a single batch item.
@@ -178,7 +183,10 @@ func (b *batchTotals) add(out *BatchItemResult) {
 	}
 }
 
-func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend bgpsieve.Renderer) endpoint.Endpoint {
+// makeBatchEndpoint runs batch items on up to maxBatchItemWorkers goroutines.
+// The items share two budgets: maxBatchTotalRenderBytes of rendered config,
+// and maxPrefixes emitted prefixes (no shared prefix cap when it is zero).
+func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend bgpsieve.Renderer, maxPrefixes int) endpoint.Endpoint {
 
 	return func(ctx context.Context, request any) (any, error) {
 		breq, ok := request.(*endpointBatchRequest)
@@ -197,16 +205,22 @@ func makeBatchEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer, rend b
 		sem := make(chan struct{}, workers)
 
 		var (
-			wg          sync.WaitGroup
-			totals      batchTotals
-			batchBudget atomic.Int64
+			wg     sync.WaitGroup
+			totals batchTotals
+			budget batchBudget
 		)
 
-		batchBudget.Store(maxBatchTotalRenderBytes)
+		budget.renderBytes.Store(maxBatchTotalRenderBytes)
+		if maxPrefixes > 0 {
+			budget.prefixes = &atomic.Int64{}
+			budget.prefixes.Store(int64(maxPrefixes))
+			budget.maxPrefixes = maxPrefixes
+		}
+
 		for i := range breq.items {
 			item := breq.items[i]
 			wg.Go(func() {
-				out := runBatchWorker(ctx, sem, item, &batchBudget, exp, xform, rend)
+				out := runBatchWorker(ctx, sem, item, &budget, exp, xform, rend)
 				results[item.index] = out
 				totals.add(&out)
 			})
@@ -230,7 +244,7 @@ func runBatchWorker(
 	ctx context.Context,
 	sem chan struct{},
 	item endpointBatchItem,
-	batchBudget *atomic.Int64,
+	budget *batchBudget,
 	exp bgpsieve.Expander,
 	xform bgpsieve.Transformer,
 	rend bgpsieve.Renderer,
@@ -247,13 +261,13 @@ func runBatchWorker(
 		}
 	}
 
-	return executeBatchItem(ctx, item, batchBudget, exp, xform, rend)
+	return executeBatchItem(ctx, item, budget, exp, xform, rend)
 }
 
 func executeBatchItem(
 	ctx context.Context,
 	item endpointBatchItem,
-	batchBudget *atomic.Int64,
+	budget *batchBudget,
 	exp bgpsieve.Expander,
 	xform bgpsieve.Transformer,
 	rend bgpsieve.Renderer,
@@ -288,6 +302,15 @@ func executeBatchItem(
 	}
 
 	res, err := xform.Transform(itemCtx, raw, item.request.request.TransformOptions())
+	if err == nil {
+		err = item.request.request.CheckMissing(raw, res)
+	}
+
+	prefixes := resultEntryCount(res)
+	if err == nil {
+		err = budget.takePrefixes(prefixes)
+	}
+
 	if err != nil {
 		return BatchItemResult{
 			Index: item.index,
@@ -295,9 +318,10 @@ func executeBatchItem(
 		}
 	}
 
-	buf := newSharedLimitedBuffer(maxJSONRenderBytes, batchBudget)
+	buf := newSharedLimitedBuffer(maxJSONRenderBytes, &budget.renderBytes)
 	vendor := resolvedVendor(&item.request.request)
 	if err := rend.Render(itemCtx, buf, res, vendor, item.request.request.FormatOptions()); err != nil {
+		budget.returnPrefixes(prefixes)
 		return BatchItemResult{
 			Index: item.index,
 			Error: toBatchProblem(err),
@@ -313,15 +337,24 @@ func executeBatchItem(
 	}
 
 	env := toGenerateEnvelope(gresp, buf.String())
-	return BatchItemResult{
+	out := BatchItemResult{
 		Index:       item.index,
 		ETag:        gresp.etag,
 		CacheStatus: info.status.HeaderValue(),
 		Result:      &env,
 	}
+
+	if resolvedGeneration(&item.request.request).IsPrefixMode() {
+		out.filter = res
+	}
+
+	return out
 }
 
-func encodeBatchResponse(_ context.Context, w http.ResponseWriter, response any) error {
+// encodeBatchResponse streams the batch as JSON. Once the 200 is sent, a
+// failure part way through resets the connection rather than ending the body
+// early.
+func encodeBatchResponse(ctx context.Context, w http.ResponseWriter, response any) error {
 
 	resp, ok := response.(*endpointBatchResponse)
 	if !ok || resp == nil {
@@ -330,7 +363,79 @@ func encodeBatchResponse(_ context.Context, w http.ResponseWriter, response any)
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	return json.NewEncoder(w).Encode(BatchResponse{Results: resp.results})
+	bw := bufio.NewWriterSize(newWriterLimited(w, maxJSONResponseBytes), 32*1024)
+	if err := writeBatchJSON(bw, resp.results); err != nil {
+		abortResponse(ctx, fmt.Errorf("batch JSON body after headers were sent: %w", err))
+	}
+
+	return nil
+}
+
+// writeBatchJSON writes results as a [BatchResponse] object and flushes bw.
+func writeBatchJSON(bw *bufio.Writer, results []BatchItemResult) error {
+
+	if _, err := bw.WriteString(`{"results":[`); err != nil {
+		return err
+	}
+
+	for i := range results {
+		if i > 0 {
+			if err := bw.WriteByte(','); err != nil {
+				return err
+			}
+		}
+
+		if err := writeBatchItemJSON(bw, &results[i]); err != nil {
+			return err
+		}
+	}
+
+	if _, err := bw.WriteString("]}\n"); err != nil {
+		return err
+	}
+
+	return bw.Flush()
+}
+
+// writeBatchItemJSON writes one item with its fields in encoding/json order:
+// a successful item has no error, so its result is the last field.
+func writeBatchItemJSON(bw *bufio.Writer, item *BatchItemResult) error {
+
+	if item.Result == nil {
+		b, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+
+		_, err = bw.Write(b)
+		return err
+	}
+
+	shell := *item
+	shell.Result = nil
+	head, err := json.Marshal(&shell)
+	if err != nil {
+		return err
+	}
+
+	body, err := newGenerateJSON(item.Result, item.filter, item.filter != nil)
+	if err != nil {
+		return err
+	}
+
+	if _, err := bw.Write(head[:len(head)-1]); err != nil {
+		return err
+	}
+
+	if _, err := bw.WriteString(`,"result":`); err != nil {
+		return err
+	}
+
+	if err := body.writeTo(bw); err != nil {
+		return err
+	}
+
+	return bw.WriteByte('}')
 }
 
 func toBatchProblem(err error) *BatchProblem {
@@ -344,6 +449,11 @@ func toBatchProblem(err error) *BatchProblem {
 	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		status = http.StatusBadRequest
 		problemType = "validation_error"
+		detail = err.Error()
+
+	case errors.Is(err, bgpsieve.ErrObjectMissing):
+		status = http.StatusNotFound
+		problemType = "not_found"
 		detail = err.Error()
 
 	case isLimitExceededErr(err):

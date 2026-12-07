@@ -83,6 +83,7 @@ bgpsieved --version
 | `BGPSIEVE_CACHE_TTL` / `BGPSIEVE_CACHE_STALE_TTL` | Fresh and stale-if-error raw expansion cache lifetimes |
 | `BGPSIEVE_CACHE_GCS_BUCKET` | Optional Always-Free GCS bucket for Cloud Run cold-start L2 cache |
 | `BGPSIEVE_MAX_ASNS_UNAUTH` / `BGPSIEVE_MAX_BATCH_UNAUTH` | Unauthenticated ASN and batch size safety caps |
+| `BGPSIEVE_MAX_PREFIXES` | Most prefixes one request, or one batch's items together, may emit (default 500000); a request's `max_prefixes` can only lower it |
 | `BGPSIEVE_TEMPLATE_DIR` | Startup-only directory of `*.tmpl` runtime vendor plugins |
 | `BGPSIEVE_ADMIN_TOKEN` | Bearer token gating `GET /v1/cache/stats`, `DELETE /v1/cache`, `PUT /admin/log-level`, and elevated batch/ASN limits |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP trace collector endpoint (e.g., `http://jaeger:4318`; noop when unset) |

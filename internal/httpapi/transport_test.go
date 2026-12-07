@@ -878,14 +878,18 @@ func TestPR8ReviewRegressions(t *testing.T) {
 		t.Fatalf("pre-commit render error: code=%d ct=%q body=%q", wPre.Code, wPre.Header().Get("Content-Type"), wPre.Body.String())
 	}
 
-	// 6c. Post-commit text/plain stream error does NOT append problem+json onto committed body.
+	// 6c. Post-commit text/plain stream error aborts the response and does NOT
+	// append problem+json onto the committed body.
 	renderMode.Store(3)
 	rPost := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
 	rPost.Header.Set("Accept", "text/plain")
 	wPost := httptest.NewRecorder()
-	h.ServeHTTP(wPost, rPost)
-	if wPost.Code != http.StatusOK || strings.Contains(wPost.Body.String(), `"type":`) {
-		t.Fatalf("post-commit stream error leaked problem JSON: code=%d tail=%q", wPost.Code, wPost.Body.String()[max(0, wPost.Body.Len()-120):])
+	if !serveAllowingAbort(h, wPost, rPost) {
+		t.Fatal("post-commit stream error finished the response, want it aborted")
+	}
+
+	if strings.Contains(wPost.Body.String(), `"type":`) {
+		t.Fatalf("post-commit stream error leaked problem JSON: tail=%q", wPost.Body.String()[max(0, wPost.Body.Len()-120):])
 	}
 }
 

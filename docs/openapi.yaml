@@ -16,6 +16,11 @@ paths:
     post:
       operationId: generateFilter
       summary: Generate a vendor-specific BGP routing policy filter
+      description: >-
+        Both text/plain and JSON bodies are streamed. If output fails after the
+        200 status line is sent, the server resets the connection instead of
+        ending the body early, so a complete 200 response always carries the
+        whole filter.
       parameters:
         - name: Accept
           in: header
@@ -124,7 +129,10 @@ paths:
       description: >-
         Executes up to max_batch_unauth (default 10; 50 when admin-authenticated)
         independent filter generation specifications while sharing raw IRR cache
-        and singleflight deduplication across items.
+        and singleflight deduplication across items. Each item honors
+        fail_on_missing with its own 404 problem. The items share the server's
+        limits.max_prefixes budget (default 500000), and an item that would go
+        past it fails with a 422 problem.
       requestBody:
         required: true
         content:
@@ -448,6 +456,10 @@ components:
         max_prefixes:
           type: integer
           minimum: 0
+          description: >-
+            Fail with 422 when the filter would have more prefixes than this.
+            Zero, or a value above the server's limits.max_prefixes (default
+            500000), uses the server's limit.
         refine_low:
           type: integer
           minimum: 0

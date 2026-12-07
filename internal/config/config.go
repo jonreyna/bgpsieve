@@ -109,6 +109,7 @@ func Default() *Config {
 			MaxObjectsPerRequest:     100,
 			MaxASNsUnauth:            15000,
 			MaxBatchUnauth:           10,
+			MaxPrefixes:              500000,
 			MaxExpandedRangePrefixes: 65536,
 			MaxIRRdPayloadBytes:      33554432,
 			MaxConcurrentRequests:    64,
@@ -346,6 +347,10 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		return err
 	}
 
+	if err := applyLimitsEnv(cfg, getenv); err != nil {
+		return err
+	}
+
 	return applyRPKIEnv(cfg, getenv)
 }
 
@@ -443,24 +448,28 @@ func applyIRRdAndCacheEnv(cfg *Config, getenv func(string) string) error {
 		cfg.Security.AdminToken = v
 	}
 
-	if err := parseIntEnv(getenv, "BGPSIEVE_RATE_LIMIT_RPM_PER_IP", &cfg.Limits.RateLimitRPMPerIP); err != nil {
-		return err
+	return nil
+}
+
+// applyLimitsEnv reads the BGPSIEVE_* integer overrides for cfg.Limits.
+func applyLimitsEnv(cfg *Config, getenv func(string) string) error {
+
+	limits := []struct {
+		name string
+		dst  *int
+	}{
+		{"BGPSIEVE_RATE_LIMIT_RPM_PER_IP", &cfg.Limits.RateLimitRPMPerIP},
+		{"BGPSIEVE_NOCACHE_LIMIT_RPM_PER_IP", &cfg.Limits.NoCacheLimitRPMPerIP},
+		{"BGPSIEVE_MAX_CONCURRENT_REQUESTS", &cfg.Limits.MaxConcurrentRequests},
+		{"BGPSIEVE_MAX_ASNS_UNAUTH", &cfg.Limits.MaxASNsUnauth},
+		{"BGPSIEVE_MAX_BATCH_UNAUTH", &cfg.Limits.MaxBatchUnauth},
+		{"BGPSIEVE_MAX_PREFIXES", &cfg.Limits.MaxPrefixes},
 	}
 
-	if err := parseIntEnv(getenv, "BGPSIEVE_NOCACHE_LIMIT_RPM_PER_IP", &cfg.Limits.NoCacheLimitRPMPerIP); err != nil {
-		return err
-	}
-
-	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_CONCURRENT_REQUESTS", &cfg.Limits.MaxConcurrentRequests); err != nil {
-		return err
-	}
-
-	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_ASNS_UNAUTH", &cfg.Limits.MaxASNsUnauth); err != nil {
-		return err
-	}
-
-	if err := parseIntEnv(getenv, "BGPSIEVE_MAX_BATCH_UNAUTH", &cfg.Limits.MaxBatchUnauth); err != nil {
-		return err
+	for _, l := range limits {
+		if err := parseIntEnv(getenv, l.name, l.dst); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -805,7 +814,7 @@ func validateLimits(lc *LimitsConfig) error {
 	}
 
 	if lc.MaxTrackedClientIPs <= 0 || lc.MaxObjectsPerRequest <= 0 || lc.MaxASNsUnauth <= 0 ||
-		lc.MaxBatchUnauth <= 0 || lc.MaxExpandedRangePrefixes <= 0 || lc.MaxIRRdPayloadBytes <= 0 ||
+		lc.MaxBatchUnauth <= 0 || lc.MaxPrefixes <= 0 || lc.MaxExpandedRangePrefixes <= 0 || lc.MaxIRRdPayloadBytes <= 0 ||
 		lc.MaxConcurrentRequests <= 0 {
 		return errors.New("limits resource ceilings must all be positive")
 	}
