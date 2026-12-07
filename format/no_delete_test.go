@@ -2,6 +2,7 @@ package format_test
 
 import (
 	"bytes"
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -167,7 +168,7 @@ func TestNoDeleteOptionAcrossVendors(t *testing.T) {
 				ASNumber:   tc.asNum,
 			}
 
-			if err := spec.Formatter.Format(&withDel, res, &baseOpts); err != nil {
+			if err := spec.Formatter.Format(context.Background(), &withDel, res, &baseOpts); err != nil {
 				t.Fatalf("Format(default) error: %v", err)
 			}
 
@@ -177,7 +178,7 @@ func TestNoDeleteOptionAcrossVendors(t *testing.T) {
 
 			noDelOpts := baseOpts
 			noDelOpts.NoDelete = true
-			if err := spec.Formatter.Format(&withoutDel, res, &noDelOpts); err != nil {
+			if err := spec.Formatter.Format(context.Background(), &withoutDel, res, &noDelOpts); err != nil {
 				t.Fatalf("Format(NoDelete) error: %v", err)
 			}
 

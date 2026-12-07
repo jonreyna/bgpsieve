@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -31,15 +32,19 @@ func mikrotik7Spec() VendorSpec {
 	}
 }
 
-func formatMikroTik6(w io.Writer, res *Result, opts *Options) error {
-	return formatMikroTik(w, res, opts, false)
+func formatMikroTik6(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+	return formatMikroTik(ctx, w, res, opts, false)
 }
 
-func formatMikroTik7(w io.Writer, res *Result, opts *Options) error {
-	return formatMikroTik(w, res, opts, true)
+func formatMikroTik7(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+	return formatMikroTik(ctx, w, res, opts, true)
 }
 
-func formatMikroTik(w io.Writer, res *Result, opts *Options, v7 bool) error {
+func formatMikroTik(ctx context.Context, w io.Writer, res *Result, opts *Options, v7 bool) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult

@@ -42,64 +42,59 @@ func runMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "bgpsieved: %v\n", err)
+		return 1
+	}
+
+	return 0
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 
 	loadOpts, mode, err := parseDaemonFlags(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return 0
+			return nil
 		}
 
-		_, _ = fmt.Fprintf(stderr, "bgpsieved: %v\n", err)
-		return 1
+		return err
 	}
 
 	if mode == modeVersion {
 		_, _ = fmt.Fprintf(stdout, "bgpsieved version %s\nBased on bgpq3 by Alexandre Snarskii <snar@snar.spb.ru> (2007-2026)\n", version)
-		return 0
+		return nil
 	}
 
 	loadOpts.Getenv = getenv
 	cfg, err := config.Load(loadOpts)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieved: %v\n", err)
-		return 1
+		return err
 	}
 
 	if mode == modeValidate {
 		if _, err := buildRegistry(cfg.Plugins.TemplateDir); err != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieved: %v\n", err)
-			return 1
+			return err
 		}
 
 		_, _ = fmt.Fprintf(stdout, "config valid (config_source=%s)\n", cfg.Source)
-		return 0
+		return nil
 	}
 
 	if mode == modePrint {
 		out, err := cfg.RedactedYAML()
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieved: %v\n", err)
-			return 1
+			return err
 		}
 
 		if _, err := stdout.Write(out); err != nil {
-			_, _ = fmt.Fprintf(stderr, "bgpsieved: write config: %v\n", err)
-			return 1
+			return fmt.Errorf("write config: %w", err)
 		}
 
-		return 0
+		return nil
 	}
 
-	if err := serve(ctx, cfg, loadOpts, stderr); err != nil {
-		_, _ = fmt.Fprintf(stderr, "bgpsieved: %v\n", err)
-		return 1
-	}
-
-	return 0
+	return serve(ctx, cfg, loadOpts, stderr)
 }
 
 type runMode int
@@ -290,7 +285,10 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 
 	var uiHandler http.Handler
 	if cfg.UI.Enabled {
-		uiHandler = webui.NewHandler(docs.OpenAPISpec)
+		uiHandler, err = webui.NewHandler(docs.OpenAPISpec)
+		if err != nil {
+			return err
+		}
 	}
 
 	mainHandler := httpapi.NewHandler(&httpapi.ServerDeps{
@@ -318,16 +316,19 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		return fmt.Errorf("listen %q: %w", cfg.Server.Listen, err)
 	}
 
+	var serveWG sync.WaitGroup
+	defer serveWG.Wait()
+
 	errCh := make(chan error, 2)
-	go func() {
+	serveWG.Go(func() {
 		if srvErr := mainSrv.Serve(ln); srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", srvErr)
 		}
-	}()
+	})
 
-	logger.InfoContext(ctx, "server listening", slog.String("addr", ln.Addr().String()))
+	logger.InfoContext(ctx, "server started", slog.String("addr", ln.Addr().String()))
 
-	metricsSrv, err := startMetricsServer(ctx, cfg, promReg, levelVar, logger, errCh)
+	metricsSrv, err := startMetricsServer(ctx, cfg, promReg, levelVar, logger, errCh, &serveWG)
 	if err != nil {
 		if closeErr := mainSrv.Close(); closeErr != nil {
 			logger.WarnContext(baseCtx, "main server close failed", slog.Any("error", closeErr))
@@ -346,6 +347,7 @@ func startMetricsServer(
 	levelVar *slog.LevelVar,
 	logger *slog.Logger,
 	errCh chan<- error,
+	serveWG *sync.WaitGroup,
 ) (*http.Server, error) {
 
 	if cfg.Server.MetricsListen == "" {
@@ -363,13 +365,13 @@ func startMetricsServer(
 		return nil, fmt.Errorf("metrics listen %q: %w", cfg.Server.MetricsListen, err)
 	}
 
-	go func() {
+	serveWG.Go(func() {
 		if srvErr := metricsSrv.Serve(mLn); srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("metrics server: %w", srvErr)
 		}
-	}()
+	})
 
-	logger.InfoContext(ctx, "metrics server listening",
+	logger.InfoContext(ctx, "metrics server started",
 		slog.String("addr", mLn.Addr().String()),
 		slog.Bool("enable_pprof", cfg.Server.EnablePprof),
 	)
@@ -570,7 +572,10 @@ func startRPKIManager(
 	if mgr.Enabled() {
 		initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		if err := mgr.Refresh(initCtx); err != nil && logger != nil {
-			logger.WarnContext(ctx, "initial rpki vrps load failed; background refresh will retry", slog.Any("error", err))
+			logger.WarnContext(ctx, "initial rpki vrps load failed",
+				slog.Duration("retry_interval", cfg.RPKI.RefreshInterval),
+				slog.Any("error", err),
+			)
 		}
 
 		cancel()

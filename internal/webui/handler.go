@@ -2,6 +2,7 @@ package webui
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 	"net/http"
 )
@@ -23,21 +24,21 @@ var embeddedAssets embed.FS
 // (GET /), interactive API documentation (GET /docs), OpenAPI YAML specification
 // (GET /openapi.yaml), and static assets (GET /static/*) with strict security
 // headers and zero third-party dependencies.
-func NewHandler(openAPISpec []byte) http.Handler {
+func NewHandler(openAPISpec []byte) (http.Handler, error) {
 
 	staticFS, err := fs.Sub(embeddedAssets, "assets")
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("load embedded webui assets: %w", err)
 	}
 
 	indexHTML, err := fs.ReadFile(staticFS, "index.html")
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("read embedded index.html: %w", err)
 	}
 
 	docsHTML, err := fs.ReadFile(staticFS, "docs.html")
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("read embedded docs.html: %w", err)
 	}
 
 	fileServer := http.StripPrefix("/static/", http.FileServer(http.FS(staticFS)))
@@ -61,7 +62,7 @@ func NewHandler(openAPISpec []byte) http.Handler {
 		fileServer.ServeHTTP(w, r)
 	})
 
-	return mux
+	return mux, nil
 }
 
 func writeAsset(w http.ResponseWriter, contentType, cacheControl string, body []byte) {

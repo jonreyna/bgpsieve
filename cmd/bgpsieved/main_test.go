@@ -20,8 +20,8 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"--version"}, emptyEnv, &out, &errBuf); code != 0 {
-			t.Fatalf("--version code=%d stderr=%q", code, errBuf.String())
+		if err := run(context.Background(), []string{"--version"}, emptyEnv, &out, &errBuf); err != nil {
+			t.Fatalf("--version err=%v stderr=%q", err, errBuf.String())
 		}
 
 		if !strings.Contains(out.String(), "Alexandre Snarskii") {
@@ -39,8 +39,8 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 		}
 
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"--config", cfgPath, "--validate-config"}, emptyEnv, &out, &errBuf); code != 0 {
-			t.Fatalf("--validate-config code=%d stderr=%q", code, errBuf.String())
+		if err := run(context.Background(), []string{"--config", cfgPath, "--validate-config"}, emptyEnv, &out, &errBuf); err != nil {
+			t.Fatalf("--validate-config err=%v stderr=%q", err, errBuf.String())
 		}
 
 		if !strings.Contains(out.String(), cfgPath) {
@@ -49,8 +49,8 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 
 		out.Reset()
 		errBuf.Reset()
-		if code := run(context.Background(), []string{"--config", cfgPath, "--print-config"}, emptyEnv, &out, &errBuf); code != 0 {
-			t.Fatalf("--print-config code=%d stderr=%q", code, errBuf.String())
+		if err := run(context.Background(), []string{"--config", cfgPath, "--print-config"}, emptyEnv, &out, &errBuf); err != nil {
+			t.Fatalf("--print-config err=%v stderr=%q", err, errBuf.String())
 		}
 
 		if strings.Contains(out.String(), "top-secret-xyz") || !strings.Contains(out.String(), "admin_token: REDACTED") {
@@ -63,7 +63,7 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		var out, errBuf bytes.Buffer
-		done := make(chan int, 1)
+		done := make(chan error, 1)
 		go func() {
 			done <- run(ctx, []string{
 				"--listen", "127.0.0.1:0",
@@ -80,13 +80,12 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		cancel()
 
-		code := <-done
-		if code != 0 {
-			t.Fatalf("serve exit code=%d logs=%s", code, errBuf.String())
+		if err := <-done; err != nil {
+			t.Fatalf("serve error=%v logs=%s", err, errBuf.String())
 		}
 
 		logs := errBuf.String()
-		if !strings.Contains(logs, `"msg":"config loaded"`) || !strings.Contains(logs, `"msg":"server listening"`) || !strings.Contains(logs, `"msg":"server stopped"`) {
+		if !strings.Contains(logs, `"msg":"config loaded"`) || !strings.Contains(logs, `"msg":"server started"`) || !strings.Contains(logs, `"msg":"server stopped"`) {
 			t.Fatalf("expected completed lifecycle logs, got:\n%s", logs)
 		}
 	})
@@ -101,8 +100,8 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 			{"--log-level", "bogus", "--validate-config"},
 		} {
 			var out, errBuf bytes.Buffer
-			if code := run(context.Background(), args, emptyEnv, &out, &errBuf); code != 1 {
-				t.Errorf("args %v: code=%d, want 1 (stderr=%q)", args, code, errBuf.String())
+			if err := run(context.Background(), args, emptyEnv, &out, &errBuf); err == nil {
+				t.Errorf("args %v: expected error, got nil (stderr=%q)", args, errBuf.String())
 			}
 		}
 	})

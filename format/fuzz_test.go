@@ -2,6 +2,7 @@ package format_test
 
 import (
 	"bytes"
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func FuzzCustomFormat(f *testing.F) {
 		}
 
 		var buf bytes.Buffer
-		if err := cf.Format(&buf, res, &format.Options{
+		if err := cf.Format(context.Background(), &buf, res, &format.Options{
 			Name:    "FUZZ",
 			MixedAF: true,
 		}); err != nil {

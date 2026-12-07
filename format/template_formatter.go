@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/netip"
@@ -55,8 +56,13 @@ func NewTemplateFormatter(name, src string, maxOutputBytes int64) (*TemplateForm
 }
 
 // Format implements [Interface], executing the compiled template against
-// [TemplateData] while enforcing the configured maximum output byte limit.
-func (f *TemplateFormatter) Format(w io.Writer, res *Result, opts *Options) error {
+// [TemplateData] while enforcing the configured maximum output byte limit and
+// honoring ctx cancellation.
+func (f *TemplateFormatter) Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult
@@ -71,11 +77,17 @@ func (f *TemplateFormatter) Format(w io.Writer, res *Result, opts *Options) erro
 	lw := &limitedWriter{
 		w:         w,
 		remaining: f.maxOutputBytes,
+		done:      ctx.Done(),
+		ctxErr:    ctx.Err,
 	}
 
 	if err := f.tmpl.Execute(lw, data); err != nil {
 		if lw.exceeded {
 			return fmt.Errorf("%w: limit %d bytes", ErrOutputLimitExceeded, f.maxOutputBytes)
+		}
+
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 
 		return err
@@ -199,9 +211,17 @@ type limitedWriter struct {
 	w         io.Writer
 	remaining int64
 	exceeded  bool
+	done      <-chan struct{}
+	ctxErr    func() error
 }
 
 func (l *limitedWriter) Write(p []byte) (int, error) {
+
+	select {
+	case <-l.done:
+		return 0, l.ctxErr()
+	default:
+	}
 
 	if int64(len(p)) > l.remaining {
 		l.exceeded = true

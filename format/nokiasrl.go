@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -23,7 +24,11 @@ func nokiaSRLSpec() VendorSpec {
 	}
 }
 
-func formatNokiaSRL(w io.Writer, res *Result, opts *Options) error {
+func formatNokiaSRL(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult

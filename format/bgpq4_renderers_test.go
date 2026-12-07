@@ -2,6 +2,7 @@ package format_test
 
 import (
 	"bytes"
+	"context"
 	"net/netip"
 	"testing"
 
@@ -231,7 +232,7 @@ func TestBgpq4Renderers(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			if err := spec.Formatter.Format(&buf, tc.res, tc.opts); err != nil {
+			if err := spec.Formatter.Format(context.Background(), &buf, tc.res, tc.opts); err != nil {
 				t.Fatalf("Format(%s) error: %v", tc.vendor, err)
 			}
 

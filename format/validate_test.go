@@ -2,6 +2,7 @@ package format_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -113,7 +114,7 @@ func TestRenderersRejectUnsafeNameAndMatch(t *testing.T) {
 					opts.CustomFormat = "%n/%l\n"
 
 					var out bytes.Buffer
-					err := spec.Formatter.Format(&out, res, &opts)
+					err := spec.Formatter.Format(context.Background(), &out, res, &opts)
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("Format error = %v, want %v", err, tc.wantErr)
 					}
@@ -152,7 +153,7 @@ func TestTemplateFormatterRejectsUnsafeNameAndMatch(t *testing.T) {
 			t.Parallel()
 
 			var out bytes.Buffer
-			if err := tf.Format(&out, res, &tc.opts); !errors.Is(err, tc.wantErr) {
+			if err := tf.Format(context.Background(), &out, res, &tc.opts); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Format error = %v, want %v", err, tc.wantErr)
 			}
 		})

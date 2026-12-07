@@ -1,6 +1,7 @@
 package format
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,7 +37,11 @@ func jsonSpec() VendorSpec {
 	}
 }
 
-func formatJSON(w io.Writer, res *Result, opts *Options) error {
+func formatJSON(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if res == nil {
 		return ErrNilResult

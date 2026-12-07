@@ -1,6 +1,9 @@
 package format
 
-import "io"
+import (
+	"context"
+	"io"
+)
 
 // Interface renders an expanded BGP policy [Result] into a vendor-specific
 // configuration or data syntax.
@@ -9,5 +12,5 @@ import "io"
 // multiple goroutines.
 type Interface interface {
 	// Format writes the rendered policy output for res and opts to w.
-	Format(w io.Writer, res *Result, opts *Options) error
+	Format(ctx context.Context, w io.Writer, res *Result, opts *Options) error
 }

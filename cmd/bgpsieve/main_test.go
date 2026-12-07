@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,10 @@ import (
 )
 
 func emptyEnv(string) string { return "" }
+
+func runWithExitCode(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	return exitCodeFromError(run(ctx, args, getenv, stdout, stderr), stderr)
+}
 
 func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 
@@ -44,7 +49,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 			return ""
 		}
 
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(), "-AJEl", "eltel/specifics",
 			"-M", `community blackhole;\n    protocol bgp`,
 			"--strip-bogons",
@@ -69,7 +74,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(), "-S", "RIPE", "-J3dd", "-f0", "-l", "RS", "AS-ELTEL",
 		}, emptyEnv, &stdout, &stderr)
 
@@ -90,7 +95,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"bgpsieve", "--help"}, emptyEnv, &out, &errBuf); code != 0 {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "--help"}, emptyEnv, &out, &errBuf); code != 0 {
 			t.Fatalf("--help code = %d", code)
 		}
 
@@ -99,7 +104,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		}
 
 		out.Reset()
-		if code := run(context.Background(), []string{"bgpsieve", "--version"}, emptyEnv, &out, &errBuf); code != 0 {
+		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "--version"}, emptyEnv, &out, &errBuf); code != 0 {
 			t.Fatalf("--version code = %d", code)
 		}
 
@@ -117,7 +122,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		}
 
 		var out, errBuf bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "--template-dir", dir, "--vendor", "template:mini", "-l", "DEMO", "192.0.2.0/24",
 		}, emptyEnv, &out, &errBuf)
 
@@ -140,7 +145,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		srv.SetFixture("RADB", "!gas100", "203.0.113.0/24")
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(), "-S", "RADB", "RIPE::AS-SHARED",
 		}, emptyEnv, &stdout, &stderr)
 
@@ -158,7 +163,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(), "-Jf", "100", "-a", "200", "AS100", "AS200",
 		}, emptyEnv, &stdout, &stderr)
 
@@ -172,7 +177,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 
 		stdout.Reset()
 		stderr.Reset()
-		code = run(context.Background(), []string{
+		code = runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(), "-a", "200", "-Jf", "100", "AS100", "AS200",
 		}, emptyEnv, &stdout, &stderr)
 
@@ -189,7 +194,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 		t.Parallel()
 
 		var stderr bytes.Buffer
-		code := run(context.Background(), []string{"bgpsieve", "192.0.2.0/24"}, emptyEnv, epipeWriter{}, &stderr)
+		code := runWithExitCode(context.Background(), []string{"bgpsieve", "192.0.2.0/24"}, emptyEnv, epipeWriter{}, &stderr)
 		if code != 0 || stderr.Len() != 0 {
 			t.Fatalf("EPIPE exit code=%d stderr=%q, want 0 and empty", code, stderr.String())
 		}
@@ -223,7 +228,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 
 		for _, inv := range badInvocations {
 			var out, errBuf bytes.Buffer
-			if code := run(context.Background(), inv, emptyEnv, &out, &errBuf); code != 1 || errBuf.Len() == 0 {
+			if code := runWithExitCode(context.Background(), inv, emptyEnv, &out, &errBuf); code != 1 || errBuf.Len() == 0 {
 				t.Errorf("args %v: code=%d stderr=%q, want 1 and error message", inv, code, errBuf.String())
 			}
 		}

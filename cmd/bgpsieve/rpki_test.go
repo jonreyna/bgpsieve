@@ -61,7 +61,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 
 		for _, prog := range []string{"bgpsieve", "bgpq4"} {
 			var out, errBuf bytes.Buffer
-			code := run(context.Background(), []string{
+			code := runWithExitCode(context.Background(), []string{
 				prog, "-h", srv.Addr(), "-d",
 				"--rpki-vrps", vrpPath, "--rpki-drop-invalid",
 				"AS-CUST",
@@ -107,7 +107,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 		}`)
 
 		var out, errBuf bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(),
 			"--rpki-vrps", httpSrv.URL,
 			"--rpki-slurm", slurmPath,
@@ -132,7 +132,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 		stalePath := writeTempRPKIFile(t, "stale.json", staleJSON)
 
 		var out, errBuf bytes.Buffer
-		code := run(context.Background(), []string{
+		code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", srv.Addr(),
 			"--rpki-vrps", stalePath, "--rpki-max-age", "24h", "--rpki-drop-invalid",
 			"AS-CUST",
@@ -143,7 +143,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 
 		out.Reset()
 		errBuf.Reset()
-		code = run(context.Background(), []string{
+		code = runWithExitCode(context.Background(), []string{
 			"bgpq4", "-h", srv.Addr(),
 			"--rpki-vrps", stalePath, "--rpki-max-age", "24h", "--rpki-drop-invalid",
 			"AS-CUST",
@@ -160,7 +160,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 
 		// Static prefix 198.51.100.0/24 has unknown origin.
 		var outKeep, errKeep bytes.Buffer
-		if code := run(context.Background(), []string{
+		if code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "--rpki-vrps", vrpPath, "--rpki-drop-invalid", "--unknown-origin", "keep",
 			"198.51.100.0/24",
 		}, emptyEnv, &outKeep, &errKeep); code != exitCodeOK {
@@ -172,7 +172,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 		}
 
 		var outDrop, errDrop bytes.Buffer
-		if code := run(context.Background(), []string{
+		if code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "--rpki-vrps", vrpPath, "--rpki-drop-invalid", "--unknown-origin", "drop",
 			"198.51.100.0/24",
 		}, emptyEnv, &outDrop, &errDrop); code != exitCodeOK {
@@ -225,7 +225,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 		rpkiAwareSrv.SetFixture("", "!gas200")
 
 		var outClientPruned, errClient bytes.Buffer
-		if code := run(context.Background(), []string{
+		if code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", plainSrv.Addr(),
 			"--rpki-irr-source", "--rpki-drop-invalid",
 			"AS-EDGE",
@@ -234,7 +234,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 		}
 
 		var outServerPruned, errServer bytes.Buffer
-		if code := run(context.Background(), []string{
+		if code := runWithExitCode(context.Background(), []string{
 			"bgpsieve", "-h", rpkiAwareSrv.Addr(),
 			"AS-EDGE",
 		}, emptyEnv, &outServerPruned, &errServer); code != exitCodeOK {
@@ -276,7 +276,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 				t.Parallel()
 
 				var out, errBuf bytes.Buffer
-				if code := run(context.Background(), tc.args, emptyEnv, &out, &errBuf); code != exitCodeError {
+				if code := runWithExitCode(context.Background(), tc.args, emptyEnv, &out, &errBuf); code != exitCodeError {
 					t.Fatalf("args=%v: code=%d stderr=%q, want %d", tc.args, code, errBuf.String(), exitCodeError)
 				}
 			})
@@ -414,7 +414,7 @@ func TestCLIRPKIVRPURLLoading(t *testing.T) {
 
 			args := append([]string{"bgpsieve", "-h", srv.Addr(), "--rpki-vrps", httpSrv.URL, "--rpki-drop-invalid"}, tc.extraArgs...)
 			var out, errBuf bytes.Buffer
-			code := run(context.Background(), append(args, "AS-CUST"), emptyEnv, &out, &errBuf)
+			code := runWithExitCode(context.Background(), append(args, "AS-CUST"), emptyEnv, &out, &errBuf)
 			if code != tc.wantCode {
 				t.Fatalf("code = %d, want %d; stderr=%q", code, tc.wantCode, errBuf.String())
 			}
