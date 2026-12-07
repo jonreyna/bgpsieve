@@ -195,7 +195,7 @@ func TestUIHandlerOptionalMount(t *testing.T) {
 	h := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:        cfg,
 		Version:       "test",
-		BackendStatus: httpapi.NewBackendStatusTracker([]string{"mock"}),
+		BackendStatus: httpapi.NewBackendStatus([]string{"mock"}),
 		UIHandler:     uiMux,
 	})
 

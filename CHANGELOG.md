@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bgpsieved` caps the prefixes one request emits, and the prefixes a batch's items emit together, at `limits.max_prefixes` (`BGPSIEVE_MAX_PREFIXES`, default 500000). A request's `max_prefixes` can lower the cap but not raise it; going past it is a `422 limit_exceeded`.
 - Native mode, the library's zero-value `Compat`, and the HTTP API keep 32-bit ASNs instead of folding them into AS23456, as `bgpq4` does. `-3` and the API's `asn32` now matter only in `bgpq3` mode, and the web UI drops its 32-bit ASN checkbox.
 - `rpki.LoadFile` and `rpki.LoadSLURMFile` take a `context.Context`.
+- `format.Interface.Format` takes a `context.Context` as its first parameter.
+- Renamed package `expander` to `expand`, `format.CustomFormatter` to `format.Custom`, `format.TemplateFormatter` to `format.Template` (with `format.NewTemplate`), `bgpsieve.ValidationError` to `bgpsieve.ErrorValidation`, `irrd.ProtocolError` to `irrd.ErrorProtocol`, `radix.NewIPv4Tree`/`NewIPv6Tree` to `radix.IPv4Tree`/`IPv6Tree`, and the `Middleware*` types/constructors to `*Middleware` (`ExpanderMiddleware`, `GeneratorMiddleware`, `RendererMiddleware`, `TransformerMiddleware`, `irrd.QuerierMiddleware`).
+- `bgpsieve.NewExpander`, `NewGenerator`, `NewRenderer`, and `DefaultTransformer` return concrete `*Func` types instead of interfaces.
+- Sentinel error messages now match their variable names word for word without package prefixes.
 
 ### Removed
 - The optional Google Cloud Storage second-level cache in `bgpsieved` (`cache.gcs_bucket`, `BGPSIEVE_CACHE_GCS_BUCKET`) and the Cloud Run deploy workflow. The in-memory cache is the only cache. A config file that still sets `cache.gcs_bucket` fails to load, since unknown keys are rejected, so remove the key before upgrading.

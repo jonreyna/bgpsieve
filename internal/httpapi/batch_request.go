@@ -16,7 +16,7 @@ import (
 	kithttp "github.com/go-kit/kit/transport/http"
 
 	"github.com/jonreyna/bgpsieve"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/rpki"
 )
@@ -91,27 +91,27 @@ func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 		limited := io.LimitReader(r.Body, maxBatchRequestBodies+1)
 		rawBody, err := io.ReadAll(limited)
 		if err != nil {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "failed to read request body"}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "failed to read request body"}
 		}
 
 		if len(rawBody) > maxBatchRequestBodies {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "request body exceeds 2 MiB limit"}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "request body exceeds 2 MiB limit"}
 		}
 
 		var dto BatchRequest
 		dec := json.NewDecoder(bytes.NewReader(rawBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&dto); err != nil {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: fmt.Sprintf("invalid JSON: %v", err)}
 		}
 
 		var trailing any
 		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-			return nil, &bgpsieve.ValidationError{Field: "body", Reason: "unexpected trailing data after JSON payload"}
+			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "unexpected trailing data after JSON payload"}
 		}
 
 		if len(dto.Requests) == 0 {
-			return nil, &bgpsieve.ValidationError{Field: "requests", Reason: "at least one request is required"}
+			return nil, &bgpsieve.ErrorValidation{Field: "requests", Reason: "at least one request is required"}
 		}
 
 		isAdmin := isAdminAuthorized(r, deps.Config.Security.AdminToken)
@@ -318,7 +318,7 @@ func executeBatchItem(
 		}
 	}
 
-	buf := newSharedLimitedBuffer(maxJSONRenderBytes, &budget.renderBytes)
+	buf := newBufferLimitedShared(maxJSONRenderBytes, &budget.renderBytes)
 	vendor := resolvedVendor(&item.request.request)
 	if err := rend.Render(itemCtx, buf, res, vendor, item.request.request.FormatOptions()); err != nil {
 		budget.returnPrefixes(prefixes)
@@ -363,7 +363,7 @@ func encodeBatchResponse(ctx context.Context, w http.ResponseWriter, response an
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	bw := bufio.NewWriterSize(newWriterLimited(w, maxJSONResponseBytes), 32*1024)
+	bw := bufio.NewWriterSize(newWriteLimit(w, maxJSONResponseBytes), 32*1024)
 	if err := writeBatchJSON(bw, resp.results); err != nil {
 		abortResponse(ctx, fmt.Errorf("batch JSON body after headers were sent: %w", err))
 	}
@@ -444,9 +444,9 @@ func toBatchProblem(err error) *BatchProblem {
 	problemType := "upstream_error"
 	detail := "upstream IRRd request failed"
 
-	var valErr *bgpsieve.ValidationError
+	var valErr *bgpsieve.ErrorValidation
 	switch {
-	case errors.As(err, &valErr) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
+	case errors.As(err, &valErr) || errors.Is(err, expand.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		status = http.StatusBadRequest
 		problemType = "validation_error"
 		detail = err.Error()

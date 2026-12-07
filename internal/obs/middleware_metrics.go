@@ -10,10 +10,10 @@ import (
 	"github.com/jonreyna/bgpsieve/irrd"
 )
 
-// MiddlewareExpanderMetrics records domain-specific prefix and ASN distribution
+// ExpanderMiddlewareMetrics records domain-specific prefix and ASN distribution
 // histograms for completed IRR expansions. RED metrics are owned by the HTTP
 // endpoint layer so counters never overlap.
-func MiddlewareExpanderMetrics(m *ServiceMetrics) bgpsieve.MiddlewareExpander {
+func ExpanderMiddlewareMetrics(m *ServiceMetrics) bgpsieve.ExpanderMiddleware {
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
 		if m == nil {
@@ -54,9 +54,9 @@ func observeExpanderMetrics(m *ServiceMetrics, req *bgpsieve.ExpandRequest, raw 
 	}
 }
 
-// MiddlewareQuerierMetrics records upstream IRRd command counts, reply-code
+// QuerierMiddlewareMetrics records upstream IRRd command counts, reply-code
 // breakdowns, and batch latency histograms on [IRRdMetrics].
-func MiddlewareQuerierMetrics(m *IRRdMetrics) irrd.MiddlewareQuerier {
+func QuerierMiddlewareMetrics(m *IRRdMetrics) irrd.QuerierMiddleware {
 
 	return func(next irrd.Querier) irrd.Querier {
 		if m == nil {

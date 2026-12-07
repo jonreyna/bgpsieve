@@ -83,11 +83,11 @@ func newOutputTestConfig() *config.Config {
 // newPrefixExpander returns an expander that gives each object the number of
 // distinct /24s its name maps to in counts. Objects named in missing come back
 // empty and listed in MissingObjects, the way IRRd reports a deleted AS-SET.
-func newPrefixExpander(counts map[string]int, missing ...string) bgpsieve.Expander {
+func newPrefixExpander(counts map[string]int, missing ...string) bgpsieve.ExpanderFunc {
 
 	return bgpsieve.ExpanderFunc(func(_ context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
 
-		raw := &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), ASNs: asn.NewSet()}
+		raw := &bgpsieve.RawResult{V4: radix.IPv4Tree(), ASNs: asn.NewSet()}
 		for _, obj := range req.Objects {
 			if slices.Contains(missing, obj) {
 				raw.MissingObjects = append(raw.MissingObjects, obj)
@@ -378,7 +378,7 @@ func newTransformedResult(t *testing.T, aggregate bool, prefixes ...string) *bgp
 
 	t.Helper()
 
-	raw := &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), V6: radix.NewIPv6Tree(), ASNs: asn.NewSet()}
+	raw := &bgpsieve.RawResult{V4: radix.IPv4Tree(), V6: radix.IPv6Tree(), ASNs: asn.NewSet()}
 	for _, s := range prefixes {
 		p := netip.MustParsePrefix(s)
 		if p.Addr().Is4() {

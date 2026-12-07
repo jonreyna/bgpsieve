@@ -8,7 +8,7 @@ import (
 	"syscall"
 
 	"github.com/jonreyna/bgpsieve"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/radix"
@@ -76,7 +76,7 @@ func exitCodeForRPKILoad(compat bgpsieve.Compat, err error) int {
 func isCapExceededError(err error) bool {
 
 	return errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
-		errors.Is(err, expander.ErrTooManyASNs) ||
+		errors.Is(err, expand.ErrTooManyASNs) ||
 		errors.Is(err, radix.ErrRangeTooLarge) ||
 		errors.Is(err, irrd.ErrPayloadTooLarge) ||
 		errors.Is(err, format.ErrOutputLimitExceeded) ||

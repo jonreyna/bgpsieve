@@ -49,7 +49,7 @@ func formatHuawei(ctx context.Context, w io.Writer, res *Result, opts *Options) 
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -71,7 +71,7 @@ func formatHuawei(ctx context.Context, w io.Writer, res *Result, opts *Options) 
 	return ew.flush()
 }
 
-func writeHuaweiPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeHuaweiPrefixList(ew *writeState, res *Result, o *Options) {
 
 	afProto := "ip"
 	emptyPrefix := "0.0.0.0/0"
@@ -100,7 +100,7 @@ func writeHuaweiPrefixList(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeHuaweiPrefixEntry(ew *errWriter, afProto, name string, e radix.Entry) {
+func writeHuaweiPrefixEntry(ew *writeState, afProto, name string, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("ip %s-prefix %s permit %s %d\n", afProto, name, e.Prefix.Addr(), e.Prefix.Bits())
@@ -117,7 +117,7 @@ func writeHuaweiPrefixEntry(ew *errWriter, afProto, name string, e radix.Entry) 
 		afProto, name, e.Prefix.Addr(), e.Prefix.Bits(), e.AggregateHi)
 }
 
-func writeHuaweiASPath(ew *errWriter, res *Result, o *Options) {
+func writeHuaweiASPath(ew *writeState, res *Result, o *Options) {
 
 	if !o.NoDelete {
 		ew.printf("undo ip as-path-filter %s\n", o.Name)
@@ -155,7 +155,7 @@ func writeHuaweiASPath(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeHuaweiOASPath(ew *errWriter, res *Result, o *Options) {
+func writeHuaweiOASPath(ew *writeState, res *Result, o *Options) {
 
 	if !o.NoDelete {
 		ew.printf("undo ip as-path-filter %s\n", o.Name)
@@ -189,7 +189,7 @@ func writeHuaweiOASPath(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeHuaweiASPathToken(ew *errWriter, linePrefix string, a uint64, nc *int, width int) {
+func writeHuaweiASPathToken(ew *writeState, linePrefix string, a uint64, nc *int, width int) {
 
 	if *nc == 0 {
 		ew.writeString(linePrefix)

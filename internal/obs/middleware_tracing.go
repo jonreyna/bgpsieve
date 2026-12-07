@@ -14,9 +14,9 @@ import (
 	"github.com/jonreyna/bgpsieve/irrd"
 )
 
-// MiddlewareExpanderTrace wraps a [bgpsieve.Expander] with an OpenTelemetry
+// ExpanderMiddlewareTrace wraps a [bgpsieve.Expander] with an OpenTelemetry
 // span and structured domain span events ("trace logs").
-func MiddlewareExpanderTrace(tracer trace.Tracer) bgpsieve.MiddlewareExpander {
+func ExpanderMiddlewareTrace(tracer trace.Tracer) bgpsieve.ExpanderMiddleware {
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
 		if tracer == nil {
@@ -73,34 +73,34 @@ func recordExpandEvents(span trace.Span, raw *bgpsieve.RawResult) {
 
 	v4, v6, asns := rawCounts(raw)
 	if raw.IRRdQueries == 0 {
-		span.AddEvent("expander.static_only_no_dial")
+		span.AddEvent("expand.static_only_no_dial")
 	}
 
 	if raw.SourcePins > 0 {
-		span.AddEvent("expander.source_pinned", trace.WithAttributes(
+		span.AddEvent("expand.source_pinned", trace.WithAttributes(
 			attribute.Int("bgpsieve.source_pins", raw.SourcePins),
 		))
 	}
 
 	if raw.BFSWaves > 0 {
-		span.AddEvent("expander.bfs.completed", trace.WithAttributes(
+		span.AddEvent("expand.bfs.completed", trace.WithAttributes(
 			attribute.Int("bgpsieve.bfs_waves", raw.BFSWaves),
 		))
 	}
 
 	if raw.StoplistSkipped > 0 {
-		span.AddEvent("expander.stoplist.skipped", trace.WithAttributes(
+		span.AddEvent("expand.stoplist.skipped", trace.WithAttributes(
 			attribute.Int("bgpsieve.count", raw.StoplistSkipped),
 		))
 	}
 
 	if raw.PrunedASNs > 0 {
-		span.AddEvent("expander.asn_validation.pruned", trace.WithAttributes(
+		span.AddEvent("expand.asn_validation.pruned", trace.WithAttributes(
 			attribute.Int("bgpsieve.removed_count", raw.PrunedASNs),
 		))
 	}
 
-	span.AddEvent("expander.completed", trace.WithAttributes(
+	span.AddEvent("expand.completed", trace.WithAttributes(
 		attribute.Int("bgpsieve.ipv4_prefixes", v4),
 		attribute.Int("bgpsieve.ipv6_prefixes", v6),
 		attribute.Int("bgpsieve.asns", asns),
@@ -108,9 +108,9 @@ func recordExpandEvents(span trace.Span, raw *bgpsieve.RawResult) {
 	))
 }
 
-// MiddlewareTransformerTrace wraps a [bgpsieve.Transformer] with an OpenTelemetry
+// TransformerMiddlewareTrace wraps a [bgpsieve.Transformer] with an OpenTelemetry
 // span and compression/limit span events.
-func MiddlewareTransformerTrace(tracer trace.Tracer) bgpsieve.MiddlewareTransformer {
+func TransformerMiddlewareTrace(tracer trace.Tracer) bgpsieve.TransformerMiddleware {
 
 	return func(next bgpsieve.Transformer) bgpsieve.Transformer {
 		if tracer == nil {
@@ -192,9 +192,9 @@ func recordTransformEvents(span trace.Span, o *bgpsieve.TransformOptions, res *b
 	}
 }
 
-// MiddlewareRendererTrace wraps a [bgpsieve.Renderer] with an OpenTelemetry
+// RendererMiddlewareTrace wraps a [bgpsieve.Renderer] with an OpenTelemetry
 // span recording vendor attributes and bytes streamed.
-func MiddlewareRendererTrace(tracer trace.Tracer) bgpsieve.MiddlewareRenderer {
+func RendererMiddlewareTrace(tracer trace.Tracer) bgpsieve.RendererMiddleware {
 
 	return func(next bgpsieve.Renderer) bgpsieve.Renderer {
 		if tracer == nil {
@@ -223,7 +223,7 @@ func MiddlewareRendererTrace(tracer trace.Tracer) bgpsieve.MiddlewareRenderer {
 
 			defer span.End()
 
-			cw := &countingWriter{w: w}
+			cw := &writeCount{w: w}
 			var target io.Writer
 			if w != nil {
 				target = cw
@@ -250,9 +250,9 @@ func MiddlewareRendererTrace(tracer trace.Tracer) bgpsieve.MiddlewareRenderer {
 	}
 }
 
-// MiddlewareQuerierTrace wraps an [irrd.Querier] with an OpenTelemetry client
+// QuerierMiddlewareTrace wraps an [irrd.Querier] with an OpenTelemetry client
 // span and wire-reply anomaly/completion events.
-func MiddlewareQuerierTrace(tracer trace.Tracer) irrd.MiddlewareQuerier {
+func QuerierMiddlewareTrace(tracer trace.Tracer) irrd.QuerierMiddleware {
 
 	return func(next irrd.Querier) irrd.Querier {
 		if tracer == nil {

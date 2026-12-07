@@ -53,7 +53,7 @@ type cacheCallInfo struct {
 	revision string
 }
 
-// WithCacheBypass marks ctx so [MiddlewareExpanderCache] bypasses fresh cache
+// WithCacheBypass marks ctx so [ExpanderMiddlewareCache] bypasses fresh cache
 // lookups (honoring Cache-Control: no-cache) while still populating cache on success.
 func WithCacheBypass(ctx context.Context, bypass bool) context.Context {
 	return context.WithValue(ctx, cacheBypassKeyType{}, bypass)

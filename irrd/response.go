@@ -14,7 +14,7 @@ type Response struct {
 }
 
 // Err returns a typed error for non-'A' responses ([ErrNoData] for 'C',
-// [ErrKeyNotFound] for 'D', or *[ProtocolError] for 'E'/'F'), and nil for 'A'.
+// [ErrKeyNotFound] for 'D', or *[ErrorProtocol] for 'E'/'F'), and nil for 'A'.
 func (r Response) Err(cmd string) error {
 
 	switch r.Code {
@@ -28,7 +28,7 @@ func (r Response) Err(cmd string) error {
 		return ErrKeyNotFound
 
 	case 'E', 'F':
-		return &ProtocolError{
+		return &ErrorProtocol{
 			Code:    r.Code,
 			Command: cmd,
 			Message: r.Message,

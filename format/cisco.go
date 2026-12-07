@@ -55,7 +55,7 @@ func formatCisco(ctx context.Context, w io.Writer, res *Result, opts *Options) e
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -84,7 +84,7 @@ func formatCisco(ctx context.Context, w io.Writer, res *Result, opts *Options) e
 	return ew.flush()
 }
 
-func writeCiscoPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeCiscoPrefixList(ew *writeState, res *Result, o *Options) {
 
 	afProto := "ip"
 	emptyPrefix := "0.0.0.0/0"
@@ -130,7 +130,7 @@ func writeCiscoPrefixList(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeCiscoPrefixEntry(ew *errWriter, afProto, name, seqStr string, e radix.Entry) {
+func writeCiscoPrefixEntry(ew *writeState, afProto, name, seqStr string, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("%s prefix-list %s%s permit %s\n", afProto, name, seqStr, e.Prefix)
@@ -147,7 +147,7 @@ func writeCiscoPrefixEntry(ew *errWriter, afProto, name, seqStr string, e radix.
 		afProto, name, seqStr, e.Prefix, e.AggregateHi)
 }
 
-func writeCiscoEACL(ew *errWriter, res *Result, o *Options) {
+func writeCiscoEACL(ew *writeState, res *Result, o *Options) {
 
 	if !o.NoDelete {
 		ew.printf("no ip access-list extended %s\n", o.Name)
@@ -167,7 +167,7 @@ func writeCiscoEACL(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeCiscoEACLEntry(ew *errWriter, e radix.Entry) {
+func writeCiscoEACLEntry(ew *writeState, e radix.Entry) {
 
 	if !e.IsAggregate {
 		// Uses radix.PrefixMask so /0 -> 0.0.0.0 and /32 -> 255.255.255.255
@@ -224,7 +224,7 @@ func uint32ToIPv4(v uint32) netip.Addr {
 	return netip.AddrFrom4(b)
 }
 
-func writeCiscoASPath(ew *errWriter, res *Result, o *Options) {
+func writeCiscoASPath(ew *writeState, res *Result, o *Options) {
 
 	if !o.NoDelete {
 		ew.printf("no ip as-path access-list %s\n", o.Name)
@@ -282,7 +282,7 @@ func ciscoAnyOriginLinePrefix(o *Options) string {
 	return fmt.Sprintf("ip as-path access-list %s permit ^(%s_)*(", o.Name, digits)
 }
 
-func writeCiscoOASPath(ew *errWriter, res *Result, o *Options) {
+func writeCiscoOASPath(ew *writeState, res *Result, o *Options) {
 
 	if !o.NoDelete {
 		ew.printf("no ip as-path access-list %s\n", o.Name)
@@ -317,7 +317,7 @@ func writeCiscoOASPath(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeCiscoASPathToken(ew *errWriter, linePrefix, token string, nc *int, width int) {
+func writeCiscoASPathToken(ew *writeState, linePrefix, token string, nc *int, width int) {
 
 	if *nc == 0 {
 		ew.writeString(linePrefix)

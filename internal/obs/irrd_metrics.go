@@ -24,9 +24,9 @@ type IRRdMetrics struct {
 	CircuitBreakerState metrics.Gauge
 }
 
-// NewPrometheusIRRdMetrics registers IRRd Prometheus collectors onto reg
+// IRRdMetricsPrometheus registers IRRd Prometheus collectors onto reg
 // (an isolated custom registry).
-func NewPrometheusIRRdMetrics(reg stdprometheus.Registerer) *IRRdMetrics {
+func IRRdMetricsPrometheus(reg stdprometheus.Registerer) *IRRdMetrics {
 
 	queriesTotal := stdprometheus.NewCounterVec(stdprometheus.CounterOpts{
 		Namespace: "bgpsieve",
@@ -77,8 +77,8 @@ func NewPrometheusIRRdMetrics(reg stdprometheus.Registerer) *IRRdMetrics {
 	}
 }
 
-// NewDiscardIRRdMetrics returns a no-op [*IRRdMetrics] for tests.
-func NewDiscardIRRdMetrics() *IRRdMetrics {
+// IRRdMetricsDiscard returns a no-op [*IRRdMetrics] for tests.
+func IRRdMetricsDiscard() *IRRdMetrics {
 
 	return &IRRdMetrics{
 		QueriesTotal:        discard.NewCounter(),

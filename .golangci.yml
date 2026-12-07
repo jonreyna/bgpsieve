@@ -232,7 +232,7 @@ linters:
           - prealloc
           - sloglint
       # Allow white-box tests where internal tree/bitset invariants are checked directly.
-      - path: (radix|asn|irrd|format|expander)/.*_test\.go
+      - path: (radix|asn|irrd|format|expand)/.*_test\.go
         linters:
           - testpackage
       # Allow radix.Aggregate's inherently branchy 5-case merge logic slightly higher complexity.

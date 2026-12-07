@@ -48,7 +48,7 @@ func formatOpenBGPD(ctx context.Context, w io.Writer, res *Result, opts *Options
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -76,7 +76,7 @@ func formatOpenBGPD(ctx context.Context, w io.Writer, res *Result, opts *Options
 	return ew.flush()
 }
 
-func writeOpenBGPDPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeOpenBGPDPrefixList(ew *writeState, res *Result, o *Options) {
 
 	tree := res.primaryTree(o.IPv6)
 	empty := isTreeEmpty(tree)
@@ -112,7 +112,7 @@ func writeOpenBGPDPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.printf("deny from AS %d\n", o.ASNumber)
 }
 
-func writeOpenBGPDPrefixSet(ew *errWriter, res *Result, o *Options) {
+func writeOpenBGPDPrefixSet(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("prefix-set %s {", o.Name)
 	tree := res.primaryTree(o.IPv6)
@@ -125,7 +125,7 @@ func writeOpenBGPDPrefixSet(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\n}\n")
 }
 
-func writeOpenBGPDPrefixEntry(ew *errWriter, e radix.Entry) {
+func writeOpenBGPDPrefixEntry(ew *writeState, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("\n\t%s", e.Prefix)
@@ -141,7 +141,7 @@ func writeOpenBGPDPrefixEntry(ew *errWriter, e radix.Entry) {
 	ew.printf("\n\t%s prefixlen %d - %d", e.Prefix, low, e.AggregateHi)
 }
 
-func writeOpenBGPDASPath(ew *errWriter, res *Result, o *Options, dir string) {
+func writeOpenBGPDASPath(ew *writeState, res *Result, o *Options, dir string) {
 
 	lines := 0
 	if res.ASNs != nil {
@@ -156,7 +156,7 @@ func writeOpenBGPDASPath(ew *errWriter, res *Result, o *Options, dir string) {
 	}
 }
 
-func writeOpenBGPDASSet(ew *errWriter, res *Result, o *Options) {
+func writeOpenBGPDASSet(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("as-set %s {", o.Name)
 

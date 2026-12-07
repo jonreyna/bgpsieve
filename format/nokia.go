@@ -51,7 +51,7 @@ func formatNokia(ctx context.Context, w io.Writer, res *Result, opts *Options) e
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -76,7 +76,7 @@ func formatNokia(ctx context.Context, w io.Writer, res *Result, opts *Options) e
 	return ew.flush()
 }
 
-func writeNokiaPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeNokiaPrefixList(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("configure router policy-options\nbegin\n")
 	if !o.NoDelete {
@@ -94,7 +94,7 @@ func writeNokiaPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("exit\ncommit\n")
 }
 
-func writeNokiaPrefixEntry(ew *errWriter, e radix.Entry) {
+func writeNokiaPrefixEntry(ew *writeState, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("    prefix %s exact\n", e.Prefix)
@@ -105,7 +105,7 @@ func writeNokiaPrefixEntry(ew *errWriter, e radix.Entry) {
 	ew.printf("    prefix %s prefix-length-range %d-%d\n", e.Prefix, low, e.AggregateHi)
 }
 
-func writeNokiaIPPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeNokiaIPPrefixList(ew *writeState, res *Result, o *Options) {
 
 	afProto := "ip"
 	if o.IPv6 {
@@ -130,7 +130,7 @@ func writeNokiaIPPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("exit\n")
 }
 
-func writeNokiaASPath(ew *errWriter, res *Result, o *Options) {
+func writeNokiaASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("configure router policy-options\nbegin\n")
 	if !o.NoDelete {
@@ -167,7 +167,7 @@ func writeNokiaASPath(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("exit\ncommit\n")
 }
 
-func writeNokiaOASPath(ew *errWriter, res *Result, o *Options) {
+func writeNokiaOASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("configure router policy-options\nbegin\n")
 	if !o.NoDelete {
@@ -201,7 +201,7 @@ func writeNokiaOASPath(ew *errWriter, res *Result, o *Options) {
 	}
 }
 
-func writeNokiaASPathToken(ew *errWriter, exprPrefix string, a uint64, nc, lineNo *int, width int) {
+func writeNokiaASPathToken(ew *writeState, exprPrefix string, a uint64, nc, lineNo *int, width int) {
 
 	if *nc == 0 {
 		ew.printf("  entry %d expression \"%s%d", *lineNo, exprPrefix, a)

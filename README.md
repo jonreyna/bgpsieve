@@ -49,7 +49,7 @@ flowchart LR
 
     subgraph Core["Core Go Library (Zero Third-Party Deps)"]
         API["bgpsieve (1-Method Interfaces: Expander, Transformer, Renderer, Generator)"]
-        EXP["expander"]
+        EXP["expand"]
         RADIX["radix (netip.Prefix Trie + Clone)"]
         ASN["asn (Paged uint64 Bitset)"]
         IRRD["irrd (1-Method Querier, Pipeline, Pool & Polite Middleware)"]
@@ -99,7 +99,7 @@ bgpsieve -6F "%n/%l;\n" AS20597
 
 ### 2. Core Go Library (`github.com/jonreyna/bgpsieve`)
 
-The root package and all core subpackages (`asn`, `radix`, `irrd`, `expander`, `rpki`, `format`) have **zero third-party dependencies**:
+The root package and all core subpackages (`asn`, `radix`, `irrd`, `expand`, `rpki`, `format`) have **zero third-party dependencies**:
 
 ```go
 package main

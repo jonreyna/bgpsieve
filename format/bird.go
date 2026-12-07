@@ -49,7 +49,7 @@ func formatBIRD(ctx context.Context, w io.Writer, res *Result, opts *Options) er
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -68,7 +68,7 @@ func formatBIRD(ctx context.Context, w io.Writer, res *Result, opts *Options) er
 	return ew.flush()
 }
 
-func writeBIRDPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeBIRDPrefixList(ew *writeState, res *Result, o *Options) {
 
 	tree := res.primaryTree(o.IPv6)
 	if isTreeEmpty(tree) {
@@ -86,7 +86,7 @@ func writeBIRDPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\n];\n")
 }
 
-func writeBIRDPrefixEntry(ew *errWriter, e radix.Entry, needsComma bool) {
+func writeBIRDPrefixEntry(ew *writeState, e radix.Entry, needsComma bool) {
 
 	comma := ""
 	if needsComma {
@@ -102,7 +102,7 @@ func writeBIRDPrefixEntry(ew *errWriter, e radix.Entry, needsComma bool) {
 	ew.printf("%s\n    %s{%d,%d}", comma, e.Prefix, low, e.AggregateHi)
 }
 
-func writeBIRDASList(ew *errWriter, res *Result, o *Options) {
+func writeBIRDASList(ew *writeState, res *Result, o *Options) {
 
 	if o.Bgpq4Format {
 		writeBIRDASListBgpq4(ew, res, o)
@@ -144,7 +144,7 @@ func writeBIRDASList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("];\n")
 }
 
-func writeBIRDASListBgpq4(ew *errWriter, res *Result, o *Options) {
+func writeBIRDASListBgpq4(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("%s = [", o.Name)
 	if res.ASNs == nil || res.ASNs.Len() == 0 {

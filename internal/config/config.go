@@ -30,23 +30,23 @@ const (
 // Config holds the complete runtime configuration for cmd/bgpsieved.
 type Config struct {
 	// Server configures HTTP listeners, CORS, trusted proxies, and server timeouts.
-	Server ServerConfig `yaml:"server"`
+	Server Server `yaml:"server"`
 	// UI configures the optional embedded Web UI and documentation endpoints.
-	UI UIConfig `yaml:"ui"`
+	UI UI `yaml:"ui"`
 	// Logging configures structured slog level and encoding format.
-	Logging LoggingConfig `yaml:"logging"`
+	Logging Logging `yaml:"logging"`
 	// IRRd configures allowlisted upstream IRRd backends, pooling, and politeness.
-	IRRd IRRdConfig `yaml:"irrd"`
+	IRRd IRRd `yaml:"irrd"`
 	// Cache configures raw-expansion caching and stale-if-error retention.
-	Cache CacheConfig `yaml:"cache"`
+	Cache Cache `yaml:"cache"`
 	// Limits configures per-IP rate limits and resource ceilings.
-	Limits LimitsConfig `yaml:"limits"`
+	Limits Limits `yaml:"limits"`
 	// Plugins configures startup-only *.tmpl vendor plugins.
-	Plugins PluginsConfig `yaml:"plugins"`
+	Plugins Plugins `yaml:"plugins"`
 	// Security configures administrative bearer-token authentication.
-	Security SecurityConfig `yaml:"security"`
+	Security Security `yaml:"security"`
 	// RPKI configures server-managed VRP loading, SLURM overrides, and periodic refresh.
-	RPKI RPKIConfig `yaml:"rpki"`
+	RPKI RPKI `yaml:"rpki"`
 	// Source records the resolved config file path or "defaults" (omitted from YAML).
 	Source string `yaml:"-"`
 }
@@ -55,9 +55,9 @@ type Config struct {
 func Default() *Config {
 
 	return &Config{
-		Server: ServerConfig{
+		Server: Server{
 			Listen: ":8080",
-			TrustedProxies: TrustedProxiesConfig{
+			TrustedProxies: TrustedProxies{
 				Header: "X-Forwarded-For",
 			},
 			ReadHeaderTimeout: 5 * time.Second,
@@ -66,14 +66,14 @@ func Default() *Config {
 			IdleTimeout:       120 * time.Second,
 			ShutdownTimeout:   15 * time.Second,
 		},
-		UI: UIConfig{
+		UI: UI{
 			Enabled: true,
 		},
-		Logging: LoggingConfig{
+		Logging: Logging{
 			Level:  "info",
 			Format: "json",
 		},
-		IRRd: IRRdConfig{
+		IRRd: IRRd{
 			DefaultBackend:  "ntt",
 			Identify:        "bgpsieve/1.0.0 (+https://github.com/jonreyna/bgpsieve)",
 			UpstreamTimeout: 30 * time.Second,
@@ -81,13 +81,13 @@ func Default() *Config {
 				"ntt":  "rr.ntt.net:43",
 				"radb": "whois.radb.net:43",
 			},
-			Pool: PoolConfig{
+			Pool: Pool{
 				MaxIdlePerKey:   4,
 				MaxTotalConns:   32,
 				DialTimeout:     5 * time.Second,
 				MaxConnLifetime: 10 * time.Minute,
 			},
-			Polite: PoliteConfig{
+			Polite: Polite{
 				Enabled:                 true,
 				RequestsPerSecond:       5.0,
 				Burst:                   10,
@@ -97,12 +97,12 @@ func Default() *Config {
 				CircuitOpenDuration:     60 * time.Second,
 			},
 		},
-		Cache: CacheConfig{
+		Cache: Cache{
 			TTL:        20 * time.Minute,
 			StaleTTL:   2 * time.Hour,
 			MaxEntries: 2048,
 		},
-		Limits: LimitsConfig{
+		Limits: Limits{
 			RateLimitRPMPerIP:        10,
 			NoCacheLimitRPMPerIP:     1,
 			MaxTrackedClientIPs:      10000,
@@ -114,7 +114,7 @@ func Default() *Config {
 			MaxIRRdPayloadBytes:      33554432,
 			MaxConcurrentRequests:    64,
 		},
-		RPKI: RPKIConfig{
+		RPKI: RPKI{
 			RefreshInterval: 15 * time.Minute,
 			MaxAge:          rpki.DefaultMaxAge,
 			MaxBytes:        rpki.DefaultMaxBytes,
@@ -649,7 +649,7 @@ func splitCSV(raw string) []string {
 	return out
 }
 
-func validateServer(s *ServerConfig) error {
+func validateServer(s *Server) error {
 
 	if strings.TrimSpace(s.Listen) == "" {
 		return errors.New("server.listen must not be empty")
@@ -713,7 +713,7 @@ func validateCORSOrigin(origin string) error {
 	return nil
 }
 
-func validateLogging(l *LoggingConfig) error {
+func validateLogging(l *Logging) error {
 
 	switch strings.ToLower(strings.TrimSpace(l.Level)) {
 	case "debug", "info", "warn", "error":
@@ -734,7 +734,7 @@ func validateLogging(l *LoggingConfig) error {
 	return nil
 }
 
-func validateIRRd(ic *IRRdConfig) error {
+func validateIRRd(ic *IRRd) error {
 
 	if len(ic.Backends) == 0 {
 		return errors.New("irrd.backends must define at least one allowlisted backend")
@@ -772,7 +772,7 @@ func validateIRRd(ic *IRRdConfig) error {
 	return validateIRRdPolite(&ic.Polite)
 }
 
-func validateIRRdPolite(p *PoliteConfig) error {
+func validateIRRdPolite(p *Polite) error {
 
 	if !p.Enabled {
 		return nil
@@ -786,7 +786,7 @@ func validateIRRdPolite(p *PoliteConfig) error {
 	return nil
 }
 
-func validateCache(cc *CacheConfig) error {
+func validateCache(cc *Cache) error {
 
 	if cc.TTL < 0 || cc.StaleTTL < 0 {
 		return errors.New("cache.ttl and cache.stale_ttl must be >= 0")
@@ -803,7 +803,7 @@ func validateCache(cc *CacheConfig) error {
 	return nil
 }
 
-func validateLimits(lc *LimitsConfig) error {
+func validateLimits(lc *Limits) error {
 
 	if lc.RateLimitRPMPerIP < 0 || lc.NoCacheLimitRPMPerIP < 0 {
 		return errors.New("limits rate limits must be >= 0")
@@ -818,7 +818,7 @@ func validateLimits(lc *LimitsConfig) error {
 	return nil
 }
 
-func validatePlugins(pc *PluginsConfig) error {
+func validatePlugins(pc *Plugins) error {
 
 	dir := strings.TrimSpace(pc.TemplateDir)
 	if dir == "" {
@@ -837,7 +837,7 @@ func validatePlugins(pc *PluginsConfig) error {
 	return nil
 }
 
-func validateSecurity(sc *SecurityConfig) error {
+func validateSecurity(sc *Security) error {
 
 	if sc.AdminToken != "" && strings.TrimSpace(sc.AdminToken) == "" {
 		return errors.New("security.admin_token must not be whitespace-only")
@@ -850,7 +850,7 @@ func validateSecurity(sc *SecurityConfig) error {
 	return nil
 }
 
-func validateRPKI(rc *RPKIConfig) error {
+func validateRPKI(rc *RPKI) error {
 
 	path := strings.TrimSpace(rc.VRPsPath)
 	rawURL := strings.TrimSpace(rc.VRPsURL)

@@ -696,7 +696,7 @@ func TestCustomFormatErrorsAndShortPatterns(t *testing.T) {
 		}
 	}
 
-	// Unsupported generation mode on CustomFormatter.
+	// Unsupported generation mode on Custom.
 	cf, _ := format.CompileCustom("%n/%l\n")
 	if err := cf.Format(context.Background(), &bytes.Buffer{}, res, &format.Options{Generation: format.GenASPath}); !errors.Is(err, format.ErrUnsupportedGeneration) {
 		t.Fatalf("expected ErrUnsupportedGeneration, got %v", err)
@@ -802,9 +802,9 @@ asrange {{ . }} ({{ asdot .First }}..{{ asplain .Last }})
 	}
 
 	// Output limit guard.
-	limited, err := format.NewTemplateFormatter("tiny", "{{ .Name }}_0123456789", 8)
+	limited, err := format.NewTemplate("tiny", "{{ .Name }}_0123456789", 8)
 	if err != nil {
-		t.Fatalf("NewTemplateFormatter failed: %v", err)
+		t.Fatalf("NewTemplate failed: %v", err)
 	}
 
 	if err := limited.Format(context.Background(), &bytes.Buffer{}, res, &format.Options{Name: "OVERFLOW"}); !errors.Is(err, format.ErrOutputLimitExceeded) {
@@ -812,11 +812,11 @@ asrange {{ . }} ({{ asdot .First }}..{{ asplain .Last }})
 	}
 
 	// Error paths for template loader.
-	if _, err := format.NewTemplateFormatter("BAD NAME!", "{{ .Name }}", 0); !errors.Is(err, format.ErrInvalidTemplate) {
+	if _, err := format.NewTemplate("BAD NAME!", "{{ .Name }}", 0); !errors.Is(err, format.ErrInvalidTemplate) {
 		t.Fatalf("expected ErrInvalidTemplate for bad name, got %v", err)
 	}
 
-	if _, err := format.NewTemplateFormatter("broken", "{{ .Unclosed", 0); !errors.Is(err, format.ErrInvalidTemplate) {
+	if _, err := format.NewTemplate("broken", "{{ .Unclosed", 0); !errors.Is(err, format.ErrInvalidTemplate) {
 		t.Fatalf("expected ErrInvalidTemplate for syntax error, got %v", err)
 	}
 
@@ -1104,22 +1104,22 @@ func TestAdditionalFormatBranches(t *testing.T) {
 		t.Fatalf("Juniper multi-line aspath failed: %v\n%s", err, buf.String())
 	}
 
-	// TemplateFormatter nil result, IPv6-only data, empty stem, missing file.
-	tf, err := format.NewTemplateFormatter("v6only", "{{ range .Entries }}{{ ip .Prefix }}\n{{ end }}", 0)
+	// Template nil result, IPv6-only data, empty stem, missing file.
+	tf, err := format.NewTemplate("v6only", "{{ range .Entries }}{{ ip .Prefix }}\n{{ end }}", 0)
 	if err != nil {
-		t.Fatalf("NewTemplateFormatter failed: %v", err)
+		t.Fatalf("NewTemplate failed: %v", err)
 	}
 
 	if err := tf.Format(context.Background(), &buf, nil, nil); !errors.Is(err, format.ErrNilResult) {
-		t.Fatalf("TemplateFormatter nil result err = %v, want ErrNilResult", err)
+		t.Fatalf("Template nil result err = %v, want ErrNilResult", err)
 	}
 
 	buf.Reset()
 	if err := tf.Format(context.Background(), &buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{IPv6: true}); err != nil || buf.String() != "2001:db8::\n" {
-		t.Fatalf("TemplateFormatter v6only = %q, err = %v", buf.String(), err)
+		t.Fatalf("Template v6only = %q, err = %v", buf.String(), err)
 	}
 
-	if _, err := format.NewTemplateFormatter("", "{{ .Name }}", 0); !errors.Is(err, format.ErrInvalidTemplate) {
+	if _, err := format.NewTemplate("", "{{ .Name }}", 0); !errors.Is(err, format.ErrInvalidTemplate) {
 		t.Fatalf("empty template stem err = %v, want ErrInvalidTemplate", err)
 	}
 

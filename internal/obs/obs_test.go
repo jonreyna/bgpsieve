@@ -74,17 +74,14 @@ func TestTraceContextHandlerAndLoggerFormats(t *testing.T) {
 		t.Fatalf("unexpected gcp_json log: %s", buf.String())
 	}
 
-	// Text format + SlogErrorHandler.
+	// Text format.
 	buf.Reset()
 	textLogger, err := obs.NewLogger(&buf, "text", lv)
 	if err != nil {
 		t.Fatalf("NewLogger text: %v", err)
 	}
 
-	eh := obs.SlogErrorHandler{Logger: textLogger}
-	eh.Handle(ctx, errors.New("decode boom"))
-	eh.Handle(ctx, nil)
-	(obs.SlogErrorHandler{}).Handle(ctx, errors.New("ignored"))
+	textLogger.ErrorContext(ctx, "decode boom")
 
 	if !strings.Contains(buf.String(), "decode boom") || !strings.Contains(buf.String(), sc.TraceID().String()) {
 		t.Fatalf("unexpected text error log: %s", buf.String())
@@ -116,13 +113,13 @@ func TestTraceContextHandlerAndLoggerFormats(t *testing.T) {
 	}
 }
 
-func TestInitTracerProviderNoopAndOTLP(t *testing.T) {
+func TestNewTracingNoopAndOTLP(t *testing.T) {
 
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 
-	tp, shutdown, err := obs.InitTracerProvider(context.Background(), nil)
+	tp, err := obs.NewTracing(context.Background(), nil)
 	if err != nil {
-		t.Fatalf("InitTracerProvider noop failed: %v", err)
+		t.Fatalf("NewTracing noop failed: %v", err)
 	}
 
 	_, span := tp.Tracer("noop").Start(context.Background(), "op")
@@ -131,7 +128,7 @@ func TestInitTracerProviderNoopAndOTLP(t *testing.T) {
 	}
 
 	span.End()
-	if sdErr := shutdown(context.Background()); sdErr != nil {
+	if sdErr := tp.Shutdown(context.Background()); sdErr != nil {
 		t.Fatalf("noop shutdown failed: %v", sdErr)
 	}
 
@@ -144,7 +141,7 @@ func TestInitTracerProviderNoopAndOTLP(t *testing.T) {
 
 	t.Cleanup(collector.Close)
 
-	tp2, shutdown2, err := obs.InitTracerProvider(context.Background(), &obs.OTelConfig{
+	tp2, err := obs.NewTracing(context.Background(), &obs.OTelConfig{
 		ServiceName:    "bgpsieved-test",
 		ServiceVersion: "test",
 		OTLPEndpoint:   collector.URL + "/v1/traces",
@@ -152,29 +149,29 @@ func TestInitTracerProviderNoopAndOTLP(t *testing.T) {
 	})
 
 	if err != nil {
-		t.Fatalf("InitTracerProvider OTLP failed: %v", err)
+		t.Fatalf("NewTracing OTLP failed: %v", err)
 	}
 
 	_, sp := tp2.Tracer("test").Start(context.Background(), "exported.span")
 	sp.End()
-	if sdErr := shutdown2(context.Background()); sdErr != nil {
+	if sdErr := tp2.Shutdown(context.Background()); sdErr != nil {
 		t.Fatalf("OTLP shutdown failed: %v", sdErr)
 	}
 
 	// Host:port OTLP endpoint form without scheme.
 	hostPort := strings.TrimPrefix(collector.URL, "http://")
-	tp3, shutdown3, err := obs.InitTracerProvider(context.Background(), &obs.OTelConfig{
+	tp3, err := obs.NewTracing(context.Background(), &obs.OTelConfig{
 		OTLPEndpoint: hostPort,
 		Insecure:     true,
 	})
 
 	if err != nil {
-		t.Fatalf("InitTracerProvider host:port failed: %v", err)
+		t.Fatalf("NewTracing host:port failed: %v", err)
 	}
 
 	_, sp3 := tp3.Tracer("test").Start(context.Background(), "exported.hostport")
 	sp3.End()
-	if sdErr := shutdown3(context.Background()); sdErr != nil {
+	if sdErr := tp3.Shutdown(context.Background()); sdErr != nil {
 		t.Fatalf("host:port shutdown failed: %v", sdErr)
 	}
 
@@ -193,12 +190,12 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 
 	tracer := tp.Tracer("bgpsieve.test")
 	reg := stdprometheus.NewRegistry()
-	svcMetrics := obs.NewPrometheusServiceMetrics(reg)
-	irrdMetrics := obs.NewPrometheusIRRdMetrics(reg)
+	svcMetrics := obs.ServiceMetricsPrometheus(reg)
+	irrdMetrics := obs.IRRdMetricsPrometheus(reg)
 
 	// Verify discard constructors work cleanly.
-	_ = obs.NewDiscardServiceMetrics()
-	_ = obs.NewDiscardIRRdMetrics()
+	_ = obs.ServiceMetricsDiscard()
+	_ = obs.IRRdMetricsDiscard()
 
 	var logBuf bytes.Buffer
 	lv := new(slog.LevelVar)
@@ -225,12 +222,12 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 	})
 
 	q := irrd.QuerierChain(
-		obs.MiddlewareQuerierTrace(tracer),
-		obs.MiddlewareQuerierMetrics(irrdMetrics),
-		obs.MiddlewareQuerierLog(logger),
-		obs.MiddlewareQuerierTrace(nil),
-		obs.MiddlewareQuerierMetrics(nil),
-		obs.MiddlewareQuerierLog(nil),
+		obs.QuerierMiddlewareTrace(tracer),
+		obs.QuerierMiddlewareMetrics(irrdMetrics),
+		obs.QuerierMiddlewareLog(logger),
+		obs.QuerierMiddlewareTrace(nil),
+		obs.QuerierMiddlewareMetrics(nil),
+		obs.QuerierMiddlewareLog(nil),
 	)(stubQ)
 
 	ctx, parent := tracer.Start(context.Background(), "parent")
@@ -249,7 +246,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 	}
 
 	// 2. Expander middleware chain.
-	v4 := radix.NewIPv4Tree()
+	v4 := radix.IPv4Tree()
 	v4.Insert(netip.MustParsePrefix("10.0.0.0/24"))
 	v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
 	v4.Insert(netip.MustParsePrefix("81.9.1.0/24"))
@@ -257,12 +254,12 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 	asSet.Add(20597)
 
 	exp := bgpsieve.ExpanderChain(
-		obs.MiddlewareExpanderTrace(tracer),
-		obs.MiddlewareExpanderMetrics(svcMetrics),
-		obs.MiddlewareExpanderLog(logger),
-		obs.MiddlewareExpanderTrace(nil),
-		obs.MiddlewareExpanderMetrics(nil),
-		obs.MiddlewareExpanderLog(nil),
+		obs.ExpanderMiddlewareTrace(tracer),
+		obs.ExpanderMiddlewareMetrics(svcMetrics),
+		obs.ExpanderMiddlewareLog(logger),
+		obs.ExpanderMiddlewareTrace(nil),
+		obs.ExpanderMiddlewareMetrics(nil),
+		obs.ExpanderMiddlewareLog(nil),
 	)(bgpsieve.ExpanderFunc(func(_ context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
 		if req.Backend == "fail" {
 			return nil, errors.New("upstream fail")
@@ -270,7 +267,7 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 
 		return &bgpsieve.RawResult{
 			V4:              v4,
-			V6:              radix.NewIPv6Tree(),
+			V6:              radix.IPv6Tree(),
 			ASNs:            asSet,
 			IRRdQueries:     0,
 			BFSWaves:        2,
@@ -298,8 +295,8 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 
 	// 3. Transformer middleware.
 	xform := bgpsieve.TransformerChain(
-		obs.MiddlewareTransformerTrace(tracer),
-		obs.MiddlewareTransformerTrace(nil),
+		obs.TransformerMiddlewareTrace(tracer),
+		obs.TransformerMiddlewareTrace(nil),
 	)(bgpsieve.DefaultTransformer())
 
 	res, err := xform.Transform(ctx, raw, &bgpsieve.TransformOptions{
@@ -319,8 +316,8 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 
 	// 4. Renderer middleware.
 	rend := bgpsieve.RendererChain(
-		obs.MiddlewareRendererTrace(tracer),
-		obs.MiddlewareRendererTrace(nil),
+		obs.RendererMiddlewareTrace(tracer),
+		obs.RendererMiddlewareTrace(nil),
 	)(bgpsieve.NewRenderer(nil))
 
 	var out bytes.Buffer
@@ -380,10 +377,10 @@ func TestMiddlewaresTracingMetricsAndLogging(t *testing.T) {
 		t.Fatalf("GatherAndCount = (%d, %v), want >= 3", count, err)
 	}
 
-	// Verify generic Go kit metrics work cleanly with MiddlewareExpanderMetrics.
+	// Verify generic Go kit metrics work cleanly with ExpanderMiddlewareMetrics.
 	genPfx := generic.NewHistogram("pfx", 10)
 	genASN := generic.NewHistogram("asn", 10)
-	genExp := obs.MiddlewareExpanderMetrics(&obs.ServiceMetrics{
+	genExp := obs.ExpanderMiddlewareMetrics(&obs.ServiceMetrics{
 		PrefixesCount: genPfx,
 		ASNsCount:     genASN,
 	})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {

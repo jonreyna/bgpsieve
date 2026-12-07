@@ -36,7 +36,7 @@ type testStack struct {
 	handler       http.Handler
 	server        *irrdtest.Server
 	cache         *httpapi.MemoryCache
-	backendStatus *httpapi.BackendStatusTracker
+	backendStatus *httpapi.BackendStatus
 	ready         *atomic.Bool
 	levelVar      *slog.LevelVar
 	promReg       *stdprometheus.Registry
@@ -91,7 +91,7 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 	tracer := tp.Tracer("httpapi.test")
 
 	promReg := stdprometheus.NewRegistry()
-	svcMetrics := obs.NewPrometheusServiceMetrics(promReg)
+	svcMetrics := obs.ServiceMetricsPrometheus(promReg)
 
 	var logBuf bytes.Buffer
 	lv := new(slog.LevelVar)
@@ -111,10 +111,10 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 	})
 
 	exp := bgpsieve.ExpanderChain(
-		obs.MiddlewareExpanderLog(logger),
-		obs.MiddlewareExpanderMetrics(svcMetrics),
-		obs.MiddlewareExpanderTrace(tracer),
-		httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+		obs.ExpanderMiddlewareLog(logger),
+		obs.ExpanderMiddlewareMetrics(svcMetrics),
+		obs.ExpanderMiddlewareTrace(tracer),
+		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 			TTL:             cfg.Cache.TTL,
 			StaleTTL:        cfg.Cache.StaleTTL,
 			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
@@ -129,14 +129,14 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 		return baseXform.Transform(ctx, raw, opts)
 	})
 
-	xform := obs.MiddlewareTransformerTrace(tracer)(countedXform)
-	rend := obs.MiddlewareRendererTrace(tracer)(bgpsieve.NewRenderer(format.DefaultRegistry()))
+	xform := obs.TransformerMiddlewareTrace(tracer)(countedXform)
+	rend := obs.RendererMiddlewareTrace(tracer)(bgpsieve.NewRenderer(format.DefaultRegistry()))
 
 	ready := new(atomic.Bool)
 	ready.Store(true)
 
-	statusTracker := httpapi.NewBackendStatusTracker([]string{"local"})
-	limiter := httpapi.NewPerIPLimiter(cfg.Limits.RateLimitRPMPerIP, cfg.Limits.NoCacheLimitRPMPerIP, cfg.Limits.MaxTrackedClientIPs)
+	statusTracker := httpapi.NewBackendStatus([]string{"local"})
+	limiter := httpapi.NewIPRateLimit(cfg.Limits.RateLimitRPMPerIP, cfg.Limits.NoCacheLimitRPMPerIP, cfg.Limits.MaxTrackedClientIPs)
 
 	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:        cfg,
@@ -403,7 +403,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 
 	t.Parallel()
 
-	ext := httpapi.NewClientIPExtractor("CF-Connecting-IP", []string{"10.0.0.0/8", "172.16.0.0/12"})
+	ext := httpapi.NewClientIPPolicy("CF-Connecting-IP", []string{"10.0.0.0/8", "172.16.0.0/12"})
 
 	// Untrusted RemoteAddr ignores spoofed proxy headers.
 	r1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
@@ -430,7 +430,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	}
 
 	// Trusted proxy with X-Forwarded-For extracts rightmost untrusted hop across multiple header lines.
-	xffExt := httpapi.NewClientIPExtractor("X-Forwarded-For", []string{"10.0.0.0/8", "172.16.0.0/12"})
+	xffExt := httpapi.NewClientIPPolicy("X-Forwarded-For", []string{"10.0.0.0/8", "172.16.0.0/12"})
 	r4 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 	r4.RemoteAddr = "10.1.2.3:443"
 	r4.Header.Add("X-Forwarded-For", "1.1.1.1")
@@ -440,7 +440,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	}
 
 	// Bounded LRU eviction prevents memory exhaustion under IP spoofing.
-	lim := httpapi.NewPerIPLimiter(2, 1, 3)
+	lim := httpapi.NewIPRateLimit(2, 1, 3)
 	for _, ip := range []string{"1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"} {
 		if !lim.Allow(ip, false) {
 			t.Fatalf("first request for %s unexpectedly limited", ip)
@@ -509,12 +509,12 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 			return nil, errors.New("upstream down")
 		}
 
-		v4 := radix.NewIPv4Tree()
+		v4 := radix.IPv4Tree()
 		v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
 		return &bgpsieve.RawResult{V4: v4, IRRdQueries: 1}, nil
 	})
 
-	mw := httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+	mw := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 		TTL:             20 * time.Millisecond,
 		StaleTTL:        5 * time.Minute,
 		UpstreamTimeout: 5 * time.Second,
@@ -752,7 +752,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	}
 
 	// 4. Uncached passthrough (TTL=0) still enforces UpstreamTimeout.
-	noCacheExp := httpapi.MiddlewareExpanderCache(nil, &httpapi.CacheMiddlewareOptions{
+	noCacheExp := httpapi.ExpanderMiddlewareCache(nil, &httpapi.CacheMiddlewareOptions{
 		TTL:             0,
 		UpstreamTimeout: 20 * time.Millisecond,
 	})(bgpsieve.ExpanderFunc(func(ctx context.Context, _ *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -776,13 +776,13 @@ func TestPR8ReviewRegressions(t *testing.T) {
 
 	expKey := &bgpsieve.ExpandRequest{Backend: "local", Objects: []string{"AS-STALE"}}
 	mc.Set(context.Background(), httpapi.CacheKey(expKey), &httpapi.CachedExpansion{
-		Raw:        &bgpsieve.RawResult{V4: radix.NewIPv4Tree()},
+		Raw:        &bgpsieve.RawResult{V4: radix.IPv4Tree()},
 		StoredAt:   curTime.Add(-2 * time.Second),
 		ExpiresAt:  curTime.Add(-1 * time.Second),
 		StaleUntil: curTime.Add(2 * time.Second),
 	})
 
-	staleMW := httpapi.MiddlewareExpanderCache(mc, &httpapi.CacheMiddlewareOptions{
+	staleMW := httpapi.ExpanderMiddlewareCache(mc, &httpapi.CacheMiddlewareOptions{
 		TTL:      time.Second,
 		StaleTTL: 5 * time.Second,
 		Now:      nowFn,

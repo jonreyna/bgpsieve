@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jonreyna/bgpsieve"
-	"github.com/jonreyna/bgpsieve/expander"
+	"github.com/jonreyna/bgpsieve/expand"
 	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/internal/obs"
 	"github.com/jonreyna/bgpsieve/irrd"
@@ -21,9 +21,9 @@ import (
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
-// MiddlewareEndpointTrace instruments a Go kit [endpoint.Endpoint] with an OTel
+// EndpointMiddlewareTrace instruments a Go kit [endpoint.Endpoint] with an OTel
 // span, structured span events on rate-limit rejections, and error status recording.
-func MiddlewareEndpointTrace(tracer trace.Tracer, name string) endpoint.Middleware {
+func EndpointMiddlewareTrace(tracer trace.Tracer, name string) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
 		if tracer == nil {
@@ -65,9 +65,9 @@ func MiddlewareEndpointTrace(tracer trace.Tracer, name string) endpoint.Middlewa
 	}
 }
 
-// MiddlewareEndpointConcurrency enforces a bounded in-flight concurrency
+// EndpointMiddlewareConcurrency enforces a bounded in-flight concurrency
 // semaphore, failing fast with [ErrTooManyConcurrent] when saturated.
-func MiddlewareEndpointConcurrency(maxConcurrent int) endpoint.Middleware {
+func EndpointMiddlewareConcurrency(maxConcurrent int) endpoint.Middleware {
 
 	if maxConcurrent <= 0 {
 		return func(next endpoint.Endpoint) endpoint.Endpoint { return next }
@@ -88,9 +88,9 @@ func MiddlewareEndpointConcurrency(maxConcurrent int) endpoint.Middleware {
 	}
 }
 
-// MiddlewareEndpointMetrics records canonical RED metrics (requests_total,
+// EndpointMiddlewareMetrics records canonical RED metrics (requests_total,
 // request_duration_seconds, requests_in_flight) at the Go kit endpoint layer.
-func MiddlewareEndpointMetrics(m *obs.ServiceMetrics, method string) endpoint.Middleware {
+func EndpointMiddlewareMetrics(m *obs.ServiceMetrics, method string) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
 		if m == nil {
@@ -122,9 +122,9 @@ func MiddlewareEndpointMetrics(m *obs.ServiceMetrics, method string) endpoint.Mi
 	}
 }
 
-// MiddlewareEndpointLog emits the single canonical wide Info log per completed
+// EndpointMiddlewareLog emits the single canonical wide Info log per completed
 // request (or Warn on rate-limit/validation rejections, Error on upstream failures).
-func MiddlewareEndpointLog(logger *slog.Logger, method string) endpoint.Middleware {
+func EndpointMiddlewareLog(logger *slog.Logger, method string) endpoint.Middleware {
 
 	return func(next endpoint.Endpoint) endpoint.Endpoint {
 		if logger == nil {
@@ -239,7 +239,7 @@ func classifyEndpointStatus(resp any, err error) string {
 	}
 
 	switch {
-	case isValidationErr(err) || errors.Is(err, expander.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
+	case isValidationErr(err) || errors.Is(err, expand.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
 		return "400"
 
 	case errors.Is(err, bgpsieve.ErrObjectMissing) || errors.Is(err, bgpsieve.ErrAllInvalid):
@@ -267,7 +267,7 @@ func isLimitExceededErr(err error) bool {
 	return errors.Is(err, ErrLimitExceeded) ||
 		errors.Is(err, bgpsieve.ErrPrefixLimitExceeded) ||
 		errors.Is(err, radix.ErrRangeTooLarge) ||
-		errors.Is(err, expander.ErrTooManyASNs) ||
+		errors.Is(err, expand.ErrTooManyASNs) ||
 		errors.Is(err, irrd.ErrPayloadTooLarge) ||
 		errors.Is(err, format.ErrOutputLimitExceeded)
 }

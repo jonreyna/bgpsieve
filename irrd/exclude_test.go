@@ -130,7 +130,7 @@ func TestExcludeSetsAndAQueryWireProtocol(t *testing.T) {
 		client := irrd.NewClient(srv.Addr())
 		t.Cleanup(func() { _ = client.Close() })
 
-		polite := irrd.MiddlewareQuerierPolite(irrd.PoliteConfig{
+		polite := irrd.QuerierMiddlewarePolite(irrd.PoliteConfig{
 			RequestsPerSecond: 100,
 			Burst:             10,
 			MaxConcurrent:     4,

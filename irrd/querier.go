@@ -14,9 +14,9 @@ type Querier interface {
 	QueryBatch(ctx context.Context, req *BatchRequest) ([]Response, error)
 }
 
-// QuerierChain composes multiple [MiddlewareQuerier] decorators into a single
+// QuerierChain composes multiple [QuerierMiddleware] decorators into a single
 // middleware that executes outer first, followed by others in slice order.
-func QuerierChain(outer MiddlewareQuerier, others ...MiddlewareQuerier) MiddlewareQuerier {
+func QuerierChain(outer QuerierMiddleware, others ...QuerierMiddleware) QuerierMiddleware {
 
 	return func(next Querier) Querier {
 		for _, mw := range slices.Backward(others) {

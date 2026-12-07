@@ -54,7 +54,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 		b.Cleanup(func() { _ = pool.Close() })
 
 		cache := httpapi.NewMemoryCache(256, cacheTTL, cacheTTL*2)
-		exp := httpapi.MiddlewareExpanderCache(cache, &httpapi.CacheMiddlewareOptions{
+		exp := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 			TTL:             cacheTTL,
 			StaleTTL:        cacheTTL * 2,
 			UpstreamTimeout: 5 * time.Second,
@@ -71,7 +71,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 			Transformer:   bgpsieve.DefaultTransformer(),
 			Renderer:      bgpsieve.NewRenderer(format.DefaultRegistry()),
 			Cache:         cache,
-			BackendStatus: httpapi.NewBackendStatusTracker([]string{"mock"}),
+			BackendStatus: httpapi.NewBackendStatus([]string{"mock"}),
 			Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Ready:         ready,
 		})

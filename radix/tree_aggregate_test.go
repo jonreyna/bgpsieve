@@ -64,12 +64,12 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 	nilTree.HyperAggregate()
 	nilTree.Refine(24)
 	nilTree.RefineLow(24)
-	NewIPv4Tree().Aggregate()
-	NewIPv4Tree().HyperAggregate()
+	IPv4Tree().Aggregate()
+	IPv4Tree().HyperAggregate()
 
 	t.Run("branch1_exact_siblings_under_glue", func(t *testing.T) {
 		t.Parallel()
-		tr := NewIPv4Tree()
+		tr := IPv4Tree()
 		in := []netip.Prefix{
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
@@ -90,7 +90,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 
 	t.Run("branch1_exact_siblings_under_active_parent", func(t *testing.T) {
 		t.Parallel()
-		tr := NewIPv4Tree()
+		tr := IPv4Tree()
 		in := []netip.Prefix{
 			mustPrefix(t, "10.0.0.0/23"),
 			mustPrefix(t, "10.0.0.0/24"),
@@ -115,7 +115,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		// 10.0.0.0/24 + all 4 /26s under it (creates son [26,26] on /24)
 		// 10.0.1.0/24 + all 4 /26s under it (creates son [26,26] on /24)
 		// Under glue /23 -> merges exact /24s AND merges their matching sons!
-		tr := NewIPv4Tree()
+		tr := IPv4Tree()
 		in := []netip.Prefix{
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
@@ -169,7 +169,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 	t.Run("branch2a_2b_2c_and_son_son_chain", func(t *testing.T) {
 		t.Parallel()
 		// Branch 2a: 4 /24s under glue /22 -> 10.0.0.0/22 [24,24].
-		tr2a := NewIPv4Tree()
+		tr2a := IPv4Tree()
 		in2a, _ := ExpandRange("10.0.0.0/22^24", ParseOptions{}, 0, 100)
 		for _, p := range in2a {
 			tr2a.Insert(p)
@@ -184,7 +184,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		verifyAggregateEquivalence(t, in2a, tr2a)
 
 		// Branch 2b: /22 + both /23s + all 4 /24s -> 10.0.0.0/22 [22,24].
-		tr2b := NewIPv4Tree()
+		tr2b := IPv4Tree()
 		in2b, _ := ExpandRange("10.0.0.0/22^22-24", ParseOptions{}, 0, 100)
 		for _, p := range in2b {
 			tr2b.Insert(p)
@@ -199,7 +199,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		verifyAggregateEquivalence(t, in2b, tr2b)
 
 		// Branch 2c + son.son: active /22 + all 4 /24s + all 16 /26s (no /23s, no /25s).
-		tr2c := NewIPv4Tree()
+		tr2c := IPv4Tree()
 		var in2c []netip.Prefix
 		in2c = append(in2c, mustPrefix(t, "10.0.0.0/22"))
 		p24, _ := ExpandRange("10.0.0.0/22^24", ParseOptions{}, 0, 100)
@@ -240,7 +240,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 		// Left half 10.0.0.0/23 (active) + its 4 /25s (creates l.son [25,25]);
 		// Right half 10.0.2.0/23 (glue) + its 4 /25s (r is aggregate [25,25]).
 		for _, activeRoot := range []bool{false, true} {
-			tr3 := NewIPv4Tree()
+			tr3 := IPv4Tree()
 			var in3 []netip.Prefix
 			if activeRoot {
 				in3 = append(in3, mustPrefix(t, "10.0.0.0/22"))
@@ -259,7 +259,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			// Branch 4 (mirror: r.son + l):
 			// Right half 10.0.2.0/23 (active) + its 4 /25s (creates r.son [25,25]);
 			// Left half 10.0.0.0/23 (glue) + its 4 /25s (l is aggregate [25,25]).
-			tr4 := NewIPv4Tree()
+			tr4 := IPv4Tree()
 			var in4 []netip.Prefix
 			if activeRoot {
 				in4 = append(in4, mustPrefix(t, "10.0.0.0/22"))
@@ -283,7 +283,7 @@ func TestHyperAggregate(t *testing.T) {
 
 	// Active /22 + all 4 /24s (which creates son [24,24] during Aggregate)
 	// plus an unrelated /24 pair (192.0.2.0/24, 192.0.3.0/24 -> /23).
-	tr := NewIPv4Tree()
+	tr := IPv4Tree()
 	tr.Insert(mustPrefix(t, "10.0.0.0/22"))
 	p24, _ := ExpandRange("10.0.0.0/22^24", ParseOptions{}, 0, 100)
 	for _, p := range p24 {
@@ -313,7 +313,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 
 	t.Run("refine_upper_only", func(t *testing.T) {
 		t.Parallel()
-		tr := NewIPv4Tree()
+		tr := IPv4Tree()
 		tr.Insert(mustPrefix(t, "10.0.0.0/20"))
 		tr.Insert(mustPrefix(t, "10.0.1.0/24"))    // left half covered -> glued
 		tr.Insert(mustPrefix(t, "10.0.2.0/28"))    // left half >24 -> preserved as-is!
@@ -341,7 +341,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 
 	t.Run("refine_and_refineLow_combined", func(t *testing.T) {
 		t.Parallel()
-		tr := NewIPv4Tree()
+		tr := IPv4Tree()
 		tr.Insert(mustPrefix(t, "81.9.0.0/20"))
 		tr.Insert(mustPrefix(t, "81.9.1.0/24"))
 		tr.Insert(mustPrefix(t, "81.9.8.0/24"))
@@ -361,7 +361,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 
 	t.Run("refineLow_standalone_ipv4_and_ipv6", func(t *testing.T) {
 		t.Parallel()
-		v4 := NewIPv4Tree()
+		v4 := IPv4Tree()
 		v4.Insert(mustPrefix(t, "10.0.0.0/22"))
 		v4.Insert(mustPrefix(t, "10.0.0.0/24"))
 		v4.Insert(mustPrefix(t, "10.0.1.0/28"))
@@ -381,7 +381,7 @@ func TestRefineAndRefineLow(t *testing.T) {
 			t.Fatalf("v4 RefineLow(24) got %v, want %v", got, wantV4)
 		}
 
-		v6 := NewIPv6Tree()
+		v6 := IPv6Tree()
 		v6.Insert(mustPrefix(t, "2001:db8::/32"))
 		v6.Insert(mustPrefix(t, "2001:db8:1::/48"))
 		v6.RefineLow(48)

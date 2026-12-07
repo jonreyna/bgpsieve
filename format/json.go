@@ -52,7 +52,7 @@ func formatJSON(ctx context.Context, w io.Writer, res *Result, opts *Options) er
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -71,7 +71,7 @@ func formatJSON(ctx context.Context, w io.Writer, res *Result, opts *Options) er
 	return ew.flush()
 }
 
-func writeJSONPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeJSONPrefixList(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("{ %s: [", jsonStringLiteral(o.Name))
 
@@ -97,7 +97,7 @@ func writeJSONPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("\n] }\n")
 }
 
-func writeJSONPrefixEntry(ew *errWriter, e radix.Entry, needsComma, escapeSlash bool) {
+func writeJSONPrefixEntry(ew *writeState, e radix.Entry, needsComma, escapeSlash bool) {
 
 	prefix := e.Prefix.String()
 	if escapeSlash {
@@ -124,7 +124,7 @@ func writeJSONPrefixEntry(ew *errWriter, e radix.Entry, needsComma, escapeSlash 
 		comma, prefix, e.AggregateHi)
 }
 
-func writeJSONASList(ew *errWriter, res *Result, o *Options) {
+func writeJSONASList(ew *writeState, res *Result, o *Options) {
 
 	ew.printf("{%s: [", jsonStringLiteral(o.Name))
 

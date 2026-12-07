@@ -41,13 +41,13 @@ type Tree struct {
 	nodeCount int
 }
 
-// NewIPv4Tree returns an empty IPv4 [Tree].
-func NewIPv4Tree() *Tree {
+// IPv4Tree returns an empty IPv4 [Tree].
+func IPv4Tree() *Tree {
 	return &Tree{ipv6: false}
 }
 
-// NewIPv6Tree returns an empty IPv6 [Tree].
-func NewIPv6Tree() *Tree {
+// IPv6Tree returns an empty IPv6 [Tree].
+func IPv6Tree() *Tree {
 	return &Tree{ipv6: true}
 }
 

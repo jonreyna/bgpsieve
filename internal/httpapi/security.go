@@ -26,11 +26,11 @@ var (
 	// ErrUnauthorized indicates missing or invalid admin bearer credentials.
 	ErrUnauthorized = errors.New("unauthorized")
 	// ErrAdminDisabled indicates admin endpoints are disabled because no admin token is configured.
-	ErrAdminDisabled = errors.New("admin endpoint disabled")
+	ErrAdminDisabled = errors.New("admin disabled")
 	// ErrTooManyConcurrent indicates the server concurrency semaphore is saturated.
-	ErrTooManyConcurrent = errors.New("too many concurrent requests")
+	ErrTooManyConcurrent = errors.New("too many concurrent")
 	// ErrLimitExceeded indicates a configured request safety limit was exceeded.
-	ErrLimitExceeded = errors.New("request safety limit exceeded")
+	ErrLimitExceeded = errors.New("limit exceeded")
 
 	safeIRRdTokenRe = regexp.MustCompile(`^[A-Za-z0-9.:/_^+-]+$`)
 	safeHTTPNameRe  = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
@@ -45,7 +45,7 @@ func resolveAllowlistedBackend(backends map[string]string, defaultBackend, reque
 
 	addr, ok := backends[name]
 	if !ok {
-		return "", "", &bgpsieve.ValidationError{
+		return "", "", &bgpsieve.ErrorValidation{
 			Field:  "backend",
 			Reason: fmt.Sprintf("unknown or non-allowlisted backend %q", name),
 		}
@@ -58,7 +58,7 @@ func validateSafeTokens(field string, values []string) error {
 
 	for _, v := range values {
 		if !safeIRRdTokenRe.MatchString(v) {
-			return &bgpsieve.ValidationError{
+			return &bgpsieve.ErrorValidation{
 				Field:  field,
 				Reason: fmt.Sprintf("contains disallowed characters: %q", v),
 			}
@@ -76,7 +76,7 @@ func validateSourcesLimit(sources []string) error {
 
 	for _, s := range sources {
 		if len(s) > maxHTTPSourceTokenLen {
-			return &bgpsieve.ValidationError{
+			return &bgpsieve.ErrorValidation{
 				Field:  "sources",
 				Reason: fmt.Sprintf("source token exceeds maximum length of %d bytes", maxHTTPSourceTokenLen),
 			}
@@ -93,14 +93,14 @@ func validateSafeHTTPName(name string) error {
 	}
 
 	if len(name) > maxHTTPNameLen {
-		return &bgpsieve.ValidationError{
+		return &bgpsieve.ErrorValidation{
 			Field:  "name",
 			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPNameLen),
 		}
 	}
 
 	if !safeHTTPNameRe.MatchString(name) {
-		return &bgpsieve.ValidationError{
+		return &bgpsieve.ErrorValidation{
 			Field:  "name",
 			Reason: fmt.Sprintf("contains disallowed characters: %q", name),
 		}
@@ -116,14 +116,14 @@ func validateSafeHTTPMatch(match string) error {
 	}
 
 	if len(match) > maxHTTPMatchLen {
-		return &bgpsieve.ValidationError{
+		return &bgpsieve.ErrorValidation{
 			Field:  "match",
 			Reason: fmt.Sprintf("exceeds maximum length of %d bytes", maxHTTPMatchLen),
 		}
 	}
 
 	if strings.Contains(match, "/*") || strings.Contains(match, "*/") || strings.ContainsRune(match, '#') {
-		return &bgpsieve.ValidationError{
+		return &bgpsieve.ErrorValidation{
 			Field:  "match",
 			Reason: "contains disallowed comment characters",
 		}
@@ -131,7 +131,7 @@ func validateSafeHTTPMatch(match string) error {
 
 	for _, r := range match {
 		if r < 0x20 || r >= 0x7f || r == '{' || r == '}' || r == ';' {
-			return &bgpsieve.ValidationError{
+			return &bgpsieve.ErrorValidation{
 				Field:  "match",
 				Reason: "contains disallowed control or configuration-delimiter characters",
 			}

@@ -5,7 +5,7 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-// TemplateData is the input context passed to startup-loaded [TemplateFormatter]
+// TemplateData is the input context passed to startup-loaded [Template]
 // templates.
 type TemplateData struct {
 	// Name is the normalized policy or list name (defaults to [DefaultName]).

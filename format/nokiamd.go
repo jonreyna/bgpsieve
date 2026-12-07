@@ -51,7 +51,7 @@ func formatNokiaMD(ctx context.Context, w io.Writer, res *Result, opts *Options)
 		return err
 	}
 
-	ew := newErrWriter(w)
+	ew := newWriteState(w)
 
 	switch o.Generation {
 	case GenPrefixList:
@@ -76,7 +76,7 @@ func formatNokiaMD(ctx context.Context, w io.Writer, res *Result, opts *Options)
 	return ew.flush()
 }
 
-func writeNokiaMDPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeNokiaMDPrefixList(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("/configure policy-options\n")
 	if !o.NoDelete {
@@ -94,7 +94,7 @@ func writeNokiaMDPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("}\n")
 }
 
-func writeNokiaMDPrefixEntry(ew *errWriter, e radix.Entry) {
+func writeNokiaMDPrefixEntry(ew *writeState, e radix.Entry) {
 
 	if !e.IsAggregate {
 		ew.printf("    prefix %s type exact {\n    }\n", e.Prefix)
@@ -111,7 +111,7 @@ func writeNokiaMDPrefixEntry(ew *errWriter, e radix.Entry) {
 		e.Prefix, e.AggregateHi)
 }
 
-func writeNokiaMDIPPrefixList(ew *errWriter, res *Result, o *Options) {
+func writeNokiaMDIPPrefixList(ew *writeState, res *Result, o *Options) {
 
 	afProto := "ip"
 	if o.IPv6 {
@@ -136,7 +136,7 @@ func writeNokiaMDIPPrefixList(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("}\n")
 }
 
-func writeNokiaMDASPath(ew *errWriter, res *Result, o *Options) {
+func writeNokiaMDASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("/configure policy-options\n")
 	if !o.NoDelete {
@@ -173,7 +173,7 @@ func writeNokiaMDASPath(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("}\n")
 }
 
-func writeNokiaMDOASPath(ew *errWriter, res *Result, o *Options) {
+func writeNokiaMDOASPath(ew *writeState, res *Result, o *Options) {
 
 	ew.writeString("/configure policy-options\n")
 	if !o.NoDelete {
@@ -205,7 +205,7 @@ func writeNokiaMDOASPath(ew *errWriter, res *Result, o *Options) {
 	ew.writeString("}\n")
 }
 
-func writeNokiaMDASPathToken(ew *errWriter, exprPrefix string, a uint64, nc, lineNo *int, width int) {
+func writeNokiaMDASPathToken(ew *writeState, exprPrefix string, a uint64, nc, lineNo *int, width int) {
 
 	if *nc == 0 {
 		ew.printf("  entry %d {\n    expression \"%s%d", *lineNo, exprPrefix, a)

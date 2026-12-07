@@ -286,7 +286,7 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	}
 
 	// InsertRange directly into trees + family mismatch check.
-	v4 := NewIPv4Tree()
+	v4 := IPv4Tree()
 	n, err := InsertRange(v4, "198.51.100.0/24^25-26", ParseOptions{}, 0, 100)
 	if err != nil || n != 6 || v4.Len() != 6 {
 		t.Fatalf("InsertRange v4 = (%d, %v), len=%d, want (6, nil), 6", n, err, v4.Len())
@@ -410,7 +410,7 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	}
 
 	// Lookup shorter than a single-node root.
-	single := NewIPv4Tree()
+	single := IPv4Tree()
 	single.Insert(mustPrefix(t, "192.0.2.0/24"))
 	if _, ok := single.Lookup(mustPrefix(t, "192.0.0.0/16")); ok {
 		t.Fatal("Lookup of supernet above root should be false")
@@ -497,9 +497,9 @@ func TestTreeIPv6Operations(t *testing.T) {
 
 	t.Parallel()
 
-	tree := NewIPv6Tree()
+	tree := IPv6Tree()
 	if !tree.IsIPv6() {
-		t.Fatal("NewIPv6Tree().IsIPv6() = false")
+		t.Fatal("IPv6Tree().IsIPv6() = false")
 	}
 
 	v6 := []string{
@@ -656,7 +656,7 @@ func TestIsBogonAndStripBogons(t *testing.T) {
 		t.Fatal("nil.StripBogons() != 0")
 	}
 
-	v4 := NewIPv4Tree()
+	v4 := IPv4Tree()
 	v4.Insert(mustPrefix(t, "0.0.0.0/0"))
 	v4.Insert(mustPrefix(t, "10.0.0.0/8"))
 	v4.Insert(mustPrefix(t, "192.168.1.0/24"))
@@ -671,7 +671,7 @@ func TestIsBogonAndStripBogons(t *testing.T) {
 		t.Fatalf("remaining Len() = %d, want 2", v4.Len())
 	}
 
-	v6 := NewIPv6Tree()
+	v6 := IPv6Tree()
 	v6.Insert(mustPrefix(t, "::/0"))
 	v6.Insert(mustPrefix(t, "2001:db8::/32"))
 	v6.Insert(mustPrefix(t, "2606:4700::/32"))
