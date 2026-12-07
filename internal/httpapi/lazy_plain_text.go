@@ -20,6 +20,7 @@ type lazyPlainText struct {
 	written         int
 }
 
+// Write commits text/plain 200 headers on the first write and enforces maxBytes.
 func (writer *lazyPlainText) Write(data []byte) (int, error) {
 
 	if writer.maxBytes > 0 && writer.written+len(data) > writer.maxBytes {

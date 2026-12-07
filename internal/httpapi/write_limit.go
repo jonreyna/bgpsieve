@@ -18,6 +18,7 @@ func newWriteLimit(w io.Writer, maxBytes int) *writeLimit {
 	return &writeLimit{w: w, maxBytes: maxBytes}
 }
 
+// Write forwards data to the underlying writer while enforcing maxBytes.
 func (limit *writeLimit) Write(data []byte) (int, error) {
 
 	if limit.written+len(data) > limit.maxBytes {

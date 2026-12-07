@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+// TestLiveIRRdSmoke runs a small fixed set of queries serially against a live
+// IRRd server so public operators are not hit by parallel bursts.
 func TestLiveIRRdSmoke(t *testing.T) {
 
 	host := strings.TrimSpace(os.Getenv("BGPSIEVE_LIVE_IRRD_HOST"))

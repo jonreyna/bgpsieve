@@ -1,8 +1,15 @@
 // Command bgpsieve is a drop-in bgpq3 and bgpq4 compatible CLI that generates
 // BGP routing policy filters from Internet Routing Registry (IRR) data.
 //
+// Usage:
+//
+//	bgpsieve [-h host[:port]] [-S sources] [-P|E|G <num>|f <num>|t|z] [-2346ABbDdHJjNnpTUXxsw] [-R len] <OBJECTS>... [EXCEPT <OBJECTS>...]
+//
 // Personalities are selected by --compat (native, bgpq3, bgpq4), then the
 // BGPSIEVE_COMPAT environment variable, then argv[0] basename (bgpq3 or bgpq4).
+// Run bgpsieve --help for the full list of bgpq3/bgpq4 flags, vendor selectors
+// (--vendor, --template-dir), RPKI pruning flags (--rpki-*), and safety caps
+// (--fail-on-missing, --max-prefixes, --max-asns, --timeout, --previous).
 //
 // Exit codes in native mode:
 //   - 0: success (or unchanged output when --previous is set)

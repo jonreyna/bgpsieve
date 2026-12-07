@@ -32,10 +32,14 @@ func TestIsSubSetTokenRejectsNonASSetTokens(t *testing.T) {
 		{tok: "", want: false},
 	}
 
-	for _, tc := range cases {
-		if got := isSubSetToken(tc.tok); got != tc.want {
-			t.Errorf("isSubSetToken(%q) = %v, want %v", tc.tok, got, tc.want)
-		}
+	for _, test := range cases {
+		t.Run(test.tok, func(t *testing.T) {
+
+			t.Parallel()
+			if got := isSubSetToken(test.tok); got != test.want {
+				t.Errorf("isSubSetToken(%q) = %v, want %v", test.tok, got, test.want)
+			}
+		})
 	}
 }
 

@@ -12,6 +12,7 @@ type writeLimit struct {
 	ctxErr    func() error
 }
 
+// Write forwards data to the underlying writer until the byte budget or context ends.
 func (limit *writeLimit) Write(data []byte) (int, error) {
 
 	select {

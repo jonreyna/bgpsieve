@@ -984,12 +984,12 @@ func TestRetryAfterSeconds(t *testing.T) {
 		{name: "unrelated_error_is_one_second", err: errors.New("other"), want: 1},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
-			if got := httpapi.RetryAfterSeconds(tc.err); got != tc.want {
-				t.Fatalf("RetryAfterSeconds(%v) = %d, want %d", tc.err, got, tc.want)
+			if got := httpapi.RetryAfterSeconds(test.err); got != test.want {
+				t.Fatalf("RetryAfterSeconds(%v) = %d, want %d", test.err, got, test.want)
 			}
 		})
 	}

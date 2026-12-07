@@ -14,8 +14,10 @@ type errorRateLimited struct {
 	retryAfter time.Duration
 }
 
+// Error implements error using the underlying rate-limit message.
 func (rateErr *errorRateLimited) Error() string { return ratelimit.ErrLimited.Error() }
 
+// Unwrap returns [ratelimit.ErrLimited] so callers can match with errors.Is.
 func (rateErr *errorRateLimited) Unwrap() error { return ratelimit.ErrLimited }
 
 // retryAfterSeconds returns the Retry-After value, in whole seconds, for a 429

@@ -98,11 +98,11 @@ func TestRequestValidateMatrix(t *testing.T) {
 		},
 	}
 
-	for _, tc := range validCases {
-		t.Run("valid_"+tc.name, func(t *testing.T) {
+	for _, test := range validCases {
+		t.Run("valid_"+test.name, func(t *testing.T) {
 
 			t.Parallel()
-			if err := tc.req.Validate(nil); err != nil {
+			if err := test.req.Validate(nil); err != nil {
 				t.Fatalf("unexpected Validate error: %v", err)
 			}
 		})
@@ -540,12 +540,16 @@ func TestTransformerImmutabilityAndLimits(t *testing.T) {
 		},
 	}
 
-	for _, tc := range invalidTransformCases {
-		_, err := xform.Transform(context.Background(), tc.raw, &tc.opts)
-		var valErr *bgpsieve.ErrorValidation
-		if !errors.As(err, &valErr) || valErr.Field != tc.wantField {
-			t.Errorf("%s: Transform err = %v, want *ErrorValidation on %q", tc.name, err, tc.wantField)
-		}
+	for _, test := range invalidTransformCases {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			_, err := xform.Transform(context.Background(), test.raw, &test.opts)
+			var valErr *bgpsieve.ErrorValidation
+			if !errors.As(err, &valErr) || valErr.Field != test.wantField {
+				t.Errorf("%s: Transform err = %v, want *ErrorValidation on %q", test.name, err, test.wantField)
+			}
+		})
 	}
 
 	// Refine + RefineLow + MaxPrefixes limit exceeded.
