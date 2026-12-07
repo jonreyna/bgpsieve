@@ -19,7 +19,7 @@ sequenceDiagram
     OTelHTTP->>EP: Acquire shared semaphore + decode + extract trusted client IP
     EP->>EP: Start endpoint span + check per-IP LRU rate limit
     EP->>ExpMW: Expand(ctx, ExpandRequest)
-    alt Fresh RawCache hit (L1 RAM or L2 GCS)
+    alt Fresh RawCache hit (in-memory LRU)
         ExpMW-->>EP: Immutable *RawResult + Revision (X-Cache: HIT)
     else Cache miss / no-cache bypass
         ExpMW->>Core: Detached singleflight.DoChan (context.WithoutCancel + UpstreamTimeout)
@@ -48,7 +48,7 @@ sequenceDiagram
    - `./bgpsieved.yaml`, `./bgpsieved.yml`
    - `$XDG_CONFIG_HOME/bgpsieve/bgpsieved.yaml` (or `~/.config/bgpsieve/bgpsieved.{yaml,yml}`)
    - `/etc/bgpsieve/bgpsieved.{yaml,yml}`
-3. Environment variables (`BGPSIEVE_*` plus Cloud Run `$PORT` fallback when `BGPSIEVE_LISTEN` is unset).
+3. Environment variables (`BGPSIEVE_*`, plus `$PORT` when `BGPSIEVE_LISTEN` is unset, as container platforms set it).
 4. Explicit CLI flags (`--listen`, `--metrics-listen`, `--log-level`, `--log-format`, `--enable-ui`, `--template-dir`, `--default-backend`, `--backend`, `--public-polite-mode`).
 
 See [configs/bgpsieved.example.yaml](../../configs/bgpsieved.example.yaml) for the full schema.
@@ -81,7 +81,6 @@ bgpsieved --version
 | `BGPSIEVE_DEFAULT_BACKEND` | Default allowlisted backend name |
 | `BGPSIEVE_PUBLIC_POLITE_MODE` | Enable per-backend outbound token-bucket + circuit breaker |
 | `BGPSIEVE_CACHE_TTL` / `BGPSIEVE_CACHE_STALE_TTL` | Fresh and stale-if-error raw expansion cache lifetimes |
-| `BGPSIEVE_CACHE_GCS_BUCKET` | Optional Always-Free GCS bucket for Cloud Run cold-start L2 cache |
 | `BGPSIEVE_MAX_ASNS_UNAUTH` / `BGPSIEVE_MAX_BATCH_UNAUTH` | Unauthenticated ASN and batch size safety caps |
 | `BGPSIEVE_MAX_PREFIXES` | Most prefixes one request, or one batch's items together, may emit (default 500000); a request's `max_prefixes` can only lower it |
 | `BGPSIEVE_TEMPLATE_DIR` | Startup-only directory of `*.tmpl` runtime vendor plugins |
@@ -92,7 +91,7 @@ bgpsieved --version
 
 When `--enable-ui=true` (default), `bgpsieved` mounts:
 
-- `GET /`: Interactive filter playground dynamically populated from `GET /v1/info` (automatically listing any `--template-dir` plugins), live `bgpsieve` CLI and `curl` command builder, per-query stats bar, and a **non-polling** `/v1/status` banner (fetches once on load and on manual Refresh or Generate — zero background `setInterval`/SSE/WebSocket timers so Cloud Run `--min-instances=0` scales cleanly to zero).
+- `GET /`: Interactive filter playground dynamically populated from `GET /v1/info` (automatically listing any `--template-dir` plugins), live `bgpsieve` CLI and `curl` command builder, per-query stats bar, and a **non-polling** `/v1/status` banner (fetches once on load and on manual Refresh or Generate, with no background `setInterval`, SSE, or WebSocket timers, so an idle tab sends no traffic).
 - `GET /docs` & `GET /openapi.yaml`: Self-hosted interactive OpenAPI 3.1 viewer with strict CSP (`default-src 'self'; script-src 'self'`).
 - `GET /robots.txt`: Disallows crawler indexing of `/v1/`.
 

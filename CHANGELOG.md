@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - IRRd 4 single-query prefix expansion (`!a4`/`!a6` with `!a` capability probe and automatic fallback) and IRRd 4.4 server-side set exclusion (`!e` with automatic clear and client-side BFS fallback).
 - Opt-in automation safety flags across all personalities: `--fail-on-missing`, `--max-asns`, `--timeout`, `--no-delete`, and `--previous FILE`, plus documented native exit codes (`0`..`7`).
 - Zero-dependency `rpki` package with RFC 6811 route origin validation (including AS0 VRPs), JSON loaders for `rpki-client`, Routinator, and legacy RIPE validator exports, RFC 8416 SLURM filters and assertions, and IRRd `RPKI` pseudo-object loading with `max-length` support.
-- Origin-aware IRR expansion (`expander.OriginIndex`) and raw cache snapshot format v2 preserving per-prefix origin ASNs alongside cached expansions.
+- Origin-aware IRR expansion (`expander.OriginIndex`), so cached expansions keep each prefix's origin ASNs.
 - CLI and library RPKI-Invalid pruning (`--rpki-vrps`, `--rpki-slurm`, `--rpki-irr-source`, `--rpki-max-age`, `--rpki-max-bytes`, `--rpki-drop-invalid`, `--unknown-origin`), running after bogon stripping and before refinement/aggregation, with native exit code `6` on stale VRP datasets and `7` when the VRP or SLURM input fails to load.
 - Server-managed RPKI support in `bgpsieved`: periodic background VRP refresh with atomic table swaps, SSRF-safe config-only VRP URLs, `GET /v1/rpki`, RPKI status in `GET /v1/status`, `rpki_drop_invalid` and `unknown_origin_policy` request options, ETag invalidation on VRP refresh, `503 rpki_stale` problem responses, and Prometheus metrics (`bgpsieve_rpki_vrps`, `bgpsieve_rpki_age_seconds`, `bgpsieve_rpki_refresh_total`).
 - Differential C-oracle test suites for `bgpq3` v0.1.38, `bgpq4` 1.17, and Debian stable's `bgpq4` 1.12, deterministic pairwise flag-combination tests, consumer harnesses (ARouteServer, Peering Manager, IXP Manager, `bgpq4` manual examples), CLI flag fuzzing, and a test-checked deviation list in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bgpsieved` caps the prefixes one request emits, and the prefixes a batch's items emit together, at `limits.max_prefixes` (`BGPSIEVE_MAX_PREFIXES`, default 500000). A request's `max_prefixes` can lower the cap but not raise it; going past it is a `422 limit_exceeded`.
 - Native mode, the library's zero-value `Compat`, and the HTTP API keep 32-bit ASNs instead of folding them into AS23456, as `bgpq4` does. `-3` and the API's `asn32` now matter only in `bgpq3` mode, and the web UI drops its 32-bit ASN checkbox.
 - `rpki.LoadFile` and `rpki.LoadSLURMFile` take a `context.Context`.
+
+### Removed
+- The optional Google Cloud Storage second-level cache in `bgpsieved` (`cache.gcs_bucket`, `BGPSIEVE_CACHE_GCS_BUCKET`) and the Cloud Run deploy workflow. The in-memory cache is the only cache. A config file that still sets `cache.gcs_bucket` fails to load, since unknown keys are rejected, so remove the key before upgrading.
 
 ### Fixed
 - `bgpsieved` resets the connection when a streamed response fails after its `200` status line is sent, instead of ending the body early, so a complete `200` always carries the whole filter. This covers render errors and the size caps for `text/plain`, JSON, and batch responses.

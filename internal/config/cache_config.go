@@ -11,7 +11,4 @@ type CacheConfig struct {
 	StaleTTL time.Duration `yaml:"stale_ttl"`
 	// MaxEntries bounds the maximum number of cached raw expansions in memory.
 	MaxEntries int `yaml:"max_entries"`
-	// GCSBucket optionally names a Google Cloud Storage bucket for cold-start
-	// snapshot persistence.
-	GCSBucket string `yaml:"gcs_bucket"`
 }
