@@ -50,20 +50,21 @@ func TestParsePrefix(t *testing.T) {
 		{"::/0", "::/0"},
 	}
 
-	for _, tc := range strictCases {
-		t.Run("strict_"+tc.in, func(t *testing.T) {
+	for _, test := range strictCases {
+		t.Run("strict_"+test.in, func(t *testing.T) {
+
 			t.Parallel()
-			got, err := ParsePrefix(tc.in, ParseOptions{})
+			got, err := ParsePrefix(test.in, ParseOptions{})
 			if err != nil {
-				t.Fatalf("ParsePrefix(%q) error = %v", tc.in, err)
+				t.Fatalf("ParsePrefix(%q) error = %v", test.in, err)
 			}
 
-			if got.String() != tc.want {
-				t.Fatalf("ParsePrefix(%q) = %s, want %s", tc.in, got, tc.want)
+			if got.String() != test.want {
+				t.Fatalf("ParsePrefix(%q) = %s, want %s", test.in, got, test.want)
 			}
 
 			if got != got.Masked() {
-				t.Fatalf("ParsePrefix(%q) returned unmasked prefix %s", tc.in, got)
+				t.Fatalf("ParsePrefix(%q) returned unmasked prefix %s", test.in, got)
 			}
 		})
 	}
@@ -79,20 +80,21 @@ func TestParsePrefix(t *testing.T) {
 		{"2001:db8::1/-5", "2001:db8::1/128"},
 	}
 
-	for _, tc := range compatCases {
-		t.Run("compat_"+tc.in, func(t *testing.T) {
+	for _, testCase := range compatCases {
+		t.Run("compat_"+testCase.in, func(t *testing.T) {
+
 			t.Parallel()
-			if _, err := ParsePrefix(tc.in, ParseOptions{}); !errors.Is(err, ErrInvalidPrefix) {
-				t.Fatalf("strict ParsePrefix(%q) err = %v, want ErrInvalidPrefix", tc.in, err)
+			if _, err := ParsePrefix(testCase.in, ParseOptions{}); !errors.Is(err, ErrInvalidPrefix) {
+				t.Fatalf("strict ParsePrefix(%q) err = %v, want ErrInvalidPrefix", testCase.in, err)
 			}
 
-			got, err := ParsePrefix(tc.in, ParseOptions{CompatClampMasklen: true})
+			got, err := ParsePrefix(testCase.in, ParseOptions{CompatClampMasklen: true})
 			if err != nil {
-				t.Fatalf("compat ParsePrefix(%q) error = %v", tc.in, err)
+				t.Fatalf("compat ParsePrefix(%q) error = %v", testCase.in, err)
 			}
 
-			if got.String() != tc.want {
-				t.Fatalf("compat ParsePrefix(%q) = %s, want %s", tc.in, got, tc.want)
+			if got.String() != testCase.want {
+				t.Fatalf("compat ParsePrefix(%q) = %s, want %s", testCase.in, got, testCase.want)
 			}
 		})
 	}
@@ -118,13 +120,14 @@ func TestParsePrefix(t *testing.T) {
 		"2001:db8:::1/64",
 	}
 
-	for _, in := range invalid {
-		t.Run("invalid_"+in, func(t *testing.T) {
+	for _, input := range invalid {
+		t.Run("invalid_"+input, func(t *testing.T) {
+
 			t.Parallel()
-			if got, err := ParsePrefix(in, ParseOptions{}); err == nil {
-				t.Fatalf("ParsePrefix(%q) = %s, want error", in, got)
+			if got, err := ParsePrefix(input, ParseOptions{}); err == nil {
+				t.Fatalf("ParsePrefix(%q) = %s, want error", input, got)
 			} else if !errors.Is(err, ErrInvalidPrefix) {
-				t.Fatalf("ParsePrefix(%q) err = %v, want ErrInvalidPrefix", in, err)
+				t.Fatalf("ParsePrefix(%q) err = %v, want ErrInvalidPrefix", input, err)
 			}
 		})
 	}
@@ -158,14 +161,14 @@ func TestPrefixMaskAndInverseMask(t *testing.T) {
 		{"2001:db8::1/128", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::"},
 	}
 
-	for _, tc := range cases {
-		p := mustPrefix(t, tc.prefix)
-		if got := PrefixMask(p).String(); got != tc.mask {
-			t.Errorf("PrefixMask(%s) = %s, want %s", tc.prefix, got, tc.mask)
+	for _, test := range cases {
+		p := mustPrefix(t, test.prefix)
+		if got := PrefixMask(p).String(); got != test.mask {
+			t.Errorf("PrefixMask(%s) = %s, want %s", test.prefix, got, test.mask)
 		}
 
-		if got := PrefixInverseMask(p).String(); got != tc.inv {
-			t.Errorf("PrefixInverseMask(%s) = %s, want %s", tc.prefix, got, tc.inv)
+		if got := PrefixInverseMask(p).String(); got != test.inv {
+			t.Errorf("PrefixInverseMask(%s) = %s, want %s", test.prefix, got, test.inv)
 		}
 	}
 }
@@ -286,21 +289,21 @@ func TestExpandRangeAndInsertRange(t *testing.T) {
 	}
 
 	// InsertRange directly into trees + family mismatch check.
-	v4 := IPv4Tree()
-	n, err := InsertRange(v4, "198.51.100.0/24^25-26", ParseOptions{}, 0, 100)
-	if err != nil || n != 6 || v4.Len() != 6 {
-		t.Fatalf("InsertRange v4 = (%d, %v), len=%d, want (6, nil), 6", n, err, v4.Len())
+	ipv4 := IPv4Tree()
+	n, err := InsertRange(ipv4, "198.51.100.0/24^25-26", ParseOptions{}, 0, 100)
+	if err != nil || n != 6 || ipv4.Len() != 6 {
+		t.Fatalf("InsertRange v4 = (%d, %v), len=%d, want (6, nil), 6", n, err, ipv4.Len())
 	}
 
-	if _, err := InsertRange(v4, "2001:db8::/32^33", ParseOptions{}, 0, 100); !errors.Is(err, ErrFamilyMismatch) {
+	if _, err := InsertRange(ipv4, "2001:db8::/32^33", ParseOptions{}, 0, 100); !errors.Is(err, ErrFamilyMismatch) {
 		t.Fatalf("InsertRange family mismatch err=%v, want ErrFamilyMismatch", err)
 	}
 
-	if nZero, err := InsertRange(v4, "198.51.100.1/32^-", ParseOptions{}, 32, 100); err != nil || nZero != 0 {
+	if nZero, err := InsertRange(ipv4, "198.51.100.1/32^-", ParseOptions{}, 32, 100); err != nil || nZero != 0 {
 		t.Fatalf("InsertRange empty = (%d, %v), want (0, nil)", nZero, err)
 	}
 
-	if _, err := InsertRange(v4, "bad^range", ParseOptions{}, 32, 100); !errors.Is(err, ErrInvalidRange) {
+	if _, err := InsertRange(ipv4, "bad^range", ParseOptions{}, 32, 100); !errors.Is(err, ErrInvalidRange) {
 		t.Fatalf("InsertRange invalid err=%v, want ErrInvalidRange", err)
 	}
 }
@@ -451,15 +454,15 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	}
 
 	// Clone independence & exact single-slab allocation.
-	cp := tree.Clone()
+	cloned := tree.Clone()
 	origEntries := collectEntries(tree)
-	cpEntries := collectEntries(cp)
+	cpEntries := collectEntries(cloned)
 	if !slices.Equal(origEntries, cpEntries) {
 		t.Fatalf("Clone entries mismatch: got %v, want %v", cpEntries, origEntries)
 	}
 
-	cp.Insert(mustPrefix(t, "198.51.100.0/24"))
-	cp.Delete(mustPrefix(t, "81.9.100.10/32"))
+	cloned.Insert(mustPrefix(t, "198.51.100.0/24"))
+	cloned.Delete(mustPrefix(t, "81.9.100.10/32"))
 	if _, ok := tree.LookupExact(mustPrefix(t, "198.51.100.0/24")); ok {
 		t.Fatal("orig tree mutated by clone Insert")
 	}
@@ -469,14 +472,14 @@ func TestTreeInsertLookupDeleteAndClone(t *testing.T) {
 	}
 
 	// Delete every remaining node from cp and verify it becomes completely empty.
-	for _, e := range collectEntries(cp) {
-		if !cp.Delete(e.Prefix) {
+	for _, e := range collectEntries(cloned) {
+		if !cloned.Delete(e.Prefix) {
 			t.Fatalf("Delete(%s) failed", e.Prefix)
 		}
 	}
 
-	if !cp.Empty() || cp.Len() != 0 || cp.nodeCount != 0 {
-		t.Fatalf("after deleting all entries: empty=%v len=%d nodeCount=%d", cp.Empty(), cp.Len(), cp.nodeCount)
+	if !cloned.Empty() || cloned.Len() != 0 || cloned.nodeCount != 0 {
+		t.Fatalf("after deleting all entries: empty=%v len=%d nodeCount=%d", cloned.Empty(), cloned.Len(), cloned.nodeCount)
 	}
 
 	// Early break in Entries().
@@ -502,7 +505,7 @@ func TestTreeIPv6Operations(t *testing.T) {
 		t.Fatal("IPv6Tree().IsIPv6() = false")
 	}
 
-	v6 := []string{
+	ipv6 := []string{
 		"2001:1b00::/32",
 		"2001:1b01::/32",
 		"2001:1b00::/33",
@@ -511,14 +514,14 @@ func TestTreeIPv6Operations(t *testing.T) {
 		"2001:1b00::/128",
 	}
 
-	for _, s := range v6 {
+	for _, s := range ipv6 {
 		if !tree.Insert(mustPrefix(t, s)) {
 			t.Fatalf("Insert(%s) failed", s)
 		}
 	}
 
-	if tree.Len() != len(v6) {
-		t.Fatalf("IPv6 Len() = %d, want %d", tree.Len(), len(v6))
+	if tree.Len() != len(ipv6) {
+		t.Fatalf("IPv6 Len() = %d, want %d", tree.Len(), len(ipv6))
 	}
 
 	if got, ok := tree.Lookup(mustPrefix(t, "2001:1b00::2/128")); !ok || got.Prefix.String() != "2001:1b00::/33" {
@@ -656,19 +659,19 @@ func TestIsBogonAndStripBogons(t *testing.T) {
 		t.Fatal("nil.StripBogons() != 0")
 	}
 
-	v4 := IPv4Tree()
-	v4.Insert(mustPrefix(t, "0.0.0.0/0"))
-	v4.Insert(mustPrefix(t, "10.0.0.0/8"))
-	v4.Insert(mustPrefix(t, "192.168.1.0/24"))
-	v4.Insert(mustPrefix(t, "81.9.0.0/20"))
-	v4.Insert(mustPrefix(t, "1.1.1.0/24"))
+	ipv4 := IPv4Tree()
+	ipv4.Insert(mustPrefix(t, "0.0.0.0/0"))
+	ipv4.Insert(mustPrefix(t, "10.0.0.0/8"))
+	ipv4.Insert(mustPrefix(t, "192.168.1.0/24"))
+	ipv4.Insert(mustPrefix(t, "81.9.0.0/20"))
+	ipv4.Insert(mustPrefix(t, "1.1.1.0/24"))
 
-	if removed := v4.StripBogons(); removed != 3 {
+	if removed := ipv4.StripBogons(); removed != 3 {
 		t.Fatalf("StripBogons() = %d, want 3", removed)
 	}
 
-	if v4.Len() != 2 {
-		t.Fatalf("remaining Len() = %d, want 2", v4.Len())
+	if ipv4.Len() != 2 {
+		t.Fatalf("remaining Len() = %d, want 2", ipv4.Len())
 	}
 
 	v6 := IPv6Tree()

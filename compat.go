@@ -17,6 +17,6 @@ const (
 )
 
 // IsValid reports whether c is empty or one of the known compatibility modes.
-func (c Compat) IsValid() bool {
-	return c == "" || c == CompatNative || c == CompatBgpq3 || c == CompatBgpq4
+func (compat Compat) IsValid() bool {
+	return compat == "" || compat == CompatNative || compat == CompatBgpq3 || compat == CompatBgpq4
 }

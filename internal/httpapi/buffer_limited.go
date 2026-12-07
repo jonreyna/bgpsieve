@@ -38,22 +38,22 @@ func newBufferLimitedShared(maxBytes int, sharedRemaining *atomic.Int64) *buffer
 	}
 }
 
-func (b *bufferLimited) Write(p []byte) (int, error) {
+func (buffer *bufferLimited) Write(data []byte) (int, error) {
 
-	if b.buf.Len()+len(p) > b.maxBytes {
-		return 0, fmt.Errorf("%w: rendered output exceeds %d byte limit", ErrLimitExceeded, b.maxBytes)
+	if buffer.buf.Len()+len(data) > buffer.maxBytes {
+		return 0, fmt.Errorf("%w: rendered output exceeds %d byte limit", ErrLimitExceeded, buffer.maxBytes)
 	}
 
-	if b.sharedRemaining != nil {
-		if b.sharedRemaining.Add(-int64(len(p))) < 0 {
-			b.sharedRemaining.Add(int64(len(p)))
+	if buffer.sharedRemaining != nil {
+		if buffer.sharedRemaining.Add(-int64(len(data))) < 0 {
+			buffer.sharedRemaining.Add(int64(len(data)))
 			return 0, fmt.Errorf("%w: batch rendered output exceeds %d byte limit", ErrLimitExceeded, maxBatchTotalRenderBytes)
 		}
 	}
 
-	return b.buf.Write(p)
+	return buffer.buf.Write(data)
 }
 
-func (b *bufferLimited) String() string {
-	return b.buf.String()
+func (buffer *bufferLimited) String() string {
+	return buffer.buf.String()
 }

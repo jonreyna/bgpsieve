@@ -33,10 +33,10 @@ type expandState struct {
 	pinnedOrder  []string
 }
 
-func newExpandState(engine *Engine, q *Query) *expandState {
+func newExpandState(engine *Engine, query *Query) *expandState {
 
-	includeV4 := q.IncludeV4
-	includeV6 := q.IncludeV6
+	includeV4 := query.IncludeV4
+	includeV6 := query.IncludeV6
 	if !includeV4 && !includeV6 {
 		includeV4 = true
 	}
@@ -56,7 +56,7 @@ func newExpandState(engine *Engine, q *Query) *expandState {
 
 	return &expandState{
 		engine:       engine,
-		q:            q,
+		q:            query,
 		includeV4:    includeV4,
 		includeV6:    includeV6,
 		res:          res,
@@ -64,26 +64,26 @@ func newExpandState(engine *Engine, q *Query) *expandState {
 	}
 }
 
-func (s *expandState) initStoplist() error {
+func (state *expandState) initStoplist() error {
 
-	if len(s.q.Stoplist) == 0 {
+	if len(state.q.Stoplist) == 0 {
 		return nil
 	}
 
-	s.stop = make(map[string]struct{}, len(s.q.Stoplist))
-	s.stopASNs = make(map[asn.ASN]struct{})
+	state.stop = make(map[string]struct{}, len(state.q.Stoplist))
+	state.stopASNs = make(map[asn.ASN]struct{})
 
-	for _, raw := range s.q.Stoplist {
+	for _, raw := range state.q.Stoplist {
 		if hasDisallowedChars(raw) {
 			return fmt.Errorf("%w: invalid stoplist entry %q", ErrInvalidObject, raw)
 		}
 
-		s.stop[strings.ToUpper(raw)] = struct{}{}
+		state.stop[strings.ToUpper(raw)] = struct{}{}
 
 		if hasPrefixFold(raw, "AS") && !strings.ContainsAny(raw, "-:") {
 			if a, err := asn.Parse(raw); err == nil && a != 0 {
-				s.stopASNs[a] = struct{}{}
-				s.stop["AS"+a.FormatAsplain()] = struct{}{}
+				state.stopASNs[a] = struct{}{}
+				state.stop["AS"+a.FormatAsplain()] = struct{}{}
 			}
 		}
 	}
@@ -91,56 +91,56 @@ func (s *expandState) initStoplist() error {
 	return nil
 }
 
-func (s *expandState) isStoppedName(obj sourcedName) bool {
+func (state *expandState) isStoppedName(obj sourcedName) bool {
 
-	if len(s.stop) == 0 {
+	if len(state.stop) == 0 {
 		return false
 	}
 
 	upper := strings.ToUpper(obj.name)
-	if _, ok := s.stop[upper]; ok {
+	if _, ok := state.stop[upper]; ok {
 		return true
 	}
 
 	if obj.source != "" {
-		_, ok := s.stop[obj.source+"::"+upper]
+		_, ok := state.stop[obj.source+"::"+upper]
 		return ok
 	}
 
 	return false
 }
 
-func (s *expandState) classifyInputs() error {
+func (state *expandState) classifyInputs() error {
 
-	for _, raw := range s.q.Objects {
+	for _, raw := range state.q.Objects {
 		obj, err := classifyObject(raw)
 		if err != nil {
 			return err
 		}
 
 		if obj.source != "" {
-			s.res.SourcePins++
+			state.res.SourcePins++
 		}
 
 		switch obj.kind {
 		case kindASSet:
-			s.asSets = append(s.asSets, sourcedName{source: obj.source, name: obj.name})
+			state.asSets = append(state.asSets, sourcedName{source: obj.source, name: obj.name})
 
 		case kindRouteSet:
-			s.routeSets = append(s.routeSets, sourcedName{source: obj.source, name: obj.name})
+			state.routeSets = append(state.routeSets, sourcedName{source: obj.source, name: obj.name})
 
 		case kindASN:
-			if err := s.addASN(obj.asNum, obj.source); err != nil {
+			if err := state.addASN(obj.asNum, obj.source); err != nil {
 				return err
 			}
 
 		case kindPrefix:
-			if err := s.addStaticPrefix(obj.name); err != nil {
+			if err := state.addStaticPrefix(obj.name); err != nil {
 				return err
 			}
 
 		case kindPrefixRange:
-			if err := s.addStaticRange(obj.name); err != nil {
+			if err := state.addStaticRange(obj.name); err != nil {
 				return err
 			}
 		}
@@ -149,56 +149,56 @@ func (s *expandState) classifyInputs() error {
 	return nil
 }
 
-func (s *expandState) addStaticPrefix(raw string) error {
+func (state *expandState) addStaticPrefix(raw string) error {
 
-	p, err := radix.ParsePrefix(raw, s.q.ParseOptions)
+	prefix, err := radix.ParsePrefix(raw, state.q.ParseOptions)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidObject, err)
 	}
 
-	tree := s.treeForPrefix(p.Addr().Is6())
+	tree := state.treeForPrefix(prefix.Addr().Is6())
 	if tree == nil {
 		return fmt.Errorf("%w: %q: %w", ErrInvalidObject, raw, radix.ErrFamilyMismatch)
 	}
 
-	if s.q.MaxLen > 0 && uint8(p.Bits()) > s.q.MaxLen { //nolint:gosec // Masked prefix Bits is 0..128.
+	if state.q.MaxLen > 0 && uint8(prefix.Bits()) > state.q.MaxLen { //nolint:gosec // Masked prefix Bits is 0..128.
 		return nil
 	}
 
-	tree.Insert(p)
-	s.res.Origins.MarkUnknown(p, OriginSourceStatic)
+	tree.Insert(prefix)
+	state.res.Origins.MarkUnknown(prefix, OriginSourceStatic)
 	return nil
 }
 
-func (s *expandState) remainingRangeBudget() int {
+func (state *expandState) remainingRangeBudget() int {
 
-	limit := s.q.MaxExpandedRangePrefixes
+	limit := state.q.MaxExpandedRangePrefixes
 	if limit <= 0 {
 		limit = radix.DefaultMaxExpandedPrefixes
 	}
 
-	return limit - s.expandedRangePrefixes
+	return limit - state.expandedRangePrefixes
 }
 
-func (s *expandState) addStaticRange(raw string) error {
+func (state *expandState) addStaticRange(raw string) error {
 
 	prefixPart, _, _ := strings.Cut(raw, "^")
-	base, err := radix.ParsePrefix(prefixPart, s.q.ParseOptions)
+	base, err := radix.ParsePrefix(prefixPart, state.q.ParseOptions)
 	if err != nil {
 		return fmt.Errorf("%w: %q: %w", ErrInvalidObject, raw, err)
 	}
 
-	tree := s.treeForPrefix(base.Addr().Is6())
+	tree := state.treeForPrefix(base.Addr().Is6())
 	if tree == nil {
 		return fmt.Errorf("%w: %q: %w", ErrInvalidObject, raw, radix.ErrFamilyMismatch)
 	}
 
-	remaining := s.remainingRangeBudget()
+	remaining := state.remainingRangeBudget()
 	if remaining <= 0 {
 		return radix.ErrRangeTooLarge
 	}
 
-	expanded, err := radix.ExpandRange(raw, s.q.ParseOptions, s.q.MaxLen, remaining)
+	expanded, err := radix.ExpandRange(raw, state.q.ParseOptions, state.q.MaxLen, remaining)
 	if err != nil {
 		if errors.Is(err, radix.ErrRangeTooLarge) {
 			return err
@@ -209,24 +209,24 @@ func (s *expandState) addStaticRange(raw string) error {
 
 	for _, p := range expanded {
 		tree.Insert(p)
-		s.res.Origins.MarkUnknown(p, OriginSourceStatic)
+		state.res.Origins.MarkUnknown(p, OriginSourceStatic)
 	}
 
-	s.expandedRangePrefixes += len(expanded)
+	state.expandedRangePrefixes += len(expanded)
 	return nil
 }
 
-func (s *expandState) addIRRPrefix(tok string, origin asn.ASN, source string) error {
+func (state *expandState) addIRRPrefix(tok string, origin asn.ASN, source string) error {
 
 	if strings.ContainsRune(tok, '^') {
-		return s.addIRRRange(tok, origin, source)
+		return state.addIRRRange(tok, origin, source)
 	}
 
-	if p, err := radix.ParsePrefix(tok, s.q.ParseOptions); err == nil {
-		if tree := s.treeForPrefix(p.Addr().Is6()); tree != nil {
-			if s.q.MaxLen == 0 || uint8(p.Bits()) <= s.q.MaxLen { //nolint:gosec // Masked prefix Bits is 0..128.
+	if p, err := radix.ParsePrefix(tok, state.q.ParseOptions); err == nil {
+		if tree := state.treeForPrefix(p.Addr().Is6()); tree != nil {
+			if state.q.MaxLen == 0 || uint8(p.Bits()) <= state.q.MaxLen { //nolint:gosec // Masked prefix Bits is 0..128.
 				tree.Insert(p)
-				s.recordPrefixOrigin(p, origin, source)
+				state.recordPrefixOrigin(p, origin, source)
 			}
 		}
 	}
@@ -234,34 +234,35 @@ func (s *expandState) addIRRPrefix(tok string, origin asn.ASN, source string) er
 	return nil
 }
 
-func (s *expandState) recordPrefixOrigin(p netip.Prefix, origin asn.ASN, source string) {
+func (state *expandState) recordPrefixOrigin(prefix netip.Prefix, origin asn.ASN, source string) {
+
 	if origin != 0 {
-		s.res.Origins.AddOrigin(p, origin, source)
+		state.res.Origins.AddOrigin(prefix, origin, source)
 		return
 	}
 
-	s.res.Origins.MarkUnknown(p, source)
+	state.res.Origins.MarkUnknown(prefix, source)
 }
 
-func (s *expandState) addIRRRange(tok string, origin asn.ASN, source string) error {
+func (state *expandState) addIRRRange(tok string, origin asn.ASN, source string) error {
 
 	prefixPart, _, _ := strings.Cut(tok, "^")
-	base, err := radix.ParsePrefix(prefixPart, s.q.ParseOptions)
+	base, err := radix.ParsePrefix(prefixPart, state.q.ParseOptions)
 	if err != nil {
 		return nil //nolint:nilerr // Dirty IRR tokens are skipped silently.
 	}
 
-	tree := s.treeForPrefix(base.Addr().Is6())
+	tree := state.treeForPrefix(base.Addr().Is6())
 	if tree == nil {
 		return nil
 	}
 
-	remaining := s.remainingRangeBudget()
+	remaining := state.remainingRangeBudget()
 	if remaining <= 0 {
 		return radix.ErrRangeTooLarge
 	}
 
-	expanded, rangeErr := radix.ExpandRange(tok, s.q.ParseOptions, s.q.MaxLen, remaining)
+	expanded, rangeErr := radix.ExpandRange(tok, state.q.ParseOptions, state.q.MaxLen, remaining)
 	if errors.Is(rangeErr, radix.ErrRangeTooLarge) {
 		return rangeErr
 	}
@@ -272,87 +273,87 @@ func (s *expandState) addIRRRange(tok string, origin asn.ASN, source string) err
 
 	for _, p := range expanded {
 		tree.Insert(p)
-		s.recordPrefixOrigin(p, origin, source)
+		state.recordPrefixOrigin(p, origin, source)
 	}
 
-	s.expandedRangePrefixes += len(expanded)
+	state.expandedRangePrefixes += len(expanded)
 	return nil
 }
 
-func (s *expandState) treeForPrefix(isV6 bool) *radix.Tree {
+func (state *expandState) treeForPrefix(isV6 bool) *radix.Tree {
 
 	if isV6 {
-		if s.includeV6 {
-			return s.res.V6
+		if state.includeV6 {
+			return state.res.V6
 		}
 
 		return nil
 	}
 
-	if s.includeV4 {
-		return s.res.V4
+	if state.includeV4 {
+		return state.res.V4
 	}
 
 	return nil
 }
 
-func (s *expandState) addASN(a asn.ASN, source string) error {
+func (state *expandState) addASN(value asn.ASN, source string) error {
 
-	if a == 0 {
+	if value == 0 {
 		return nil
 	}
 
-	if _, stopped := s.stopASNs[a]; stopped {
-		s.res.StoplistSkipped++
+	if _, stopped := state.stopASNs[value]; stopped {
+		state.res.StoplistSkipped++
 		return nil
 	}
 
-	if !s.q.AllowSpecialASNs && a.IsSpecial() {
+	if !state.q.AllowSpecialASNs && value.IsSpecial() {
 		return nil
 	}
 
-	if a.Is32Bit() {
-		if !s.q.ASN32 && !s.q.ExpandPrefixes {
+	if value.Is32Bit() {
+		if !state.q.ASN32 && !state.q.ExpandPrefixes {
 			// In AS-path/AS-set modes without -3, 4-byte ASNs collapse to AS23456.
-			a = asn.TransitionASN
+			value = asn.TransitionASN
 		}
-	} else if a.IsTransition() && !s.q.AllowAS23456 {
+	} else if value.IsTransition() && !state.q.AllowAS23456 {
 		return nil
 	}
 
-	s.res.ASNs.Add(a)
-	if s.q.MaxASNs > 0 && s.res.ASNs.Len() > s.q.MaxASNs {
-		return fmt.Errorf("%w: limit %d exceeded", ErrTooManyASNs, s.q.MaxASNs)
+	state.res.ASNs.Add(value)
+	if state.q.MaxASNs > 0 && state.res.ASNs.Len() > state.q.MaxASNs {
+		return fmt.Errorf("%w: limit %d exceeded", ErrTooManyASNs, state.q.MaxASNs)
 	}
 
 	if source == "" {
-		s.unpinnedASNs.Add(a)
+		state.unpinnedASNs.Add(value)
 		return nil
 	}
 
-	if s.pinnedASNs == nil {
-		s.pinnedASNs = make(map[string]*asn.Set)
+	if state.pinnedASNs == nil {
+		state.pinnedASNs = make(map[string]*asn.Set)
 	}
 
-	bucket, ok := s.pinnedASNs[source]
+	bucket, ok := state.pinnedASNs[source]
 	if !ok {
 		bucket = asn.NewSet()
-		s.pinnedASNs[source] = bucket
-		s.pinnedOrder = append(s.pinnedOrder, source)
+		state.pinnedASNs[source] = bucket
+		state.pinnedOrder = append(state.pinnedOrder, source)
 	}
 
-	bucket.Add(a)
+	bucket.Add(value)
 	return nil
 }
 
-func (s *expandState) expandASSets(ctx context.Context) error {
+func (state *expandState) expandASSets(ctx context.Context) error {
 
-	if len(s.asSets) == 0 {
+	if len(state.asSets) == 0 {
 		return nil
 	}
 
-	if s.canUseAQuery() {
-		handled, err := s.tryExpandASSetsViaAQuery(ctx)
+	if state.canUseAQuery() {
+		handled, err := state.tryExpandASSetsViaAQuery(ctx)
 		if err != nil {
 			return err
 		}
@@ -362,12 +363,12 @@ func (s *expandState) expandASSets(ctx context.Context) error {
 		}
 	}
 
-	if s.q.MaxDepth == 0 && len(s.stop) == 0 {
-		return s.expandASSetsFast(ctx, nil)
+	if state.q.MaxDepth == 0 && len(state.stop) == 0 {
+		return state.expandASSetsFast(ctx, nil)
 	}
 
-	if s.q.UseServerExclude && s.canUseServerExclude() {
-		err := s.expandASSetsFast(ctx, s.excludeSetNames())
+	if state.q.UseServerExclude && state.canUseServerExclude() {
+		err := state.expandASSetsFast(ctx, state.excludeSetNames())
 		if err == nil {
 			return nil
 		}
@@ -377,39 +378,39 @@ func (s *expandState) expandASSets(ctx context.Context) error {
 		}
 	}
 
-	return s.expandASSetsBFS(ctx)
+	return state.expandASSetsBFS(ctx)
 }
 
-func (s *expandState) canUseAQuery() bool {
+func (state *expandState) canUseAQuery() bool {
 
-	if !s.q.UseAQuery || s.q.RequireOrigins || !s.q.ExpandPrefixes || s.q.ValidateASNs || s.q.MaxDepth != 0 || s.q.MaxASNs > 0 {
+	if !state.q.UseAQuery || state.q.RequireOrigins || !state.q.ExpandPrefixes || state.q.ValidateASNs || state.q.MaxDepth != 0 || state.q.MaxASNs > 0 {
 		return false
 	}
 
-	if s.hasPinnedASSet() {
+	if state.hasPinnedASSet() {
 		return false
 	}
 
-	if len(s.stop) == 0 {
+	if len(state.stop) == 0 {
 		return true
 	}
 
-	return s.q.UseServerExclude && s.canUseServerExclude()
+	return state.q.UseServerExclude && state.canUseServerExclude()
 }
 
-func (s *expandState) hasPinnedASSet() bool {
-	return slices.ContainsFunc(s.asSets, func(item sourcedName) bool {
+func (state *expandState) hasPinnedASSet() bool {
+	return slices.ContainsFunc(state.asSets, func(item sourcedName) bool {
 		return item.source != ""
 	})
 }
 
-func (s *expandState) canUseServerExclude() bool {
+func (state *expandState) canUseServerExclude() bool {
 
-	if s.q.MaxDepth != 0 || len(s.stop) == 0 || len(s.stopASNs) > 0 {
+	if state.q.MaxDepth != 0 || len(state.stop) == 0 || len(state.stopASNs) > 0 {
 		return false
 	}
 
-	for _, raw := range s.q.Stoplist {
+	for _, raw := range state.q.Stoplist {
 		if !isSubSetToken(raw) {
 			return false
 		}
@@ -417,22 +418,22 @@ func (s *expandState) canUseServerExclude() bool {
 
 	// IRRd's !e does not exclude the root query target itself; fall back to BFS
 	// if any root AS-SET is directly listed in EXCEPT.
-	return !slices.ContainsFunc(s.asSets, s.isStoppedName)
+	return !slices.ContainsFunc(state.asSets, state.isStoppedName)
 }
 
-func (s *expandState) excludeSetNames() []string {
+func (state *expandState) excludeSetNames() []string {
 
-	names := make([]string, 0, len(s.q.Stoplist))
-	for _, raw := range s.q.Stoplist {
+	names := make([]string, 0, len(state.q.Stoplist))
+	for _, raw := range state.q.Stoplist {
 		names = append(names, strings.ToUpper(raw))
 	}
 
 	return names
 }
 
-func (s *expandState) tryExpandASSetsViaAQuery(ctx context.Context) (bool, error) {
+func (state *expandState) tryExpandASSetsViaAQuery(ctx context.Context) (bool, error) {
 
-	resps, err := s.queryBatchWithExcludes(ctx, s.q.Sources, nil, []string{"!a"})
+	resps, err := state.queryBatchWithExcludes(ctx, state.q.Sources, nil, []string{"!a"})
 	if err != nil {
 		return false, err
 	}
@@ -442,32 +443,32 @@ func (s *expandState) tryExpandASSetsViaAQuery(ctx context.Context) (bool, error
 	}
 
 	var excludes []string
-	if len(s.stop) > 0 {
-		excludes = s.excludeSetNames()
+	if len(state.stop) > 0 {
+		excludes = state.excludeSetNames()
 	}
 
-	seen := make(map[string]struct{}, len(s.asSets))
+	seen := make(map[string]struct{}, len(state.asSets))
 	var cmds []string
 	var cmdNames []string
-	for _, item := range s.asSets {
+	for _, item := range state.asSets {
 		upper := strings.ToUpper(item.name)
 		if _, dup := seen[upper]; dup {
 			continue
 		}
 
 		seen[upper] = struct{}{}
-		if s.includeV4 {
+		if state.includeV4 {
 			cmds = append(cmds, "!a4"+item.name)
 			cmdNames = append(cmdNames, item.name)
 		}
 
-		if s.includeV6 {
+		if state.includeV6 {
 			cmds = append(cmds, "!a6"+item.name)
 			cmdNames = append(cmdNames, item.name)
 		}
 	}
 
-	aResps, err := s.queryBatchWithExcludes(ctx, s.q.Sources, excludes, cmds)
+	aResps, err := state.queryBatchWithExcludes(ctx, state.q.Sources, excludes, cmds)
 	if err != nil {
 		if errors.Is(err, irrd.ErrExcludeUnsupported) {
 			return false, nil
@@ -478,10 +479,10 @@ func (s *expandState) tryExpandASSetsViaAQuery(ctx context.Context) (bool, error
 
 	for i, resp := range aResps {
 		if resp.Code == 'D' {
-			s.recordMissing(cmdNames[i])
+			state.recordMissing(cmdNames[i])
 		}
 
-		if err := s.processAQueryResponse(cmds[i], resp); err != nil {
+		if err := state.processAQueryResponse(cmds[i], resp); err != nil {
 			return false, err
 		}
 	}
@@ -489,12 +490,12 @@ func (s *expandState) tryExpandASSetsViaAQuery(ctx context.Context) (bool, error
 	return true, nil
 }
 
-func (s *expandState) processAQueryResponse(cmd string, resp irrd.Response) error {
+func (state *expandState) processAQueryResponse(cmd string, resp irrd.Response) error {
 
 	switch resp.Code {
 	case 'A':
 		for _, tok := range resp.Tokens {
-			if err := s.addIRRPrefix(tok, 0, OriginSourceIRR); err != nil {
+			if err := state.addIRRPrefix(tok, 0, OriginSourceIRR); err != nil {
 				return err
 			}
 		}
@@ -509,10 +510,10 @@ func (s *expandState) processAQueryResponse(cmd string, resp irrd.Response) erro
 	}
 }
 
-func (s *expandState) expandASSetsFast(ctx context.Context, excludes []string) error {
+func (state *expandState) expandASSetsFast(ctx context.Context, excludes []string) error {
 
-	seen := make(map[sourceKey]struct{}, len(s.asSets))
-	groups := groupBySource(s.asSets, seen)
+	seen := make(map[sourceKey]struct{}, len(state.asSets))
+	groups := groupBySource(state.asSets, seen)
 
 	for _, grp := range groups {
 		cmds := make([]string, len(grp.names))
@@ -520,17 +521,17 @@ func (s *expandState) expandASSetsFast(ctx context.Context, excludes []string) e
 			cmds[i] = "!i" + name + ",1"
 		}
 
-		resps, err := s.queryBatchWithExcludes(ctx, s.sourcesFor(grp.source), excludes, cmds)
+		resps, err := state.queryBatchWithExcludes(ctx, state.sourcesFor(grp.source), excludes, cmds)
 		if err != nil {
 			return err
 		}
 
 		for i, resp := range resps {
 			if resp.Code == 'D' {
-				s.recordMissing(grp.names[i])
+				state.recordMissing(grp.names[i])
 			}
 
-			if err := s.processFastASSetResponse(cmds[i], resp); err != nil {
+			if err := state.processFastASSetResponse(cmds[i], resp); err != nil {
 				return err
 			}
 		}
@@ -539,7 +540,7 @@ func (s *expandState) expandASSetsFast(ctx context.Context, excludes []string) e
 	return nil
 }
 
-func (s *expandState) processFastASSetResponse(cmd string, resp irrd.Response) error {
+func (state *expandState) processFastASSetResponse(cmd string, resp irrd.Response) error {
 
 	switch resp.Code {
 	case 'A':
@@ -553,7 +554,7 @@ func (s *expandState) processFastASSetResponse(cmd string, resp irrd.Response) e
 				continue
 			}
 
-			if err := s.addASN(a, ""); err != nil {
+			if err := state.addASN(a, ""); err != nil {
 				return err
 			}
 		}
@@ -568,30 +569,30 @@ func (s *expandState) processFastASSetResponse(cmd string, resp irrd.Response) e
 	}
 }
 
-func (s *expandState) expandASSetsBFS(ctx context.Context) error {
+func (state *expandState) expandASSetsBFS(ctx context.Context) error {
 
-	visited := make(map[string]struct{}, len(s.asSets))
-	rootItems := s.collectBFSRootItems(visited)
+	visited := make(map[string]struct{}, len(state.asSets))
+	rootItems := state.collectBFSRootItems(visited)
 	if len(rootItems) == 0 {
 		return nil
 	}
 
 	// Wave 0 honors per-object pinned sources ("SOURCE::AS-SET").
-	s.res.BFSWaves++
+	state.res.BFSWaves++
 	var nextWave []string
 	for _, grp := range groupBySource(rootItems, nil) {
-		if err := s.queryBFSWave(ctx, s.sourcesFor(grp.source), grp.names, 0, visited, &nextWave); err != nil {
+		if err := state.queryBFSWave(ctx, state.sourcesFor(grp.source), grp.names, 0, visited, &nextWave); err != nil {
 			return err
 		}
 	}
 
 	// Subsequent waves expand unpinned child AS-SETs against default Query.Sources.
 	for depth := 1; len(nextWave) > 0; depth++ {
-		s.res.BFSWaves++
+		state.res.BFSWaves++
 		wave := nextWave
 		nextWave = nil
 
-		if err := s.queryBFSWave(ctx, s.q.Sources, wave, depth, visited, &nextWave); err != nil {
+		if err := state.queryBFSWave(ctx, state.q.Sources, wave, depth, visited, &nextWave); err != nil {
 			return err
 		}
 	}
@@ -599,14 +600,14 @@ func (s *expandState) expandASSetsBFS(ctx context.Context) error {
 	return nil
 }
 
-func (s *expandState) collectBFSRootItems(visited map[string]struct{}) []sourcedName {
+func (state *expandState) collectBFSRootItems(visited map[string]struct{}) []sourcedName {
 
-	rootSeen := make(map[sourceKey]struct{}, len(s.asSets))
+	rootSeen := make(map[sourceKey]struct{}, len(state.asSets))
 	var rootItems []sourcedName
 
-	for _, item := range s.asSets {
-		if s.isStoppedName(item) {
-			s.res.StoplistSkipped++
+	for _, item := range state.asSets {
+		if state.isStoppedName(item) {
+			state.res.StoplistSkipped++
 			continue
 		}
 
@@ -624,24 +625,24 @@ func (s *expandState) collectBFSRootItems(visited map[string]struct{}) []sourced
 	return rootItems
 }
 
-func (s *expandState) queryBFSWave(ctx context.Context, sources, names []string, depth int, visited map[string]struct{}, nextWave *[]string) error {
+func (state *expandState) queryBFSWave(ctx context.Context, sources, names []string, depth int, visited map[string]struct{}, nextWave *[]string) error {
 
 	cmds := make([]string, len(names))
 	for i, name := range names {
 		cmds[i] = "!i" + name
 	}
 
-	resps, err := s.queryBatch(ctx, sources, cmds)
+	resps, err := state.queryBatch(ctx, sources, cmds)
 	if err != nil {
 		return err
 	}
 
 	for i, resp := range resps {
 		if depth == 0 && resp.Code == 'D' {
-			s.recordMissing(names[i])
+			state.recordMissing(names[i])
 		}
 
-		if err := s.processBFSResponse(cmds[i], resp, depth, visited, nextWave); err != nil {
+		if err := state.processBFSResponse(cmds[i], resp, depth, visited, nextWave); err != nil {
 			return err
 		}
 	}
@@ -649,12 +650,12 @@ func (s *expandState) queryBFSWave(ctx context.Context, sources, names []string,
 	return nil
 }
 
-func (s *expandState) processBFSResponse(cmd string, resp irrd.Response, depth int, visited map[string]struct{}, nextWave *[]string) error {
+func (state *expandState) processBFSResponse(cmd string, resp irrd.Response, depth int, visited map[string]struct{}, nextWave *[]string) error {
 
 	switch resp.Code {
 	case 'A':
 		for _, tok := range resp.Tokens {
-			if err := s.processBFSToken(tok, depth, visited, nextWave); err != nil {
+			if err := state.processBFSToken(tok, depth, visited, nextWave); err != nil {
 				return err
 			}
 		}
@@ -669,7 +670,7 @@ func (s *expandState) processBFSResponse(cmd string, resp irrd.Response, depth i
 	}
 }
 
-func (s *expandState) processBFSToken(tok string, depth int, visited map[string]struct{}, nextWave *[]string) error {
+func (state *expandState) processBFSToken(tok string, depth int, visited map[string]struct{}, nextWave *[]string) error {
 
 	if hasDisallowedChars(tok) || strings.EqualFold(tok, "ANY") {
 		return nil
@@ -681,12 +682,12 @@ func (s *expandState) processBFSToken(tok string, depth int, visited map[string]
 			return nil
 		}
 
-		if _, stopped := s.stop[upper]; stopped {
-			s.res.StoplistSkipped++
+		if _, stopped := state.stop[upper]; stopped {
+			state.res.StoplistSkipped++
 			return nil
 		}
 
-		if s.q.MaxDepth == 0 || depth+1 < s.q.MaxDepth {
+		if state.q.MaxDepth == 0 || depth+1 < state.q.MaxDepth {
 			visited[upper] = struct{}{}
 			*nextWave = append(*nextWave, tok)
 		}
@@ -698,26 +699,26 @@ func (s *expandState) processBFSToken(tok string, depth int, visited map[string]
 		return nil
 	}
 
-	if _, stopped := s.stop[strings.ToUpper(tok)]; stopped {
-		s.res.StoplistSkipped++
+	if _, stopped := state.stop[strings.ToUpper(tok)]; stopped {
+		state.res.StoplistSkipped++
 		return nil
 	}
 
 	if a, err := asn.Parse(tok); err == nil && a != 0 {
-		return s.addASN(a, "")
+		return state.addASN(a, "")
 	}
 
 	return nil
 }
 
-func (s *expandState) expandRouteSets(ctx context.Context) error {
+func (state *expandState) expandRouteSets(ctx context.Context) error {
 
-	if !s.q.ExpandPrefixes || len(s.routeSets) == 0 {
+	if !state.q.ExpandPrefixes || len(state.routeSets) == 0 {
 		return nil
 	}
 
-	seen := make(map[sourceKey]struct{}, len(s.routeSets))
-	groups := groupBySource(s.routeSets, seen)
+	seen := make(map[sourceKey]struct{}, len(state.routeSets))
+	groups := groupBySource(state.routeSets, seen)
 
 	for _, grp := range groups {
 		cmds := make([]string, len(grp.names))
@@ -725,17 +726,17 @@ func (s *expandState) expandRouteSets(ctx context.Context) error {
 			cmds[i] = "!i" + name + ",1"
 		}
 
-		resps, err := s.queryBatch(ctx, s.sourcesFor(grp.source), cmds)
+		resps, err := state.queryBatch(ctx, state.sourcesFor(grp.source), cmds)
 		if err != nil {
 			return err
 		}
 
 		for i, resp := range resps {
 			if resp.Code == 'D' {
-				s.recordMissing(grp.names[i])
+				state.recordMissing(grp.names[i])
 			}
 
-			if err := s.processPrefixResponse(cmds[i], resp); err != nil {
+			if err := state.processPrefixResponse(cmds[i], resp); err != nil {
 				return err
 			}
 		}
@@ -744,18 +745,18 @@ func (s *expandState) expandRouteSets(ctx context.Context) error {
 	return nil
 }
 
-func (s *expandState) recordMissing(name string) {
-	if !slices.Contains(s.res.MissingObjects, name) {
-		s.res.MissingObjects = append(s.res.MissingObjects, name)
+func (state *expandState) recordMissing(name string) {
+	if !slices.Contains(state.res.MissingObjects, name) {
+		state.res.MissingObjects = append(state.res.MissingObjects, name)
 	}
 }
 
-func (s *expandState) processPrefixResponse(cmd string, resp irrd.Response) error {
+func (state *expandState) processPrefixResponse(cmd string, resp irrd.Response) error {
 
 	switch resp.Code {
 	case 'A':
 		for _, tok := range resp.Tokens {
-			if err := s.addIRRPrefix(tok, 0, OriginSourceRouteSet); err != nil {
+			if err := state.addIRRPrefix(tok, 0, OriginSourceRouteSet); err != nil {
 				return err
 			}
 		}
@@ -770,51 +771,51 @@ func (s *expandState) processPrefixResponse(cmd string, resp irrd.Response) erro
 	}
 }
 
-func (s *expandState) expandASNRoutes(ctx context.Context) error {
+func (state *expandState) expandASNRoutes(ctx context.Context) error {
 
-	if (!s.q.ExpandPrefixes && !s.q.ValidateASNs) || s.res.ASNs.Len() == 0 {
+	if (!state.q.ExpandPrefixes && !state.q.ValidateASNs) || state.res.ASNs.Len() == 0 {
 		return nil
 	}
 
 	var validated map[asn.ASN]bool
-	if s.q.ValidateASNs {
-		validated = make(map[asn.ASN]bool, s.res.ASNs.Len())
+	if state.q.ValidateASNs {
+		validated = make(map[asn.ASN]bool, state.res.ASNs.Len())
 	}
 
-	if s.unpinnedASNs.Len() > 0 {
-		if err := s.queryASNRouteBucket(ctx, s.q.Sources, s.unpinnedASNs, validated); err != nil {
+	if state.unpinnedASNs.Len() > 0 {
+		if err := state.queryASNRouteBucket(ctx, state.q.Sources, state.unpinnedASNs, validated); err != nil {
 			return err
 		}
 	}
 
-	for _, src := range s.pinnedOrder {
-		if err := s.queryASNRouteBucket(ctx, []string{src}, s.pinnedASNs[src], validated); err != nil {
+	for _, src := range state.pinnedOrder {
+		if err := state.queryASNRouteBucket(ctx, []string{src}, state.pinnedASNs[src], validated); err != nil {
 			return err
 		}
 	}
 
-	if s.q.ValidateASNs {
+	if state.q.ValidateASNs {
 		var toDelete []asn.ASN
-		for a := range s.res.ASNs.All() {
+		for a := range state.res.ASNs.All() {
 			if !validated[a] {
 				toDelete = append(toDelete, a)
 			}
 		}
 
 		for _, a := range toDelete {
-			s.res.ASNs.Delete(a)
+			state.res.ASNs.Delete(a)
 		}
 
-		s.res.PrunedASNs = len(toDelete)
+		state.res.PrunedASNs = len(toDelete)
 	}
 
 	return nil
 }
 
-func (s *expandState) queryASNRouteBucket(ctx context.Context, sources []string, set *asn.Set, validated map[asn.ASN]bool) error {
+func (state *expandState) queryASNRouteBucket(ctx context.Context, sources []string, set *asn.Set, validated map[asn.ASN]bool) error {
 
-	cmds, cmdASNs := s.buildASNRouteCommands(set)
-	resps, err := s.queryBatch(ctx, sources, cmds)
+	cmds, cmdASNs := state.buildASNRouteCommands(set)
+	resps, err := state.queryBatch(ctx, sources, cmds)
 	if err != nil {
 		return err
 	}
@@ -825,7 +826,7 @@ func (s *expandState) queryASNRouteBucket(ctx context.Context, sources []string,
 	}
 
 	for i, resp := range resps {
-		if err := s.processASNRouteResponse(cmds[i], cmdASNs[i], sourceLabel, resp, validated); err != nil {
+		if err := state.processASNRouteResponse(cmds[i], cmdASNs[i], sourceLabel, resp, validated); err != nil {
 			return err
 		}
 	}
@@ -833,47 +834,47 @@ func (s *expandState) queryASNRouteBucket(ctx context.Context, sources []string,
 	return nil
 }
 
-func (s *expandState) buildASNRouteCommands(set *asn.Set) ([]string, []asn.ASN) {
+func (state *expandState) buildASNRouteCommands(set *asn.Set) ([]string, []asn.ASN) {
 
 	multiplier := 0
-	if s.includeV4 {
+	if state.includeV4 {
 		multiplier++
 	}
 
-	if s.includeV6 {
+	if state.includeV6 {
 		multiplier++
 	}
 
 	cmds := make([]string, 0, set.Len()*multiplier)
 	cmdASNs := make([]asn.ASN, 0, set.Len()*multiplier)
 
-	for a := range set.All() {
-		plain := a.FormatAsplain()
-		if s.includeV4 {
+	for first := range set.All() {
+		plain := first.FormatAsplain()
+		if state.includeV4 {
 			cmds = append(cmds, "!gas"+plain)
-			cmdASNs = append(cmdASNs, a)
+			cmdASNs = append(cmdASNs, first)
 		}
 
-		if s.includeV6 {
+		if state.includeV6 {
 			cmds = append(cmds, "!6as"+plain)
-			cmdASNs = append(cmdASNs, a)
+			cmdASNs = append(cmdASNs, first)
 		}
 	}
 
 	return cmds, cmdASNs
 }
 
-func (s *expandState) processASNRouteResponse(cmd string, a asn.ASN, sourceLabel string, resp irrd.Response, validated map[asn.ASN]bool) error {
+func (state *expandState) processASNRouteResponse(cmd string, value asn.ASN, sourceLabel string, resp irrd.Response, validated map[asn.ASN]bool) error {
 
 	switch resp.Code {
 	case 'A':
 		if validated != nil {
-			validated[a] = true
+			validated[value] = true
 		}
 
-		if s.q.ExpandPrefixes {
+		if state.q.ExpandPrefixes {
 			for _, tok := range resp.Tokens {
-				if err := s.addIRRPrefix(tok, a, sourceLabel); err != nil {
+				if err := state.addIRRPrefix(tok, value, sourceLabel); err != nil {
 					return err
 				}
 			}
@@ -890,14 +891,14 @@ func (s *expandState) processASNRouteResponse(cmd string, a asn.ASN, sourceLabel
 	}
 }
 
-func (s *expandState) resolveUnknownOrigins(ctx context.Context) error {
+func (state *expandState) resolveUnknownOrigins(ctx context.Context) error {
 
 	var (
 		prefixes []netip.Prefix
 		cmds     []string
 	)
 
-	for p, info := range s.res.Origins.All() {
+	for p, info := range state.res.Origins.All() {
 		if len(info.ASNs) == 0 && info.Unknown {
 			prefixes = append(prefixes, p)
 			cmds = append(cmds, "!r"+p.String()+",o")
@@ -908,7 +909,7 @@ func (s *expandState) resolveUnknownOrigins(ctx context.Context) error {
 		return nil
 	}
 
-	resps, err := s.queryBatch(ctx, s.q.Sources, cmds)
+	resps, err := state.queryBatch(ctx, state.q.Sources, cmds)
 	if err != nil {
 		return err
 	}
@@ -926,48 +927,48 @@ func (s *expandState) resolveUnknownOrigins(ctx context.Context) error {
 		}
 
 		if len(discovered) > 0 {
-			s.res.Origins.SetResolvedOrigins(prefixes[i], discovered, OriginSourceIRR)
+			state.res.Origins.SetResolvedOrigins(prefixes[i], discovered, OriginSourceIRR)
 		}
 	}
 
 	return nil
 }
 
-func (s *expandState) sourcesFor(pinned string) []string {
+func (state *expandState) sourcesFor(pinned string) []string {
 
 	if pinned != "" {
 		return []string{pinned}
 	}
 
-	return s.q.Sources
+	return state.q.Sources
 }
 
-func (s *expandState) queryBatch(ctx context.Context, sources, cmds []string) ([]irrd.Response, error) {
-	return s.queryBatchWithExcludes(ctx, sources, nil, cmds)
+func (state *expandState) queryBatch(ctx context.Context, sources, cmds []string) ([]irrd.Response, error) {
+	return state.queryBatchWithExcludes(ctx, sources, nil, cmds)
 }
 
-func (s *expandState) queryBatchWithExcludes(ctx context.Context, sources, excludes, cmds []string) ([]irrd.Response, error) {
+func (state *expandState) queryBatchWithExcludes(ctx context.Context, sources, excludes, cmds []string) ([]irrd.Response, error) {
 
 	if len(cmds) == 0 {
 		return nil, nil
 	}
 
-	if s.engine.querier == nil {
+	if state.engine.querier == nil {
 		return nil, ErrNilQuerier
 	}
 
 	start := time.Now()
-	resps, err := s.engine.querier.QueryBatch(ctx, &irrd.BatchRequest{
-		Backend:     s.q.Backend,
-		Addr:        s.q.Addr,
+	resps, err := state.engine.querier.QueryBatch(ctx, &irrd.BatchRequest{
+		Backend:     state.q.Backend,
+		Addr:        state.q.Addr,
 		Sources:     sources,
 		ExcludeSets: excludes,
 		Commands:    cmds,
-		Sequential:  s.q.Sequential,
+		Sequential:  state.q.Sequential,
 	})
 
-	s.res.IRRdDuration += time.Since(start)
-	s.res.IRRdQueries += len(cmds)
+	state.res.IRRdDuration += time.Since(start)
+	state.res.IRRdQueries += len(cmds)
 	if err != nil {
 		return nil, err
 	}

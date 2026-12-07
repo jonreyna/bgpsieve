@@ -18,13 +18,13 @@ func newWriteLimit(w io.Writer, maxBytes int) *writeLimit {
 	return &writeLimit{w: w, maxBytes: maxBytes}
 }
 
-func (l *writeLimit) Write(p []byte) (int, error) {
+func (limit *writeLimit) Write(data []byte) (int, error) {
 
-	if l.written+len(p) > l.maxBytes {
-		return 0, fmt.Errorf("%w: JSON response exceeds %d byte limit", ErrLimitExceeded, l.maxBytes)
+	if limit.written+len(data) > limit.maxBytes {
+		return 0, fmt.Errorf("%w: JSON response exceeds %d byte limit", ErrLimitExceeded, limit.maxBytes)
 	}
 
-	n, err := l.w.Write(p)
-	l.written += n
+	n, err := limit.w.Write(data)
+	limit.written += n
 	return n, err
 }

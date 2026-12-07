@@ -25,16 +25,16 @@ type VRP struct {
 // When v.MaxLength is zero and v.Prefix.Bits() > 0, MaxLength defaults to
 // uint8(v.Prefix.Bits()). A MaxLength shorter than the prefix length or longer
 // than the address family's bit width (32 for IPv4, 128 for IPv6) is rejected.
-func (v VRP) Normalize() (VRP, bool) {
+func (vrp VRP) Normalize() (VRP, bool) {
 
-	if !v.Prefix.IsValid() {
+	if !vrp.Prefix.IsValid() {
 		return VRP{}, false
 	}
 
-	p := v.Prefix.Masked()
-	bits := p.Bits()
+	prefix := vrp.Prefix.Masked()
+	bits := prefix.Bits()
 	maxBits := 32
-	if p.Addr().Is6() {
+	if prefix.Addr().Is6() {
 		maxBits = 128
 	}
 
@@ -42,63 +42,63 @@ func (v VRP) Normalize() (VRP, bool) {
 		return VRP{}, false
 	}
 
-	ml := v.MaxLength
-	if ml == 0 && bits > 0 {
-		ml = uint8(bits) //nolint:gosec // bits is verified 0..128.
+	mlVal := vrp.MaxLength
+	if mlVal == 0 && bits > 0 {
+		mlVal = uint8(bits) //nolint:gosec // bits is verified 0..128.
 	}
 
-	if int(ml) < bits || int(ml) > maxBits {
+	if int(mlVal) < bits || int(mlVal) > maxBits {
 		return VRP{}, false
 	}
 
 	return VRP{
-		Prefix:    p,
-		MaxLength: ml,
-		ASN:       v.ASN,
-		TA:        v.TA,
+		Prefix:    prefix,
+		MaxLength: mlVal,
+		ASN:       vrp.ASN,
+		TA:        vrp.TA,
 	}, true
 }
 
 // Covers reports whether v.Prefix covers p (same address family, v.Prefix is
 // equal to or less-specific than p, and v.Prefix contains p.Addr()).
-func (v VRP) Covers(p netip.Prefix) bool {
+func (vrp VRP) Covers(prefix netip.Prefix) bool {
 
-	if !v.Prefix.IsValid() || !p.IsValid() {
+	if !vrp.Prefix.IsValid() || !prefix.IsValid() {
 		return false
 	}
 
-	if v.Prefix.Addr().Is6() != p.Addr().Is6() {
+	if vrp.Prefix.Addr().Is6() != prefix.Addr().Is6() {
 		return false
 	}
 
-	return v.Prefix.Bits() <= p.Bits() && v.Prefix.Contains(p.Addr())
+	return vrp.Prefix.Bits() <= prefix.Bits() && vrp.Prefix.Contains(prefix.Addr())
 }
 
-func compareVRP(a, b VRP) int {
+func compareVRP(first, second VRP) int {
 
-	if a.Prefix.Addr().Is6() != b.Prefix.Addr().Is6() {
-		if !a.Prefix.Addr().Is6() {
+	if first.Prefix.Addr().Is6() != second.Prefix.Addr().Is6() {
+		if !first.Prefix.Addr().Is6() {
 			return -1
 		}
 
 		return 1
 	}
 
-	if c := a.Prefix.Addr().Compare(b.Prefix.Addr()); c != 0 {
+	if c := first.Prefix.Addr().Compare(second.Prefix.Addr()); c != 0 {
 		return c
 	}
 
-	if c := cmp.Compare(a.Prefix.Bits(), b.Prefix.Bits()); c != 0 {
+	if c := cmp.Compare(first.Prefix.Bits(), second.Prefix.Bits()); c != 0 {
 		return c
 	}
 
-	if c := cmp.Compare(a.MaxLength, b.MaxLength); c != 0 {
+	if c := cmp.Compare(first.MaxLength, second.MaxLength); c != 0 {
 		return c
 	}
 
-	if c := cmp.Compare(a.ASN, b.ASN); c != 0 {
+	if c := cmp.Compare(first.ASN, second.ASN); c != 0 {
 		return c
 	}
 
-	return cmp.Compare(a.TA, b.TA)
+	return cmp.Compare(first.TA, second.TA)
 }

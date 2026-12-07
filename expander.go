@@ -20,6 +20,7 @@ type Expander interface {
 func ExpanderChain(outer ExpanderMiddleware, others ...ExpanderMiddleware) ExpanderMiddleware {
 
 	return func(next Expander) Expander {
+
 		for _, mw := range slices.Backward(others) {
 			next = mw(next)
 		}
@@ -33,13 +34,14 @@ func NewExpander(q irrd.Querier) ExpanderFunc {
 
 	eng := expand.NewEngine(q)
 	return ExpanderFunc(func(ctx context.Context, req *ExpandRequest) (*RawResult, error) {
+
 		if req == nil {
 			return nil, ErrNilRequest
 		}
 
-		af := req.AddressFamily
-		if af == "" {
-			af = IPv4
+		family := req.AddressFamily
+		if family == "" {
+			family = IPv4
 		}
 
 		return eng.Expand(ctx, &expand.Query{
@@ -48,8 +50,8 @@ func NewExpander(q irrd.Querier) ExpanderFunc {
 			Sources:                  req.Sources,
 			Objects:                  req.Objects,
 			Stoplist:                 req.Stoplist,
-			IncludeV4:                af == IPv4 || af == Mixed,
-			IncludeV6:                af == IPv6 || af == Mixed,
+			IncludeV4:                family == IPv4 || family == Mixed,
+			IncludeV6:                family == IPv6 || family == Mixed,
 			ExpandPrefixes:           req.ExpandPrefixes,
 			ValidateASNs:             req.ValidateASNs,
 			ASN32:                    req.ASN32,

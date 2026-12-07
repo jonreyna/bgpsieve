@@ -37,7 +37,7 @@ func jsonSpec() VendorSpec {
 	}
 }
 
-func formatJSON(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatJSON(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -47,59 +47,60 @@ func formatJSON(ctx context.Context, w io.Writer, res *Result, opts *Options) er
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeJSONPrefixList(ew, res, &o)
+		writeJSONPrefixList(writeBuf, res, &options)
 
 	case GenASPath, GenASSet:
-		writeJSONASList(ew, res, &o)
+		writeJSONASList(writeBuf, res, &options)
 
 	case GenEACL, GenRouteFilterList, GenOASPath, GenASList:
-		return fmt.Errorf("%w: JSON does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: JSON does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: JSON does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: JSON does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeJSONPrefixList(ew *writeState, res *Result, o *Options) {
+func writeJSONPrefixList(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("{ %s: [", jsonStringLiteral(o.Name))
+	writer.printf("{ %s: [", jsonStringLiteral(options.Name))
 
 	needsComma := false
 	writeTree := func(tree *radix.Tree) {
+
 		if tree == nil {
 			return
 		}
 
 		for e := range tree.Entries() {
-			writeJSONPrefixEntry(ew, e, needsComma, o.EscapeJSONSlash)
+			writeJSONPrefixEntry(writer, e, needsComma, options.EscapeJSONSlash)
 			needsComma = true
 		}
 	}
 
-	if o.MixedAF {
+	if options.MixedAF {
 		writeTree(res.V4)
 		writeTree(res.V6)
 	} else {
-		writeTree(res.primaryTree(o.IPv6))
+		writeTree(res.primaryTree(options.IPv6))
 	}
 
-	ew.writeString("\n] }\n")
+	writer.writeString("\n] }\n")
 }
 
-func writeJSONPrefixEntry(ew *writeState, e radix.Entry, needsComma, escapeSlash bool) {
+func writeJSONPrefixEntry(writer *writeState, entry radix.Entry, needsComma, escapeSlash bool) {
 
-	prefix := e.Prefix.String()
+	prefix := entry.Prefix.String()
 	if escapeSlash {
 		prefix = strings.Replace(prefix, "/", `\/`, 1)
 	}
@@ -109,56 +110,56 @@ func writeJSONPrefixEntry(ew *writeState, e radix.Entry, needsComma, escapeSlash
 		comma = ","
 	}
 
-	if !e.IsAggregate {
-		ew.printf("%s\n    { \"prefix\": \"%s\", \"exact\": true }", comma, prefix)
+	if !entry.IsAggregate {
+		writer.printf("%s\n    { \"prefix\": \"%s\", \"exact\": true }", comma, prefix)
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("%s\n    { \"prefix\": \"%s\", \"exact\": false,\n      \"greater-equal\": %d, \"less-equal\": %d }",
-			comma, prefix, e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("%s\n    { \"prefix\": \"%s\", \"exact\": false,\n      \"greater-equal\": %d, \"less-equal\": %d }",
+			comma, prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("%s\n    { \"prefix\": \"%s\", \"exact\": false, \"less-equal\": %d }",
-		comma, prefix, e.AggregateHi)
+	writer.printf("%s\n    { \"prefix\": \"%s\", \"exact\": false, \"less-equal\": %d }",
+		comma, prefix, entry.AggregateHi)
 }
 
-func writeJSONASList(ew *writeState, res *Result, o *Options) {
+func writeJSONASList(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("{%s: [", jsonStringLiteral(o.Name))
+	writer.printf("{%s: [", jsonStringLiteral(options.Name))
 
 	defWidth := jsonDefaultASPathWidth
-	if o.Generation == GenASSet {
+	if options.Generation == GenASSet {
 		defWidth = jsonDefaultASSetWidth
 	}
 
-	width := effectiveASWidth(o, defWidth)
+	width := effectiveASWidth(options, defWidth)
 	needsComma := false
-	nc := 0
+	lineCount := 0
 
 	if res.ASNs != nil {
-		for a := range res.ASNs.All() {
+		for first := range res.ASNs.All() {
 			comma := ""
 			if needsComma {
 				comma = ","
 			}
 
-			if nc == 0 {
-				ew.printf("%s\n  %d", comma, a)
+			if lineCount == 0 {
+				writer.printf("%s\n  %d", comma, first)
 			} else {
-				ew.printf("%s%d", comma, a)
+				writer.printf("%s%d", comma, first)
 			}
 
 			needsComma = true
-			nc++
-			if width > 0 && nc == width {
-				nc = 0
+			lineCount++
+			if width > 0 && lineCount == width {
+				lineCount = 0
 			}
 		}
 	}
 
-	ew.writeString("\n]}\n")
+	writer.writeString("\n]}\n")
 }
 
 func jsonStringLiteral(s string) string {

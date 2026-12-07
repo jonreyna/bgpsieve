@@ -59,6 +59,7 @@ func FuzzHTTPGenerateRequest(f *testing.F) {
 	})
 
 	f.Fuzz(func(t *testing.T, payload []byte) {
+
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(string(payload)))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()

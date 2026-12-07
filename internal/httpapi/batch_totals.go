@@ -15,26 +15,26 @@ type batchTotals struct {
 	anyMiss  bool
 }
 
-func (b *batchTotals) add(out *BatchItemResult) {
+func (totals *batchTotals) add(out *BatchItemResult) {
 
 	if out.Result == nil {
 		return
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.v4 += out.Result.Stats.IPv4Prefixes
-	b.v6 += out.Result.Stats.IPv6Prefixes
-	b.asns += out.Result.Stats.ASNs
-	b.queries += out.Result.Stats.IRRdQueries
+	totals.mu.Lock()
+	defer totals.mu.Unlock()
+	totals.v4 += out.Result.Stats.IPv4Prefixes
+	totals.v6 += out.Result.Stats.IPv6Prefixes
+	totals.asns += out.Result.Stats.ASNs
+	totals.queries += out.Result.Stats.IRRdQueries
 	switch out.CacheStatus {
 	case "HIT":
-		b.anyHit = true
+		totals.anyHit = true
 
 	case "STALE":
-		b.anyStale = true
+		totals.anyStale = true
 
 	default:
-		b.anyMiss = true
+		totals.anyMiss = true
 	}
 }

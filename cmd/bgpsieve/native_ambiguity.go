@@ -25,28 +25,28 @@ type nativeAmbiguity struct {
 }
 
 // see records one parsed short flag, in command-line order.
-func (a *nativeAmbiguity) see(short string) {
+func (ambiguity *nativeAmbiguity) see(short string) {
 
 	switch short {
 	case "n":
-		a.sawN = true
+		ambiguity.sawN = true
 
 	case "2":
-		a.nThen2 = a.nThen2 || a.sawN
+		ambiguity.nThen2 = ambiguity.nThen2 || ambiguity.sawN
 	}
 
-	a.lastShort = short
+	ambiguity.lastShort = short
 }
 
 // check reports a bgpq4-style -n2, or -H followed by a bare number. Parsing
 // stops at the first object, so after -H that number is the first object.
-func (a *nativeAmbiguity) check(objects []string) error {
+func (ambiguity *nativeAmbiguity) check(objects []string) error {
 
-	if a.nThen2 {
+	if ambiguity.nThen2 {
 		return errNativeNokiaSRL
 	}
 
-	if a.lastShort == "H" && len(objects) > 0 && isDecimal(objects[0]) {
+	if ambiguity.lastShort == "H" && len(objects) > 0 && isDecimal(objects[0]) {
 		return errNativeHyperASN
 	}
 

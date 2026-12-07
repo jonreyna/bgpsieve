@@ -16,9 +16,9 @@ const (
 )
 
 // String returns the canonical RFC 6811 state name ("NotFound", "Valid", or "Invalid").
-func (s State) String() string {
+func (state State) String() string {
 
-	switch s {
+	switch state {
 	case NotFound:
 		return "NotFound"
 

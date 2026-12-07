@@ -14,54 +14,54 @@ type refineCap struct {
 
 // hi returns where n's refined range ends in a refine pass: the smaller of
 // maxLen and n's own limit.
-func (r refineCap) hi(n *node) uint8 {
+func (capRule refineCap) hi(count *node) uint8 {
 
-	if r.limit == nil {
-		return r.maxLen
+	if capRule.limit == nil {
+		return capRule.maxLen
 	}
 
-	return min(r.maxLen, r.limit(n.prefix))
+	return min(capRule.maxLen, capRule.limit(count.prefix))
 }
 
 // lowHi returns where n's range ends in a refine-low pass: the end a refine
 // pass gave it (or maxLen when it has none), capped at n's own limit.
-func (r refineCap) lowHi(n *node) uint8 {
+func (capRule refineCap) lowHi(count *node) uint8 {
 
-	hi := r.maxLen
-	if n.isAggregate {
-		hi = n.aggregateHi
+	high := capRule.maxLen
+	if count.isAggregate {
+		high = count.aggregateHi
 	}
 
-	if r.limit != nil {
-		hi = min(hi, r.limit(n.prefix))
+	if capRule.limit != nil {
+		high = min(high, capRule.limit(count.prefix))
 	}
 
-	return hi
+	return high
 }
 
 // refineNode turns each entry shorter than its upper bound into the range
 // from its own length to that bound, and marks the descendants the range
 // covers as glue.
-func (r refineCap) refineNode(n *node) {
+func (capRule refineCap) refineNode(count *node) {
 
-	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
-	hi := r.hi(n)
+	nBits := uint8(count.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
+	high := capRule.hi(count)
 	switch {
-	case !n.isGlue && nBits < hi:
-		n.isAggregate = true
-		n.aggregateLow = nBits
-		n.aggregateHi = hi
-		for _, c := range []*node{n.left, n.right} {
+	case !count.isGlue && nBits < high:
+		count.isAggregate = true
+		count.aggregateLow = nBits
+		count.aggregateHi = high
+		for _, c := range []*node{count.left, count.right} {
 			if c != nil {
-				r.glueCovered(c, hi, hi, r.hi)
-				r.refineNode(c)
+				capRule.glueCovered(c, high, high, capRule.hi)
+				capRule.refineNode(c)
 			}
 		}
 
-	case n.isGlue || nBits <= r.maxLen:
-		for _, c := range []*node{n.left, n.right} {
+	case count.isGlue || nBits <= capRule.maxLen:
+		for _, c := range []*node{count.left, count.right} {
 			if c != nil {
-				r.refineNode(c)
+				capRule.refineNode(c)
 			}
 		}
 	}
@@ -70,32 +70,32 @@ func (r refineCap) refineNode(n *node) {
 // refineLowNode raises the start of each range at or below minLen to minLen,
 // capped by lowHi. An entry left with no length from minLen to its cap
 // matches nothing, so it becomes glue.
-func (r refineCap) refineLowNode(n *node, minLen uint8) {
+func (capRule refineCap) refineLowNode(count *node, minLen uint8) {
 
-	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
+	nBits := uint8(count.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	switch {
-	case !n.isGlue && nBits <= minLen:
-		hi := r.lowHi(n)
-		if hi < minLen {
-			n.isGlue = true
-			n.isAggregate = false
+	case !count.isGlue && nBits <= minLen:
+		high := capRule.lowHi(count)
+		if high < minLen {
+			count.isGlue = true
+			count.isAggregate = false
 		} else {
-			n.isAggregate = true
-			n.aggregateLow = minLen
-			n.aggregateHi = hi
+			count.isAggregate = true
+			count.aggregateLow = minLen
+			count.aggregateHi = high
 		}
 
-		for _, c := range []*node{n.left, n.right} {
+		for _, c := range []*node{count.left, count.right} {
 			if c != nil {
-				r.glueCovered(c, minLen, hi, r.lowHi)
-				r.refineLowNode(c, minLen)
+				capRule.glueCovered(c, minLen, high, capRule.lowHi)
+				capRule.refineLowNode(c, minLen)
 			}
 		}
 
-	case n.isGlue:
-		for _, c := range []*node{n.left, n.right} {
+	case count.isGlue:
+		for _, c := range []*node{count.left, count.right} {
 			if c != nil {
-				r.refineLowNode(c, minLen)
+				capRule.refineLowNode(c, minLen)
 			}
 		}
 	}
@@ -105,19 +105,19 @@ func (r refineCap) refineLowNode(n *node, minLen uint8) {
 // since an ancestor's range ending at hi matches them. With per-entry limits,
 // an entry whose own range (from ownHi) reaches past hi stays, so the
 // more-specifics only it allows are kept.
-func (r refineCap) glueCovered(n *node, maxBits, hi uint8, ownHi func(*node) uint8) {
+func (capRule refineCap) glueCovered(count *node, maxBits, high uint8, ownHi func(*node) uint8) {
 
-	if uint8(n.prefix.Bits()) <= maxBits { //nolint:gosec // Masked prefix Bits is 0..128.
-		if r.limit == nil || n.isGlue || ownHi(n) <= hi {
-			n.isGlue = true
+	if uint8(count.prefix.Bits()) <= maxBits { //nolint:gosec // Masked prefix Bits is 0..128.
+		if capRule.limit == nil || count.isGlue || ownHi(count) <= high {
+			count.isGlue = true
 		}
 	}
 
-	if n.left != nil {
-		r.glueCovered(n.left, maxBits, hi, ownHi)
+	if count.left != nil {
+		capRule.glueCovered(count.left, maxBits, high, ownHi)
 	}
 
-	if n.right != nil {
-		r.glueCovered(n.right, maxBits, hi, ownHi)
+	if count.right != nil {
+		capRule.glueCovered(count.right, maxBits, high, ownHi)
 	}
 }

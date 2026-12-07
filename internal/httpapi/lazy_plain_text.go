@@ -20,40 +20,40 @@ type lazyPlainText struct {
 	written         int
 }
 
-func (l *lazyPlainText) Write(p []byte) (int, error) {
+func (writer *lazyPlainText) Write(data []byte) (int, error) {
 
-	if l.maxBytes > 0 && l.written+len(p) > l.maxBytes {
-		return 0, fmt.Errorf("%w: streamed output exceeds %d byte limit", ErrLimitExceeded, l.maxBytes)
+	if writer.maxBytes > 0 && writer.written+len(data) > writer.maxBytes {
+		return 0, fmt.Errorf("%w: streamed output exceeds %d byte limit", ErrLimitExceeded, writer.maxBytes)
 	}
 
-	l.commitHeaders()
-	n, err := l.w.Write(p)
-	l.written += n
+	writer.commitHeaders()
+	n, err := writer.w.Write(data)
+	writer.written += n
 	return n, err
 }
 
-func (l *lazyPlainText) commitHeaders() {
+func (writer *lazyPlainText) commitHeaders() {
 
-	if l.committed {
+	if writer.committed {
 		return
 	}
 
-	l.committed = true
-	setCacheResponseHeaders(l.w, l.etag, l.cacheStatus, l.publicCacheable)
-	l.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	l.w.WriteHeader(http.StatusOK)
+	writer.committed = true
+	setCacheResponseHeaders(writer.w, writer.etag, writer.cacheStatus, writer.publicCacheable)
+	writer.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	writer.w.WriteHeader(http.StatusOK)
 }
 
 // flush writes what bw still holds and commits the headers if no write has
 // yet. A limit error on the final bytes leaves the headers uncommitted when
 // nothing was sent before, so the caller can still answer with a problem.
-func (l *lazyPlainText) flush(bw *bufio.Writer) (int, error) {
+func (writer *lazyPlainText) flush(bw *bufio.Writer) (int, error) {
 
 	buffered := bw.Buffered()
 	if err := bw.Flush(); err != nil {
 		return buffered, err
 	}
 
-	l.commitHeaders()
+	writer.commitHeaders()
 	return buffered, nil
 }

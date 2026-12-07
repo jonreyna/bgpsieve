@@ -30,14 +30,14 @@ func TestNormalizeAddr(t *testing.T) {
 		{"  rr.ntt.net  ", "rr.ntt.net:43"},
 	}
 
-	for _, tc := range valid {
-		got, err := NormalizeAddr(tc.in)
+	for _, test := range valid {
+		got, err := NormalizeAddr(test.in)
 		if err != nil {
-			t.Fatalf("NormalizeAddr(%q) error = %v", tc.in, err)
+			t.Fatalf("NormalizeAddr(%q) error = %v", test.in, err)
 		}
 
-		if got != tc.want {
-			t.Fatalf("NormalizeAddr(%q) = %q, want %q", tc.in, got, tc.want)
+		if got != test.want {
+			t.Fatalf("NormalizeAddr(%q) = %q, want %q", test.in, got, test.want)
 		}
 	}
 
@@ -238,15 +238,15 @@ func TestClientHandshakeErrorsAndValidation(t *testing.T) {
 	_ = c.Close()
 
 	// Command injection rejected before hitting the wire.
-	c2, err := Dial(context.Background(), srv.Addr())
+	secondClient, err := Dial(context.Background(), srv.Addr())
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
 
-	defer func() { _ = c2.Close() }()
+	defer func() { _ = secondClient.Close() }()
 
 	for _, badCmd := range []string{"", "!gas1\n!q", "!gas1\r", "!gas1\x00"} {
-		if _, cmdErr := c2.QueryBatch(context.Background(), &BatchRequest{Commands: []string{badCmd}}); !errors.Is(cmdErr, ErrInvalidCommand) {
+		if _, cmdErr := secondClient.QueryBatch(context.Background(), &BatchRequest{Commands: []string{badCmd}}); !errors.Is(cmdErr, ErrInvalidCommand) {
 			t.Fatalf("QueryBatch(%q) err = %v, want ErrInvalidCommand", badCmd, cmdErr)
 		}
 	}
@@ -336,16 +336,17 @@ func TestClientDialErrorsAndReqSources(t *testing.T) {
 
 	// Server closing immediately mid-handshake causes Dial error (exercises handshake EOF).
 	var lc net.ListenConfig
-	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	listener, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	defer func() { _ = ln.Close() }()
+	defer func() { _ = listener.Close() }()
 
 	go func() {
+
 		for {
-			conn, aErr := ln.Accept()
+			conn, aErr := listener.Accept()
 			if aErr != nil {
 				return
 			}
@@ -354,11 +355,11 @@ func TestClientDialErrorsAndReqSources(t *testing.T) {
 		}
 	}()
 
-	if _, err = Dial(context.Background(), ln.Addr().String(), WithSources("RIPE")); err == nil {
+	if _, err = Dial(context.Background(), listener.Addr().String(), WithSources("RIPE")); err == nil {
 		t.Fatal("expected handshake EOF error for sources")
 	}
 
-	if _, err = Dial(context.Background(), ln.Addr().String()); err == nil {
+	if _, err = Dial(context.Background(), listener.Addr().String()); err == nil {
 		t.Fatal("expected handshake EOF error for identify")
 	}
 }

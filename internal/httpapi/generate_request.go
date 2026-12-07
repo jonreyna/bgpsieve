@@ -92,8 +92,9 @@ type GenerateRequest struct {
 
 func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request) (any, error) {
 
-	return func(_ context.Context, r *http.Request) (any, error) {
-		limited := io.LimitReader(r.Body, maxJSONRequestBodyBytes+1)
+	return func(_ context.Context, request *http.Request) (any, error) {
+
+		limited := io.LimitReader(request.Body, maxJSONRequestBodyBytes+1)
 		rawBody, err := io.ReadAll(limited)
 		if err != nil {
 			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "failed to read request body"}
@@ -115,35 +116,36 @@ func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request
 			return nil, &bgpsieve.ErrorValidation{Field: "body", Reason: "unexpected trailing data after JSON payload"}
 		}
 
-		return buildEndpointRequest(deps, &dto, r)
+		return buildEndpointRequest(deps, &dto, request)
 	}
 }
 
 func decodeConvenienceRequest(deps *ServerDeps, gen bgpsieve.Generation) func(context.Context, *http.Request) (any, error) {
 
-	return func(_ context.Context, r *http.Request) (any, error) {
-		q := r.URL.Query()
-		vendor := strings.TrimSpace(r.PathValue("vendor"))
-		obj := strings.TrimSpace(r.PathValue("object"))
+	return func(_ context.Context, request *http.Request) (any, error) {
+
+		query := request.URL.Query()
+		vendor := strings.TrimSpace(request.PathValue("vendor"))
+		obj := strings.TrimSpace(request.PathValue("object"))
 
 		dto := GenerateRequest{
-			Backend:             q.Get("backend"),
+			Backend:             query.Get("backend"),
 			Vendor:              vendor,
 			Generation:          string(gen),
-			AddressFamily:       normalizeQueryAF(q.Get("af")),
-			Name:                q.Get("name"),
+			AddressFamily:       normalizeQueryAF(query.Get("af")),
+			Name:                query.Get("name"),
 			Objects:             []string{obj},
-			Aggregate:           parseQueryBool(q.Get("aggregate")),
-			HyperAggregate:      parseQueryBool(q.Get("hyperaggregate")),
-			StripBogons:         parseQueryBool(q.Get("strip_bogons")),
-			ASN32:               parseQueryBool(q.Get("asn32")),
-			ValidateASNs:        parseQueryBool(q.Get("validate_asns")),
-			Match:               q.Get("match"),
-			RPKIDropInvalid:     parseQueryBool(q.Get("rpki_drop_invalid")),
-			UnknownOriginPolicy: q.Get("unknown_origin"),
+			Aggregate:           parseQueryBool(query.Get("aggregate")),
+			HyperAggregate:      parseQueryBool(query.Get("hyperaggregate")),
+			StripBogons:         parseQueryBool(query.Get("strip_bogons")),
+			ASN32:               parseQueryBool(query.Get("asn32")),
+			ValidateASNs:        parseQueryBool(query.Get("validate_asns")),
+			Match:               query.Get("match"),
+			RPKIDropInvalid:     parseQueryBool(query.Get("rpki_drop_invalid")),
+			UnknownOriginPolicy: query.Get("unknown_origin"),
 		}
 
-		if src := strings.TrimSpace(q.Get("sources")); src != "" {
+		if src := strings.TrimSpace(query.Get("sources")); src != "" {
 			for s := range strings.SplitSeq(src, ",") {
 				if s = strings.TrimSpace(s); s != "" {
 					dto.Sources = append(dto.Sources, s)
@@ -151,21 +153,22 @@ func decodeConvenienceRequest(deps *ServerDeps, gen bgpsieve.Generation) func(co
 			}
 		}
 
-		if gen == bgpsieve.GenASPath && strings.EqualFold(strings.TrimSpace(q.Get("direction")), "out") {
+		if gen == bgpsieve.GenASPath && strings.EqualFold(strings.TrimSpace(query.Get("direction")), "out") {
 			dto.Generation = string(bgpsieve.GenOASPath)
 		}
 
-		if err := parseConvenienceNumericParams(&dto, q); err != nil {
+		if err := parseConvenienceNumericParams(&dto, query); err != nil {
 			return nil, err
 		}
 
-		return buildEndpointRequest(deps, &dto, r)
+		return buildEndpointRequest(deps, &dto, request)
 	}
 }
 
 func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) error {
 
 	get := func(k string) string {
+
 		if vals := q[k]; len(vals) > 0 {
 			return strings.TrimSpace(vals[0])
 		}
@@ -230,7 +233,7 @@ func parseConvenienceNumericParams(dto *GenerateRequest, q map[string][]string) 
 	return nil
 }
 
-func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Request) (*endpointGenerateRequest, error) {
+func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, request *http.Request) (*endpointGenerateRequest, error) {
 
 	backendName, backendAddr, err := resolveAllowlistedBackend(deps.Config.IRRd.Backends, deps.Config.IRRd.DefaultBackend, dto.Backend)
 	if err != nil {
@@ -279,7 +282,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		match = unescaped
 	}
 
-	isAdmin := isAdminAuthorized(r, deps.Config.Security.AdminToken)
+	isAdmin := isAdminAuthorized(request, deps.Config.Security.AdminToken)
 	maxASNs := deps.Config.Limits.MaxASNsUnauth
 	if isAdmin {
 		maxASNs = 0
@@ -339,9 +342,9 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 	return &endpointGenerateRequest{
 		request:         req,
 		rpkiRevision:    rpkiRev,
-		accept:          r.Header.Get("Accept"),
-		ifNoneMatch:     r.Header.Get("If-None-Match"),
-		publicCacheable: r.Method == http.MethodGet,
+		accept:          request.Header.Get("Accept"),
+		ifNoneMatch:     request.Header.Get("If-None-Match"),
+		publicCacheable: request.Method == http.MethodGet,
 	}, nil
 }
 
@@ -404,6 +407,7 @@ func parseQueryBool(raw string) bool {
 }
 
 func resolvedVendor(req *bgpsieve.Request) bgpsieve.Vendor {
+
 	if req == nil || req.Vendor == "" {
 		return bgpsieve.VendorCisco
 	}
@@ -412,6 +416,7 @@ func resolvedVendor(req *bgpsieve.Request) bgpsieve.Vendor {
 }
 
 func resolvedGeneration(req *bgpsieve.Request) bgpsieve.Generation {
+
 	if req == nil || req.Generation == "" {
 		return bgpsieve.GenPrefixList
 	}
@@ -420,6 +425,7 @@ func resolvedGeneration(req *bgpsieve.Request) bgpsieve.Generation {
 }
 
 func resolvedAddressFamily(req *bgpsieve.Request) bgpsieve.AddressFamily {
+
 	if req == nil || req.AddressFamily == "" {
 		return bgpsieve.IPv4
 	}
@@ -428,6 +434,7 @@ func resolvedAddressFamily(req *bgpsieve.Request) bgpsieve.AddressFamily {
 }
 
 func resolvedName(req *bgpsieve.Request) string {
+
 	if req == nil || req.Name == "" {
 		return format.DefaultName
 	}
@@ -438,8 +445,8 @@ func resolvedName(req *bgpsieve.Request) string {
 func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.Request, accept string) string {
 
 	fmtOpts := req.FormatOptions()
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t|rd=%t|uo=%s|rr=%d",
+	handler := sha256.New()
+	_, _ = fmt.Fprintf(handler, "rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t|rd=%t|uo=%s|rr=%d",
 		rawRevision,
 		req.Compat,
 		resolvedVendor(req),
@@ -467,7 +474,7 @@ func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.R
 		rpkiRevision,
 	)
 
-	return `"` + hex.EncodeToString(h.Sum(nil)[:12]) + `"`
+	return `"` + hex.EncodeToString(handler.Sum(nil)[:12]) + `"`
 }
 
 // effectiveMaxPrefixes caps a request's max_prefixes at the server's limit:
@@ -520,19 +527,19 @@ func toGenerateEnvelope(resp *endpointGenerateResponse, rendered string) Generat
 	}
 
 	if resp.result != nil {
-		st := resp.result.Stats
+		state := resp.result.Stats
 		env.Stats = GenerateStatsDTO{
-			IPv4Prefixes:       st.IPv4Prefixes,
-			IPv6Prefixes:       st.IPv6Prefixes,
-			BogonsStripped:     st.BogonsStripped,
-			SuggestedMaxPrefix: st.SuggestedMaxPrefix,
-			ASNs:               st.ASNs,
-			IRRdQueries:        st.IRRdQueries,
-			IRRdDurationMs:     st.IRRdDuration.Milliseconds(),
+			IPv4Prefixes:       state.IPv4Prefixes,
+			IPv6Prefixes:       state.IPv6Prefixes,
+			BogonsStripped:     state.BogonsStripped,
+			SuggestedMaxPrefix: state.SuggestedMaxPrefix,
+			ASNs:               state.ASNs,
+			IRRdQueries:        state.IRRdQueries,
+			IRRdDurationMs:     state.IRRdDuration.Milliseconds(),
 			CacheHit:           resp.cacheStatus == CacheStatusHit,
-			RPKIValid:          st.RPKIValid,
-			RPKINotFound:       st.RPKINotFound,
-			RPKIDroppedInvalid: st.RPKIDroppedInvalid,
+			RPKIValid:          state.RPKIValid,
+			RPKINotFound:       state.RPKINotFound,
+			RPKIDroppedInvalid: state.RPKIDroppedInvalid,
 		}
 
 		// Prefix entries are streamed by generateJSON, not collected here.
@@ -547,7 +554,7 @@ func toGenerateEnvelope(resp *endpointGenerateResponse, rendered string) Generat
 	return env
 }
 
-func toEntryDTO(prefix string, isAgg bool, low, hi uint8) GenerateEntryDTO {
+func toEntryDTO(prefix string, isAgg bool, low, high uint8) GenerateEntryDTO {
 
 	if !isAgg {
 		return GenerateEntryDTO{Prefix: prefix, Exact: true}
@@ -557,7 +564,7 @@ func toEntryDTO(prefix string, isAgg bool, low, hi uint8) GenerateEntryDTO {
 		Prefix:       prefix,
 		Exact:        false,
 		GreaterEqual: low,
-		LessEqual:    hi,
+		LessEqual:    high,
 	}
 }
 

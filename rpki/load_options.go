@@ -35,26 +35,26 @@ type LoadOptions struct {
 
 func normalizeLoadOptions(opts *LoadOptions) LoadOptions {
 
-	var o LoadOptions
+	var options LoadOptions
 	if opts != nil {
-		o = *opts
+		options = *opts
 	}
 
-	if o.MaxBytes <= 0 {
-		o.MaxBytes = DefaultMaxBytes
+	if options.MaxBytes <= 0 {
+		options.MaxBytes = DefaultMaxBytes
 	}
 
-	if o.MaxVRPs <= 0 {
-		o.MaxVRPs = DefaultMaxVRPs
+	if options.MaxVRPs <= 0 {
+		options.MaxVRPs = DefaultMaxVRPs
 	}
 
-	if o.MaxAge == 0 {
-		o.MaxAge = DefaultMaxAge
+	if options.MaxAge == 0 {
+		options.MaxAge = DefaultMaxAge
 	}
 
-	if o.Now == nil {
-		o.Now = time.Now
+	if options.Now == nil {
+		options.Now = time.Now
 	}
 
-	return o
+	return options
 }

@@ -25,6 +25,7 @@ type Transformer interface {
 func TransformerChain(outer TransformerMiddleware, others ...TransformerMiddleware) TransformerMiddleware {
 
 	return func(next Transformer) Transformer {
+
 		for _, mw := range slices.Backward(others) {
 			next = mw(next)
 		}
@@ -50,21 +51,21 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		return nil, err
 	}
 
-	var o TransformOptions
+	var options TransformOptions
 	if opts != nil {
-		o = *opts
+		options = *opts
 	}
 
-	if err := validateTransformOptions(raw.V4, raw.V6, &o); err != nil {
+	if err := validateTransformOptions(raw.V4, raw.V6, &options); err != nil {
 		return nil, err
 	}
 
-	if o.RPKIDropInvalid && raw.Origins == nil {
+	if options.RPKIDropInvalid && raw.Origins == nil {
 		return nil, fmt.Errorf("%w: RPKI pruning validates each prefix against its origin ASNs", ErrMissingOrigins)
 	}
 
-	v4 := raw.V4.Clone()
-	v6 := raw.V6.Clone()
+	ipv4 := raw.V4.Clone()
+	ipv6 := raw.V6.Clone()
 	asns := raw.ASNs.Clone()
 	origins := raw.Origins.Clone()
 
@@ -77,38 +78,38 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 		SourcePins:      raw.SourcePins,
 	}
 
-	if o.StripBogons {
-		stats.BogonsStripped = stripTreeBogons(v4, origins) + stripTreeBogons(v6, origins)
+	if options.StripBogons {
+		stats.BogonsStripped = stripTreeBogons(ipv4, origins) + stripTreeBogons(ipv6, origins)
 	}
 
-	if o.RPKIDropInvalid && o.RPKITable != nil {
-		pruneTreeRPKI(v4, origins, o.RPKITable, o.UnknownOriginPolicy, &stats)
-		pruneTreeRPKI(v6, origins, o.RPKITable, o.UnknownOriginPolicy, &stats)
+	if options.RPKIDropInvalid && options.RPKITable != nil {
+		pruneTreeRPKI(ipv4, origins, options.RPKITable, options.UnknownOriginPolicy, &stats)
+		pruneTreeRPKI(ipv6, origins, options.RPKITable, options.UnknownOriginPolicy, &stats)
 	}
 
 	// Count retained routes before refinement or aggregation can collapse covered
 	// descendants into glue nodes, excluding routes shorter than RefineLow.
-	retainedRoutes := countRetainedRoutes(v4, o.RefineLow) + countRetainedRoutes(v6, o.RefineLow)
+	retainedRoutes := countRetainedRoutes(ipv4, options.RefineLow) + countRetainedRoutes(ipv6, options.RefineLow)
 
 	var refineLimit func(netip.Prefix) uint8
-	if o.RPKIDropInvalid && o.RPKITable != nil {
-		refineLimit = rpkiRefineLimit(origins, o.RPKITable)
+	if options.RPKIDropInvalid && options.RPKITable != nil {
+		refineLimit = rpkiRefineLimit(origins, options.RPKITable)
 	}
 
-	applyRefine(v4, 32, o.RefineLow, o.RefineHigh, refineLimit)
-	applyRefine(v6, 128, o.RefineLow, o.RefineHigh, refineLimit)
+	applyRefine(ipv4, 32, options.RefineLow, options.RefineHigh, refineLimit)
+	applyRefine(ipv6, 128, options.RefineLow, options.RefineHigh, refineLimit)
 
-	stats.BeforeAggregateV4 = countActiveEntries(v4)
-	stats.BeforeAggregateV6 = countActiveEntries(v6)
+	stats.BeforeAggregateV4 = countActiveEntries(ipv4)
+	stats.BeforeAggregateV6 = countActiveEntries(ipv6)
 
-	applyAggregation(v4, v6, o.Aggregate, o.HyperAggregate)
+	applyAggregation(ipv4, ipv6, options.Aggregate, options.HyperAggregate)
 
-	stats.IPv4Prefixes = countActiveEntries(v4)
-	stats.IPv6Prefixes = countActiveEntries(v6)
+	stats.IPv4Prefixes = countActiveEntries(ipv4)
+	stats.IPv6Prefixes = countActiveEntries(ipv6)
 	totalEntries := stats.IPv4Prefixes + stats.IPv6Prefixes
 
-	if o.MaxPrefixes > 0 && totalEntries > o.MaxPrefixes {
-		return nil, fmt.Errorf("%w: %d prefixes exceeds limit %d", ErrPrefixLimitExceeded, totalEntries, o.MaxPrefixes)
+	if options.MaxPrefixes > 0 && totalEntries > options.MaxPrefixes {
+		return nil, fmt.Errorf("%w: %d prefixes exceeds limit %d", ErrPrefixLimitExceeded, totalEntries, options.MaxPrefixes)
 	}
 
 	// Derive session maximum-prefix guidance from retained routes prior to
@@ -120,111 +121,111 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	}
 
 	return &Result{
-		V4:      v4,
-		V6:      v6,
+		V4:      ipv4,
+		V6:      ipv6,
 		ASNs:    asns,
 		Origins: origins,
 		Stats:   stats,
 	}, nil
 }
 
-func applyAggregation(v4, v6 *radix.Tree, aggregate, hyper bool) {
+func applyAggregation(ipv4, ipv6 *radix.Tree, aggregate, hyper bool) {
 
 	if aggregate || hyper {
-		if v4 != nil {
-			v4.Aggregate()
+		if ipv4 != nil {
+			ipv4.Aggregate()
 		}
 
-		if v6 != nil {
-			v6.Aggregate()
+		if ipv6 != nil {
+			ipv6.Aggregate()
 		}
 	}
 
 	if hyper {
-		if v4 != nil {
-			v4.HyperAggregate()
+		if ipv4 != nil {
+			ipv4.HyperAggregate()
 		}
 
-		if v6 != nil {
-			v6.HyperAggregate()
+		if ipv6 != nil {
+			ipv6.HyperAggregate()
 		}
 	}
 }
 
-func validateTransformOptions(v4, v6 *radix.Tree, o *TransformOptions) error {
+func validateTransformOptions(ipv4, ipv6 *radix.Tree, options *TransformOptions) error {
 
-	if o.MaxPrefixes < 0 {
+	if options.MaxPrefixes < 0 {
 		return &ErrorValidation{Field: "max_prefixes", Reason: "must be >= 0"}
 	}
 
-	if !o.UnknownOriginPolicy.IsValid() {
-		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q", o.UnknownOriginPolicy)}
+	if !options.UnknownOriginPolicy.IsValid() {
+		return &ErrorValidation{Field: "unknown_origin_policy", Reason: fmt.Sprintf("unknown policy %q", options.UnknownOriginPolicy)}
 	}
 
-	if o.RPKIDropInvalid && o.RPKITable == nil {
+	if options.RPKIDropInvalid && options.RPKITable == nil {
 		return &ErrorValidation{Field: "rpki_drop_invalid", Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
-	if o.RefineLow == 0 && o.RefineHigh == 0 {
+	if options.RefineLow == 0 && options.RefineHigh == 0 {
 		return nil
 	}
 
-	if v4 != nil {
-		if err := validateRefineBoundsForAF("ipv4", 32, o.RefineLow, o.RefineHigh); err != nil {
+	if ipv4 != nil {
+		if err := validateRefineBoundsForAF("ipv4", 32, options.RefineLow, options.RefineHigh); err != nil {
 			return err
 		}
 	}
 
-	if v6 != nil {
-		if err := validateRefineBoundsForAF("ipv6", 128, o.RefineLow, o.RefineHigh); err != nil {
+	if ipv6 != nil {
+		if err := validateRefineBoundsForAF("ipv6", 128, options.RefineLow, options.RefineHigh); err != nil {
 			return err
 		}
 	}
 
-	if v4 == nil && v6 == nil && o.RefineHigh > 0 && o.RefineLow > o.RefineHigh {
+	if ipv4 == nil && ipv6 == nil && options.RefineHigh > 0 && options.RefineLow > options.RefineHigh {
 		return &ErrorValidation{
 			Field:  "refine_low",
-			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", o.RefineLow, o.RefineHigh),
+			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", options.RefineLow, options.RefineHigh),
 		}
 	}
 
 	return nil
 }
 
-func validateRefineBoundsForAF(af string, maxBits, refineLow, refineHigh uint8) error {
+func validateRefineBoundsForAF(family string, maxBits, refineLow, refineHigh uint8) error {
 
-	hi := refineHigh
-	if hi == 0 {
-		hi = maxBits
+	high := refineHigh
+	if high == 0 {
+		high = maxBits
 	}
 
-	if refineLow > maxBits || hi > maxBits {
+	if refineLow > maxBits || high > maxBits {
 		return &ErrorValidation{
 			Field:  "refine",
-			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", refineLow, hi, maxBits, af),
+			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", refineLow, high, maxBits, family),
 		}
 	}
 
-	if refineLow > hi {
+	if refineLow > high {
 		return &ErrorValidation{
 			Field:  "refine_low",
-			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", refineLow, hi),
+			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", refineLow, high),
 		}
 	}
 
 	return nil
 }
 
-func stripTreeBogons(t *radix.Tree, origins *expand.OriginIndex) int {
+func stripTreeBogons(tree *radix.Tree, origins *expand.OriginIndex) int {
 
-	if t == nil {
+	if tree == nil {
 		return 0
 	}
 
-	removed := t.StripBogons()
+	removed := tree.StripBogons()
 	if removed > 0 && origins != nil {
 		for p := range origins.All() {
-			if p.Addr().Is6() == t.IsIPv6() && radix.IsBogon(p) {
+			if p.Addr().Is6() == tree.IsIPv6() && radix.IsBogon(p) {
 				origins.Delete(p)
 			}
 		}
@@ -233,14 +234,14 @@ func stripTreeBogons(t *radix.Tree, origins *expand.OriginIndex) int {
 	return removed
 }
 
-func pruneTreeRPKI(t *radix.Tree, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy, stats *ExpansionStats) {
+func pruneTreeRPKI(tree *radix.Tree, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy, stats *ExpansionStats) {
 
-	if t == nil || table == nil {
+	if tree == nil || table == nil {
 		return
 	}
 
 	var toDelete []netip.Prefix
-	for e := range t.Entries() {
+	for e := range tree.Entries() {
 		keep, valid := evaluatePrefixForPruning(e.Prefix, origins, table, unknownPolicy)
 		if !keep {
 			toDelete = append(toDelete, e.Prefix)
@@ -254,20 +255,20 @@ func pruneTreeRPKI(t *radix.Tree, origins *expand.OriginIndex, table *rpki.Table
 		}
 	}
 
-	for _, p := range toDelete {
-		if t.Delete(p) {
+	for _, prefix := range toDelete {
+		if tree.Delete(prefix) {
 			stats.RPKIDroppedInvalid++
 		}
 
 		if origins != nil {
-			origins.Delete(p)
+			origins.Delete(prefix)
 		}
 	}
 }
 
-func evaluatePrefixForPruning(p netip.Prefix, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy) (keep, hasValid bool) {
+func evaluatePrefixForPruning(prefix netip.Prefix, origins *expand.OriginIndex, table *rpki.Table, unknownPolicy UnknownOriginPolicy) (keep, hasValid bool) {
 
-	info, found := origins.Lookup(p)
+	info, found := origins.Lookup(prefix)
 	if !found || len(info.ASNs) == 0 {
 		if unknownPolicy == UnknownOriginDrop {
 			return false, false
@@ -279,7 +280,7 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expand.OriginIndex, table
 	var surviving []asn.ASN
 	hasNotFound := false
 	for _, origin := range info.ASNs {
-		switch table.Validate(p, uint32(origin)) {
+		switch table.Validate(prefix, uint32(origin)) {
 		case rpki.Valid:
 			hasValid = true
 			surviving = append(surviving, origin)
@@ -295,8 +296,8 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expand.OriginIndex, table
 
 	if len(surviving) == 0 {
 		if info.Unknown && unknownPolicy != UnknownOriginDrop {
-			origins.Delete(p)
-			origins.MarkUnknown(p, expand.OriginSourceStatic)
+			origins.Delete(prefix)
+			origins.MarkUnknown(prefix, expand.OriginSourceStatic)
 			return true, false
 		}
 
@@ -304,17 +305,17 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expand.OriginIndex, table
 	}
 
 	if len(surviving) < len(info.ASNs) {
-		origins.Delete(p)
+		origins.Delete(prefix)
 		for _, a := range surviving {
-			origins.AddOrigin(p, a, "")
+			origins.AddOrigin(prefix, a, "")
 		}
 
 		if info.Unknown && unknownPolicy != UnknownOriginDrop {
-			origins.MarkUnknown(p, "")
+			origins.MarkUnknown(prefix, "")
 		}
 
 		for _, src := range info.Sources {
-			origins.AddOrigin(p, surviving[0], src)
+			origins.AddOrigin(prefix, surviving[0], src)
 		}
 	}
 
@@ -328,11 +329,11 @@ func evaluatePrefixForPruning(p netip.Prefix, origins *expand.OriginIndex, table
 // matched, since none can be validated.
 func rpkiRefineLimit(origins *expand.OriginIndex, table *rpki.Table) func(netip.Prefix) uint8 {
 
-	return func(p netip.Prefix) uint8 {
+	return func(prefix netip.Prefix) uint8 {
 
-		info, found := origins.Lookup(p)
+		info, found := origins.Lookup(prefix)
 		if !found || info.Unknown {
-			return table.MaxSafeLength(p, nil)
+			return table.MaxSafeLength(prefix, nil)
 		}
 
 		asns := make([]uint32, len(info.ASNs))
@@ -340,13 +341,13 @@ func rpkiRefineLimit(origins *expand.OriginIndex, table *rpki.Table) func(netip.
 			asns[i] = uint32(a)
 		}
 
-		return table.MaxSafeLength(p, asns)
+		return table.MaxSafeLength(prefix, asns)
 	}
 }
 
-func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8, limit func(netip.Prefix) uint8) {
+func applyRefine(tree *radix.Tree, defaultMax, refineLow, refineHigh uint8, limit func(netip.Prefix) uint8) {
 
-	if t == nil || (refineLow == 0 && refineHigh == 0) {
+	if tree == nil || (refineLow == 0 && refineHigh == 0) {
 		return
 	}
 
@@ -355,38 +356,38 @@ func applyRefine(t *radix.Tree, defaultMax, refineLow, refineHigh uint8, limit f
 		hi = defaultMax
 	}
 
-	t.RefineCapped(hi, limit)
+	tree.RefineCapped(hi, limit)
 	if refineLow > 0 {
-		t.RefineLowCapped(refineLow, limit)
+		tree.RefineLowCapped(refineLow, limit)
 	}
 }
 
-func countRetainedRoutes(t *radix.Tree, refineLow uint8) int {
+func countRetainedRoutes(tree *radix.Tree, refineLow uint8) int {
 
-	if t == nil {
+	if tree == nil {
 		return 0
 	}
 
-	n := 0
-	for e := range t.Entries() {
+	count := 0
+	for e := range tree.Entries() {
 		if refineLow > 0 && uint8(e.Prefix.Bits()) < refineLow { //nolint:gosec // Masked prefix Bits is 0..128.
 			continue
 		}
 
-		n++
+		count++
 	}
 
-	return n
+	return count
 }
 
-func countActiveEntries(t *radix.Tree) int {
+func countActiveEntries(tree *radix.Tree) int {
 
-	if t == nil {
+	if tree == nil {
 		return 0
 	}
 
 	n := 0
-	for range t.Entries() {
+	for range tree.Entries() {
 		n++
 	}
 

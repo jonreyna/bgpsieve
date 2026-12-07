@@ -148,8 +148,8 @@ func executeGenerate(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator
 
 func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generator, stdout, stderr io.Writer) error {
 
-	bw := bufio.NewWriterSize(stdout, 64*1024)
-	res, err := gen.Generate(ctx, &cfg.request, bw)
+	buffered := bufio.NewWriterSize(stdout, 64*1024)
+	res, err := gen.Generate(ctx, &cfg.request, buffered)
 	if err != nil {
 		if errors.Is(err, syscall.EPIPE) {
 			return nil
@@ -160,7 +160,7 @@ func executeStreaming(ctx context.Context, cfg *cliConfig, gen bgpsieve.Generato
 
 	logRPKIDebugStats(stderr, cfg, res)
 
-	if err := bw.Flush(); err != nil {
+	if err := buffered.Flush(); err != nil {
 		if errors.Is(err, syscall.EPIPE) {
 			return nil
 		}

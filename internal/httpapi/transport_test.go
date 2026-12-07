@@ -85,8 +85,8 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 		propagation.Baggage{},
 	))
 
-	sr := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	tracer := tp.Tracer("httpapi.test")
 
@@ -94,9 +94,9 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 	svcMetrics := obs.ServiceMetricsPrometheus(promReg)
 
 	var logBuf bytes.Buffer
-	lv := new(slog.LevelVar)
-	lv.Set(slog.LevelInfo)
-	logger, err := obs.NewLogger(&logBuf, "json", lv)
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(slog.LevelInfo)
+	logger, err := obs.NewLogger(&logBuf, "json", levelVar)
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
@@ -151,7 +151,7 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 		Metrics:       svcMetrics,
 		Tracer:        tracer,
 		Logger:        logger,
-		LevelVar:      lv,
+		LevelVar:      levelVar,
 		Ready:         ready,
 	})
 
@@ -161,9 +161,9 @@ func newTestStack(t *testing.T, mutateCfg func(*config.Config)) *testStack {
 		cache:         cache,
 		backendStatus: statusTracker,
 		ready:         ready,
-		levelVar:      lv,
+		levelVar:      levelVar,
 		promReg:       promReg,
-		spanRecorder:  sr,
+		spanRecorder:  recorder,
 		logBuf:        &logBuf,
 		expandCalls:   &expandCalls,
 		transformCall: &transformCalls,
@@ -174,7 +174,7 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 
 	t.Parallel()
 
-	st := newTestStack(t, nil)
+	state := newTestStack(t, nil)
 
 	// 1. First POST /v1/generate (Cisco JSON) -> MISS.
 	body := `{"vendor":"cisco","generation":"prefix_list","name":"ELTEL","objects":["AS-ELTEL"],"aggregate":true,"strip_bogons":true}`
@@ -182,7 +182,7 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 	rec := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, req)
+	state.handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK || rec.Header().Get("X-Cache") != "MISS" {
 		t.Fatalf("first generate: code=%d x-cache=%q body=%s", rec.Code, rec.Header().Get("X-Cache"), rec.Body.String())
@@ -207,28 +207,28 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(bodyJun))
 	req2.Header.Set("Accept", "text/plain")
 	rec2 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec2, req2)
+	state.handler.ServeHTTP(rec2, req2)
 
 	if rec2.Code != http.StatusOK || rec2.Header().Get("X-Cache") != "HIT" || !strings.HasPrefix(rec2.Header().Get("Content-Type"), "text/plain") {
 		t.Fatalf("second generate (text/plain): code=%d x-cache=%q ct=%q", rec2.Code, rec2.Header().Get("X-Cache"), rec2.Header().Get("Content-Type"))
 	}
 
-	if !strings.Contains(rec2.Body.String(), "term spec {") || st.expandCalls.Load() != 1 {
-		t.Fatalf("expected 1 upstream expansion + juniper text output, calls=%d out=%s", st.expandCalls.Load(), rec2.Body.String())
+	if !strings.Contains(rec2.Body.String(), "term spec {") || state.expandCalls.Load() != 1 {
+		t.Fatalf("expected 1 upstream expansion + juniper text output, calls=%d out=%s", state.expandCalls.Load(), rec2.Body.String())
 	}
 
 	// 3. Matching If-None-Match short-circuits with 304 BEFORE Transform runs!
-	beforeTransform := st.transformCall.Load()
+	beforeTransform := state.transformCall.Load()
 	req3 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
 	req3.Header.Set("If-None-Match", etag)
 	rec3 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec3, req3)
+	state.handler.ServeHTTP(rec3, req3)
 
 	if rec3.Code != http.StatusNotModified || rec3.Body.Len() != 0 {
 		t.Fatalf("304 check: code=%d body=%q", rec3.Code, rec3.Body.String())
 	}
 
-	if st.transformCall.Load() != beforeTransform {
+	if state.transformCall.Load() != beforeTransform {
 		t.Fatal("expected 304 Not Modified to short-circuit before Transform")
 	}
 
@@ -236,14 +236,14 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 	req4 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
 	req4.Header.Set("Cache-Control", "no-cache")
 	rec4 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec4, req4)
+	state.handler.ServeHTTP(rec4, req4)
 
-	if rec4.Code != http.StatusOK || st.expandCalls.Load() != 2 {
-		t.Fatalf("no-cache refresh: code=%d expandCalls=%d", rec4.Code, st.expandCalls.Load())
+	if rec4.Code != http.StatusOK || state.expandCalls.Load() != 2 {
+		t.Fatalf("no-cache refresh: code=%d expandCalls=%d", rec4.Code, state.expandCalls.Load())
 	}
 
 	// 5. Convenience GET endpoints: prefix-lists, as-paths (in & out), as-sets.
-	for _, tc := range []struct {
+	for _, test := range []struct {
 		path   string
 		substr string
 	}{
@@ -253,12 +253,12 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 		{"/v1/as-paths/juniper/AS-ELTEL?direction=out&asn=20597", "as-path"},
 		{"/v1/as-sets/juniper/AS-ELTEL?name=ASGRP", "as-list-group ASGRP"},
 	} {
-		gReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, http.NoBody)
+		gReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, test.path, http.NoBody)
 		gReq.Header.Set("Accept", "text/plain")
 		gRec := httptest.NewRecorder()
-		st.handler.ServeHTTP(gRec, gReq)
-		if gRec.Code != http.StatusOK || !strings.Contains(gRec.Body.String(), tc.substr) {
-			t.Errorf("GET %s: code=%d body=%q, want %q", tc.path, gRec.Code, gRec.Body.String(), tc.substr)
+		state.handler.ServeHTTP(gRec, gReq)
+		if gRec.Code != http.StatusOK || !strings.Contains(gRec.Body.String(), test.substr) {
+			t.Errorf("GET %s: code=%d body=%q, want %q", test.path, gRec.Code, gRec.Body.String(), test.substr)
 		}
 	}
 }
@@ -267,20 +267,20 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 
 	t.Parallel()
 
-	st := newTestStack(t, func(c *config.Config) {
+	state := newTestStack(t, func(c *config.Config) {
 		c.Server.CORSAllowedOrigins = []string{"https://netbox.example.net"}
 	})
 
 	// /v1/info attribution & allowlisted backends.
 	rec := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/info", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/info", http.NoBody))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Alexandre Snarskii") || !strings.Contains(rec.Body.String(), `"local"`) {
 		t.Fatalf("/v1/info unexpected: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// /v1/status starts in warming_up (< 10 lookups) and omits sensitive fields.
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/status", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/status", http.NoBody))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"warming_up"`) {
 		t.Fatalf("/v1/status warming_up unexpected: code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -288,12 +288,12 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 	// Drive 10 lookups -> /v1/status transitions to "active".
 	for range 10 {
 		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/AS-ELTEL", http.NoBody)
-		st.handler.ServeHTTP(httptest.NewRecorder(), r)
+		state.handler.ServeHTTP(httptest.NewRecorder(), r)
 	}
 
-	st.backendStatus.SetState("local", irrd.CircuitOpen)
+	state.backendStatus.SetState("local", irrd.CircuitOpen)
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/status", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/status", http.NoBody))
 	body := rec.Body.String()
 	if !strings.Contains(body, `"state":"active"`) || !strings.Contains(body, `"degraded_stale"`) {
 		t.Fatalf("/v1/status active+degraded unexpected: %s", body)
@@ -306,7 +306,7 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 
 	// Admin endpoints reject missing/bad token and accept valid bearer token.
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth /v1/cache/stats code = %d, want 401", rec.Code)
 	}
@@ -314,7 +314,7 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 	authReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody)
 	authReq.Header.Set("Authorization", "Bearer test-admin-secret")
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, authReq)
+	state.handler.ServeHTTP(rec, authReq)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hits":9`) {
 		t.Fatalf("auth /v1/cache/stats code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -322,36 +322,36 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 	delReq := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/v1/cache?object=AS-ELTEL&backend=local", http.NoBody)
 	delReq.Header.Set("Authorization", "Bearer test-admin-secret")
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, delReq)
-	if rec.Code != http.StatusNoContent || st.cache.Stats().Entries != 0 {
-		t.Fatalf("DELETE /v1/cache code=%d entries=%d", rec.Code, st.cache.Stats().Entries)
+	state.handler.ServeHTTP(rec, delReq)
+	if rec.Code != http.StatusNoContent || state.cache.Stats().Entries != 0 {
+		t.Fatalf("DELETE /v1/cache code=%d entries=%d", rec.Code, state.cache.Stats().Entries)
 	}
 
 	// Dynamic log-level toggle via PUT /admin/log-level.
 	lvlReq := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/admin/log-level", strings.NewReader(`{"level":"debug"}`))
 	lvlReq.Header.Set("Authorization", "Bearer test-admin-secret")
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, lvlReq)
-	if rec.Code != http.StatusOK || st.levelVar.Level() != slog.LevelDebug {
-		t.Fatalf("PUT /admin/log-level code=%d level=%v", rec.Code, st.levelVar.Level())
+	state.handler.ServeHTTP(rec, lvlReq)
+	if rec.Code != http.StatusOK || state.levelVar.Level() != slog.LevelDebug {
+		t.Fatalf("PUT /admin/log-level code=%d level=%v", rec.Code, state.levelVar.Level())
 	}
 
 	// Healthz / Readyz transitions.
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", http.NoBody))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/healthz code=%d", rec.Code)
 	}
 
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", http.NoBody))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/readyz ready code=%d", rec.Code)
 	}
 
-	st.ready.Store(false)
+	state.ready.Store(false)
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", http.NoBody))
+	state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", http.NoBody))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("/readyz draining code=%d, want 503", rec.Code)
 	}
@@ -360,13 +360,13 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 	optReq := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/v1/generate", http.NoBody)
 	optReq.Header.Set("Origin", "https://netbox.example.net")
 	rec = httptest.NewRecorder()
-	st.handler.ServeHTTP(rec, optReq)
+	state.handler.ServeHTTP(rec, optReq)
 	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://netbox.example.net" {
 		t.Fatalf("CORS preflight failed: code=%d hdr=%q", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
 	}
 
 	// SSRF non-allowlisted backend, IRRd injection, and max_prefixes 422.
-	for _, tc := range []struct {
+	for _, test := range []struct {
 		name     string
 		payload  string
 		wantCode int
@@ -376,16 +376,16 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 		{"unknown_json_field", `{"objects":["192.0.2.0/24"],"bogus":1}`, http.StatusBadRequest},
 		{"max_prefixes_422", `{"objects":["AS-ELTEL"],"max_prefixes":1}`, http.StatusUnprocessableEntity},
 	} {
-		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(tc.payload))
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(test.payload))
 		w := httptest.NewRecorder()
-		st.handler.ServeHTTP(w, r)
-		if w.Code != tc.wantCode || w.Header().Get("Content-Type") != "application/problem+json" {
-			t.Errorf("%s: code=%d ct=%q body=%s, want %d", tc.name, w.Code, w.Header().Get("Content-Type"), w.Body.String(), tc.wantCode)
+		state.handler.ServeHTTP(w, r)
+		if w.Code != test.wantCode || w.Header().Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s: code=%d ct=%q body=%s, want %d", test.name, w.Code, w.Header().Get("Content-Type"), w.Body.String(), test.wantCode)
 		}
 	}
 
 	// Internal metrics + pprof server.
-	metricsHandler := httpapi.NewAdminMetricsHandler(st.promReg, st.levelVar, true, nil)
+	metricsHandler := httpapi.NewAdminMetricsHandler(state.promReg, state.levelVar, true, nil)
 	rec = httptest.NewRecorder()
 	metricsHandler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", http.NoBody))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bgpsieve_requests_total") {
@@ -452,7 +452,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	}
 
 	// Enforce 429 + Retry-After on HTTP stack.
-	st := newTestStack(t, func(c *config.Config) {
+	state := newTestStack(t, func(c *config.Config) {
 		c.Limits.RateLimitRPMPerIP = 1
 		c.Limits.NoCacheLimitRPMPerIP = 1
 	})
@@ -462,7 +462,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
 	req1.RemoteAddr = "198.51.100.10:5000"
 	rec1 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec1, req1)
+	state.handler.ServeHTTP(rec1, req1)
 	if rec1.Code != http.StatusOK {
 		t.Fatalf("first allowed request code = %d", rec1.Code)
 	}
@@ -470,7 +470,7 @@ func TestPerIPLimiterAndTrustedProxyExtraction(t *testing.T) {
 	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
 	req2.RemoteAddr = "198.51.100.10:5001"
 	rec2 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec2, req2)
+	state.handler.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusTooManyRequests || rec2.Header().Get("Retry-After") == "" {
 		t.Fatalf("rate-limited response: code=%d retry-after=%q", rec2.Code, rec2.Header().Get("Retry-After"))
 	}
@@ -482,10 +482,10 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 
 	cache := httpapi.NewMemoryCache(16, 20*time.Millisecond, 5*time.Minute)
 	now := time.Now()
-	var mu sync.Mutex
+	var lock sync.Mutex
 	nowFn := func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
+		lock.Lock()
+		defer lock.Unlock()
 		return now
 	}
 
@@ -495,6 +495,7 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 	var failUpstream atomic.Bool
 
 	stub := bgpsieve.ExpanderFunc(func(ctx context.Context, _ *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 		n := calls.Add(1)
 		if n == 1 {
 			close(started)
@@ -514,7 +515,7 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 		return &bgpsieve.RawResult{V4: v4, IRRdQueries: 1}, nil
 	})
 
-	mw := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
+	middleware := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 		TTL:             20 * time.Millisecond,
 		StaleTTL:        5 * time.Minute,
 		UpstreamTimeout: 5 * time.Second,
@@ -527,7 +528,7 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 	ctxA, cancelA := context.WithCancel(context.Background())
 	errChA := make(chan error, 1)
 	go func() {
-		_, err := mw.Expand(ctxA, req)
+		_, err := middleware.Expand(ctxA, req)
 		errChA <- err
 	}()
 
@@ -535,11 +536,12 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 
 	// 49 concurrent callers join the same singleflight group.
 	const waiters = 49
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	errs := make(chan error, waiters)
 	for range waiters {
-		wg.Go(func() {
-			res, err := mw.Expand(context.Background(), req)
+		group.Go(func() {
+
+			res, err := middleware.Expand(context.Background(), req)
 			if err != nil || res == nil || res.V4.Len() != 1 {
 				errs <- errors.New("waiter failed")
 			}
@@ -553,7 +555,7 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 	}
 
 	close(release)
-	wg.Wait()
+	group.Wait()
 	close(errs)
 
 	for err := range errs {
@@ -565,12 +567,12 @@ func TestDetachedSingleflightCoalescingAndStaleIfError(t *testing.T) {
 	}
 
 	// Advance clock past fresh TTL (within StaleTTL) and simulate upstream outage -> stale-if-error!
-	mu.Lock()
+	lock.Lock()
 	now = now.Add(time.Minute)
-	mu.Unlock()
+	lock.Unlock()
 	failUpstream.Store(true)
 
-	staleRes, err := mw.Expand(context.Background(), req)
+	staleRes, err := middleware.Expand(context.Background(), req)
 	if err != nil || staleRes == nil || staleRes.V4.Len() != 1 {
 		t.Fatalf("stale-if-error failed: res=%v err=%v", staleRes, err)
 	}
@@ -584,33 +586,34 @@ func TestHTTPConcurrentMultiVendorRaceStress(t *testing.T) {
 
 	t.Parallel()
 
-	st := newTestStack(t, func(c *config.Config) {
+	state := newTestStack(t, func(c *config.Config) {
 		c.Limits.MaxConcurrentRequests = 128
 	})
 
 	vendors := []string{"cisco", "cisco-xr", "juniper", "json", "bird", "openbgpd", "nokia", "nokia-md", "huawei"}
 
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	errCh := make(chan error, 100)
 	for i := range 100 {
 		idx := i
-		wg.Go(func() {
-			v := vendors[idx%len(vendors)]
-			payload := `{"vendor":"` + v + `","objects":["AS-ELTEL"],"strip_bogons":true}`
+		group.Go(func() {
+
+			value := vendors[idx%len(vendors)]
+			payload := `{"vendor":"` + value + `","objects":["AS-ELTEL"],"strip_bogons":true}`
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(payload))
 			if idx%2 == 0 {
 				req.Header.Set("Accept", "text/plain")
 			}
 
 			rec := httptest.NewRecorder()
-			st.handler.ServeHTTP(rec, req)
+			state.handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
-				errCh <- errors.New("stress request failed: " + v)
+				errCh <- errors.New("stress request failed: " + value)
 			}
 		})
 	}
 
-	wg.Wait()
+	group.Wait()
 	close(errCh)
 	for err := range errCh {
 		t.Fatal(err)
@@ -622,17 +625,17 @@ func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
 	t.Parallel()
 
 	// MemoryCache LRU eviction + StaleUntil expiration.
-	mc := httpapi.NewMemoryCache(2, time.Minute, time.Minute)
+	cache := httpapi.NewMemoryCache(2, time.Minute, time.Minute)
 	now := time.Now()
-	mc.Set(context.Background(), "k1", &httpapi.CachedExpansion{Backend: "b1", Objects: []string{"AS1"}, StaleUntil: now.Add(time.Minute)})
-	mc.Set(context.Background(), "k2", &httpapi.CachedExpansion{Backend: "b2", Objects: []string{"AS2"}, StaleUntil: now.Add(time.Minute)})
-	mc.Set(context.Background(), "k3", &httpapi.CachedExpansion{Backend: "b3", Objects: []string{"AS3"}, StaleUntil: now.Add(-time.Second)})
+	cache.Set(context.Background(), "k1", &httpapi.CachedExpansion{Backend: "b1", Objects: []string{"AS1"}, StaleUntil: now.Add(time.Minute)})
+	cache.Set(context.Background(), "k2", &httpapi.CachedExpansion{Backend: "b2", Objects: []string{"AS2"}, StaleUntil: now.Add(time.Minute)})
+	cache.Set(context.Background(), "k3", &httpapi.CachedExpansion{Backend: "b3", Objects: []string{"AS3"}, StaleUntil: now.Add(-time.Second)})
 
-	if mc.Stats().Evictions != 1 {
-		t.Fatalf("Evictions = %d, want 1", mc.Stats().Evictions)
+	if cache.Stats().Evictions != 1 {
+		t.Fatalf("Evictions = %d, want 1", cache.Stats().Evictions)
 	}
 
-	if _, ok := mc.Get(context.Background(), "k3"); ok {
+	if _, ok := cache.Get(context.Background(), "k3"); ok {
 		t.Fatal("expected expired k3 to miss")
 	}
 
@@ -646,6 +649,7 @@ func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
 
 	var mode atomic.Int32
 	stubExp := bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 		switch mode.Load() {
 		case 1:
 			return nil, irrd.ErrCircuitOpen
@@ -658,19 +662,19 @@ func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
 		}
 	})
 
-	h := httpapi.NewHandler(&httpapi.ServerDeps{
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:   cfg,
 		Version:  "test",
 		Expander: stubExp,
 	})
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody))
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/cache/stats", http.NoBody))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("disabled admin code = %d, want 404", rec.Code)
 	}
 
-	for _, tc := range []struct {
+	for _, test := range []struct {
 		m    int32
 		want int
 	}{
@@ -678,16 +682,16 @@ func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
 		{1, http.StatusServiceUnavailable},
 		{2, http.StatusGatewayTimeout},
 	} {
-		mode.Store(tc.m)
+		mode.Store(test.m)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["AS-X"]}`)))
-		if w.Code != tc.want {
-			t.Errorf("mode %d: code=%d, want %d (body=%s)", tc.m, w.Code, tc.want, w.Body.String())
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["AS-X"]}`)))
+		if w.Code != test.want {
+			t.Errorf("mode %d: code=%d, want %d (body=%s)", test.m, w.Code, test.want, w.Body.String())
 		}
 	}
 
 	// Convenience query validation errors.
-	for _, q := range []string{
+	for _, query := range []string{
 		"/v1/prefix-lists/cisco/AS1?asn=bad",
 		"/v1/prefix-lists/cisco/AS1?max_prefixes=bad",
 		"/v1/prefix-lists/cisco/AS1?refine_low=999",
@@ -698,9 +702,9 @@ func TestEdgeCasesCacheEvictionAdminDisabledAndProblemCodes(t *testing.T) {
 		"/v1/prefix-lists/juniper/192.0.2.0?af=mixed",
 	} {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, q, http.NoBody))
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, query, http.NoBody))
 		if w.Code < 400 {
-			t.Errorf("GET %s expected error status, got %d", q, w.Code)
+			t.Errorf("GET %s expected error status, got %d", query, w.Code)
 		}
 	}
 }
@@ -711,14 +715,14 @@ func TestPR8ReviewRegressions(t *testing.T) {
 
 	// 1. ETag must reflect resolved formatter ASN when asn32 is toggled on Cisco with 32-bit as_number
 	// in bgpq3 mode, the only mode where asn32 matters.
-	st := newTestStack(t, func(c *config.Config) {
+	state := newTestStack(t, func(c *config.Config) {
 		c.Server.CORSAllowedOrigins = []string{"https://netbox.example.net"}
 	})
 
 	req16 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
 		strings.NewReader(`{"compat":"bgpq3","vendor":"cisco","generation":"as-path","as_number":65536,"asn32":false,"objects":["AS100"]}`))
 	rec16 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec16, req16)
+	state.handler.ServeHTTP(rec16, req16)
 	if rec16.Code != http.StatusOK || !strings.Contains(rec16.Body.String(), "23456") {
 		t.Fatalf("asn32=false failed: code=%d body=%s", rec16.Code, rec16.Body.String())
 	}
@@ -728,7 +732,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 		strings.NewReader(`{"compat":"bgpq3","vendor":"cisco","generation":"as-path","as_number":65536,"asn32":true,"objects":["AS100"]}`))
 	req32.Header.Set("If-None-Match", etag16)
 	rec32 := httptest.NewRecorder()
-	st.handler.ServeHTTP(rec32, req32)
+	state.handler.ServeHTTP(rec32, req32)
 	if rec32.Code != http.StatusOK || rec32.Header().Get("ETag") == etag16 || !strings.Contains(rec32.Body.String(), "65536") {
 		t.Fatalf("asn32=true false 304 or identical ETag: code=%d etag16=%s etag32=%s body=%s",
 			rec32.Code, etag16, rec32.Header().Get("ETag"), rec32.Body.String())
@@ -736,7 +740,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 
 	// 2. Trailing data after JSON value must be rejected with 400.
 	trailRec := httptest.NewRecorder()
-	st.handler.ServeHTTP(trailRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
+	state.handler.ServeHTTP(trailRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
 		strings.NewReader(`{"objects":["192.0.2.0/24"]} garbage`)))
 	if trailRec.Code != http.StatusBadRequest {
 		t.Fatalf("trailing JSON code=%d, want 400", trailRec.Code)
@@ -746,7 +750,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	optReq := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/admin/log-level", http.NoBody)
 	optReq.Header.Set("Origin", "https://netbox.example.net")
 	optRec := httptest.NewRecorder()
-	st.handler.ServeHTTP(optRec, optReq)
+	state.handler.ServeHTTP(optRec, optReq)
 	if !strings.Contains(optRec.Header().Get("Access-Control-Allow-Methods"), "PUT") {
 		t.Fatalf("CORS methods missing PUT: %q", optRec.Header().Get("Access-Control-Allow-Methods"))
 	}
@@ -765,7 +769,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	}
 
 	// 5. Stale fallback rechecks nowFn() at failure time (does not serve entry expired during upstream call).
-	mc := httpapi.NewMemoryCache(8, time.Second, 5*time.Second)
+	cache := httpapi.NewMemoryCache(8, time.Second, 5*time.Second)
 	var clockMu sync.Mutex
 	curTime := time.Now()
 	nowFn := func() time.Time {
@@ -775,18 +779,19 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	}
 
 	expKey := &bgpsieve.ExpandRequest{Backend: "local", Objects: []string{"AS-STALE"}}
-	mc.Set(context.Background(), httpapi.CacheKey(expKey), &httpapi.CachedExpansion{
+	cache.Set(context.Background(), httpapi.CacheKey(expKey), &httpapi.CachedExpansion{
 		Raw:        &bgpsieve.RawResult{V4: radix.IPv4Tree()},
 		StoredAt:   curTime.Add(-2 * time.Second),
 		ExpiresAt:  curTime.Add(-1 * time.Second),
 		StaleUntil: curTime.Add(2 * time.Second),
 	})
 
-	staleMW := httpapi.ExpanderMiddlewareCache(mc, &httpapi.CacheMiddlewareOptions{
+	staleMW := httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
 		TTL:      time.Second,
 		StaleTTL: 5 * time.Second,
 		Now:      nowFn,
 	})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 		// Advance clock past StaleUntil while upstream call is executing.
 		clockMu.Lock()
 		curTime = curTime.Add(10 * time.Second)
@@ -810,12 +815,13 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	renderRelease := make(chan struct{})
 	var renderMode atomic.Int32
 
-	rend := bgpsieve.RendererFunc(func(_ context.Context, w io.Writer, _ *bgpsieve.Result, _ bgpsieve.Vendor, _ *format.Options) error {
+	rend := bgpsieve.RendererFunc(func(_ context.Context, writer io.Writer, _ *bgpsieve.Result, _ bgpsieve.Vendor, _ *format.Options) error {
+
 		switch renderMode.Load() {
 		case 1:
 			close(renderEntered)
 			<-renderRelease
-			_, err := w.Write([]byte("ok\n"))
+			_, err := writer.Write([]byte("ok\n"))
 			return err
 
 		case 2:
@@ -823,19 +829,19 @@ func TestPR8ReviewRegressions(t *testing.T) {
 
 		case 3:
 			// Exceed 32 KiB buffer to commit headers, then fail mid-stream.
-			if _, err := w.Write(bytes.Repeat([]byte("a"), 40*1024)); err != nil {
+			if _, err := writer.Write(bytes.Repeat([]byte("a"), 40*1024)); err != nil {
 				return err
 			}
 
 			return errors.New("post-commit stream failure")
 
 		default:
-			_, err := w.Write([]byte("ok\n"))
+			_, err := writer.Write([]byte("ok\n"))
 			return err
 		}
 	})
 
-	h := httpapi.NewHandler(&httpapi.ServerDeps{
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:  cfg,
 		Version: "test",
 		Expander: bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -849,24 +855,25 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	renderMode.Store(1)
 	done1 := make(chan int, 1)
 	go func() {
+
 		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
 		r.Header.Set("Accept", "text/plain")
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		done1 <- w.Code
 	}()
 
 	<-renderEntered
-	w2 := httptest.NewRecorder()
-	h.ServeHTTP(w2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/192.0.2.0", http.NoBody))
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/192.0.2.0", http.NoBody))
 	close(renderRelease)
 
 	if code1 := <-done1; code1 != http.StatusOK {
 		t.Fatalf("first request code=%d, want 200", code1)
 	}
 
-	if w2.Code != http.StatusTooManyRequests {
-		t.Fatalf("cross-route concurrent request during render got code=%d, want 429", w2.Code)
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("cross-route concurrent request during render got code=%d, want 429", second.Code)
 	}
 
 	// 6b. Pre-commit text/plain render error returns clean 502 application/problem+json.
@@ -874,7 +881,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	rPre := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
 	rPre.Header.Set("Accept", "text/plain")
 	wPre := httptest.NewRecorder()
-	h.ServeHTTP(wPre, rPre)
+	handler.ServeHTTP(wPre, rPre)
 	if wPre.Code != http.StatusBadGateway || wPre.Header().Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("pre-commit render error: code=%d ct=%q body=%q", wPre.Code, wPre.Header().Get("Content-Type"), wPre.Body.String())
 	}
@@ -885,7 +892,7 @@ func TestPR8ReviewRegressions(t *testing.T) {
 	rPost := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["192.0.2.0/24"]}`))
 	rPost.Header.Set("Accept", "text/plain")
 	wPost := httptest.NewRecorder()
-	if !serveAllowingAbort(h, wPost, rPost) {
+	if !serveAllowingAbort(handler, wPost, rPost) {
 		t.Fatal("post-commit stream error finished the response, want it aborted")
 	}
 
@@ -911,17 +918,17 @@ func TestStrictTransportSecurityHeader(t *testing.T) {
 		{name: "under_one_second_sends_none", maxAge: 500 * time.Millisecond, path: "/healthz", want: ""},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
-			st := newTestStack(t, func(c *config.Config) { c.Server.HSTSMaxAge = tc.maxAge })
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, http.NoBody)
+			st := newTestStack(t, func(c *config.Config) { c.Server.HSTSMaxAge = test.maxAge })
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, test.path, http.NoBody)
 			rec := httptest.NewRecorder()
 			st.handler.ServeHTTP(rec, req)
 
-			if got := rec.Header().Get("Strict-Transport-Security"); got != tc.want {
-				t.Fatalf("Strict-Transport-Security = %q, want %q", got, tc.want)
+			if got := rec.Header().Get("Strict-Transport-Security"); got != test.want {
+				t.Fatalf("Strict-Transport-Security = %q, want %q", got, test.want)
 			}
 		})
 	}
@@ -940,25 +947,25 @@ func TestRateLimitedRetryAfter(t *testing.T) {
 		{name: "one_per_minute_waits_a_minute", rpm: 1, want: "60"},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
-			st := newTestStack(t, func(c *config.Config) { c.Limits.RateLimitRPMPerIP = tc.rpm })
+			state := newTestStack(t, func(c *config.Config) { c.Limits.RateLimitRPMPerIP = test.rpm })
 			var rec *httptest.ResponseRecorder
-			for range tc.rpm + 1 {
+			for range test.rpm + 1 {
 				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/prefix-lists/cisco/AS20597", http.NoBody)
 				req.RemoteAddr = "198.51.100.20:5000"
 				rec = httptest.NewRecorder()
-				st.handler.ServeHTTP(rec, req)
+				state.handler.ServeHTTP(rec, req)
 			}
 
 			if rec.Code != http.StatusTooManyRequests {
-				t.Fatalf("request %d status = %d, want 429", tc.rpm+1, rec.Code)
+				t.Fatalf("request %d status = %d, want 429", test.rpm+1, rec.Code)
 			}
 
-			if got := rec.Header().Get("Retry-After"); got != tc.want {
-				t.Fatalf("Retry-After = %q, want %q", got, tc.want)
+			if got := rec.Header().Get("Retry-After"); got != test.want {
+				t.Fatalf("Retry-After = %q, want %q", got, test.want)
 			}
 		})
 	}
@@ -979,6 +986,7 @@ func TestRetryAfterSeconds(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+
 			t.Parallel()
 			if got := httpapi.RetryAfterSeconds(tc.err); got != tc.want {
 				t.Fatalf("RetryAfterSeconds(%v) = %d, want %d", tc.err, got, tc.want)
@@ -991,23 +999,24 @@ func TestSafetyOptionsNoDeleteAndFailOnMissing(t *testing.T) {
 
 	t.Parallel()
 
-	st := newTestStack(t, nil)
+	state := newTestStack(t, nil)
 
 	t.Run("no_delete_changes_output_and_etag", func(t *testing.T) {
+
 		t.Parallel()
 
 		req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"vendor":"cisco","objects":["192.0.2.0/24"]}`))
 		req1.Header.Set("Accept", "text/plain")
 		rec1 := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec1, req1)
+		state.handler.ServeHTTP(rec1, req1)
 
 		req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"vendor":"cisco","objects":["192.0.2.0/24"],"no_delete":true}`))
 		req2.Header.Set("Accept", "text/plain")
 		req2.Header.Set("If-None-Match", rec1.Header().Get("ETag"))
 		rec2 := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec2, req2)
+		state.handler.ServeHTTP(rec2, req2)
 
 		if rec2.Code != http.StatusOK || rec2.Header().Get("ETag") == rec1.Header().Get("ETag") {
 			t.Fatalf("no_delete ETag collision or status error: code=%d etag1=%s etag2=%s", rec2.Code, rec1.Header().Get("ETag"), rec2.Header().Get("ETag"))
@@ -1019,12 +1028,13 @@ func TestSafetyOptionsNoDeleteAndFailOnMissing(t *testing.T) {
 	})
 
 	t.Run("fail_on_missing_returns_404_not_found", func(t *testing.T) {
+
 		t.Parallel()
 
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"vendor":"cisco","objects":["AS-NO-SUCH-OBJECT"],"fail_on_missing":true}`))
 		rec := httptest.NewRecorder()
-		st.handler.ServeHTTP(rec, req)
+		state.handler.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not_found") {
 			t.Fatalf("fail_on_missing: code=%d body=%s, want 404 not_found", rec.Code, rec.Body.String())

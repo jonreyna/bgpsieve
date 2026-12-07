@@ -28,28 +28,28 @@ func NewBackendStatus(backendNames []string) *BackendStatus {
 }
 
 // SetState updates backend's recorded circuit state.
-func (t *BackendStatus) SetState(backend string, state irrd.CircuitState) {
+func (status *BackendStatus) SetState(backend string, state irrd.CircuitState) {
 
-	if t == nil || backend == "" {
+	if status == nil || backend == "" {
 		return
 	}
 
-	t.mu.Lock()
-	t.states[backend] = state
-	t.mu.Unlock()
+	status.mu.Lock()
+	status.states[backend] = state
+	status.mu.Unlock()
 }
 
 // Snapshot returns a map of backend name to public status string
 // ("healthy" for closed/half-open, "degraded_stale" for open).
-func (t *BackendStatus) Snapshot() (overall string, backends map[string]string) {
+func (status *BackendStatus) Snapshot() (overall string, backends map[string]string) {
 
-	if t == nil {
+	if status == nil {
 		return "healthy", map[string]string{}
 	}
 
-	t.mu.RLock()
-	cp := maps.Clone(t.states)
-	t.mu.RUnlock()
+	status.mu.RLock()
+	cp := maps.Clone(status.states)
+	status.mu.RUnlock()
 
 	overall = "healthy"
 	backends = make(map[string]string, len(cp))

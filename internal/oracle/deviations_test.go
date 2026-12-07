@@ -21,6 +21,7 @@ func TestIntentionalBgpq4Deviations(t *testing.T) {
 	// BGPQ4-1: upstream bgpq4 main.c checks *(mc+1) == '\n' instead of 'n',
 	// rejecting \n in -M match strings. bgpsieve unescapes \n properly.
 	t.Run("juniper_match_newline_escape", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBgpq4, []string{
@@ -121,16 +122,16 @@ func TestNativeModeDeviations(t *testing.T) {
 
 		t.Parallel()
 
-		for _, tc := range []struct {
+		for _, test := range []struct {
 			args []string
 			hint string
 		}{
 			{[]string{"-n2", "AS-BASIC"}, "--vendor nokia-srl"},
 			{[]string{"-H", "65000", "AS-BASIC"}, "--compat bgpq4"},
 		} {
-			_, errOut, code := run(t, goBin, tc.args...)
-			if code != 1 || !strings.Contains(errOut, tc.hint) {
-				t.Errorf("native %v: code=%d err=%q, want exit 1 naming %s", tc.args, code, errOut, tc.hint)
+			_, errOut, code := run(t, goBin, test.args...)
+			if code != 1 || !strings.Contains(errOut, test.hint) {
+				t.Errorf("native %v: code=%d err=%q, want exit 1 naming %s", test.args, code, errOut, test.hint)
 			}
 		}
 	})
@@ -167,14 +168,14 @@ func TestDocumentedDeviationsHaveTests(t *testing.T) {
 	}
 
 	var allTestSrc strings.Builder
-	for _, f := range entries {
-		if f == "deviations_test.go" {
+	for _, file := range entries {
+		if file == "deviations_test.go" {
 			continue
 		}
 
-		b, readErr := os.ReadFile(f)
+		b, readErr := os.ReadFile(file)
 		if readErr != nil {
-			t.Fatalf("read %s: %v", f, readErr)
+			t.Fatalf("read %s: %v", file, readErr)
 		}
 
 		allTestSrc.Write(b)

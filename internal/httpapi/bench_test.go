@@ -37,6 +37,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 	b.Cleanup(func() { _ = srv.Close() })
 
 	newBenchHandler := func(cacheTTL time.Duration) http.Handler {
+
 		cfg := config.Default()
 		cfg.IRRd.Backends = map[string]string{"mock": srv.Addr()}
 		cfg.IRRd.DefaultBackend = "mock"
@@ -80,13 +81,14 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 	payload := []byte(`{"vendor":"cisco","name":"BENCH","objects":["AS20597"],"aggregate":true}`)
 
 	b.Run("cache_hit_text_plain_stream", func(b *testing.B) {
-		h := newBenchHandler(10 * time.Minute)
+
+		handler := newBenchHandler(10 * time.Minute)
 
 		// Warm the raw expansion cache.
 		warmReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", bytes.NewReader(payload))
 		warmReq.Header.Set("Accept", "text/plain")
 		warmRec := httptest.NewRecorder()
-		h.ServeHTTP(warmRec, warmReq)
+		handler.ServeHTTP(warmRec, warmReq)
 		if warmRec.Code != http.StatusOK {
 			b.Fatalf("warmup status = %d", warmRec.Code)
 		}
@@ -96,7 +98,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", bytes.NewReader(payload))
 			req.Header.Set("Accept", "text/plain")
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
+			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
 				b.Fatalf("status = %d", rec.Code)
 			}
@@ -104,12 +106,13 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 	})
 
 	b.Run("cache_hit_etag_304", func(b *testing.B) {
-		h := newBenchHandler(10 * time.Minute)
+
+		httpHandler := newBenchHandler(10 * time.Minute)
 
 		warmReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", bytes.NewReader(payload))
 		warmReq.Header.Set("Accept", "text/plain")
 		warmRec := httptest.NewRecorder()
-		h.ServeHTTP(warmRec, warmReq)
+		httpHandler.ServeHTTP(warmRec, warmReq)
 		etag := warmRec.Header().Get("ETag")
 		if etag == "" {
 			b.Fatal("missing ETag header")
@@ -121,7 +124,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 			req.Header.Set("Accept", "text/plain")
 			req.Header.Set("If-None-Match", etag)
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
+			httpHandler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusNotModified {
 				b.Fatalf("status = %d, want 304", rec.Code)
 			}
@@ -129,12 +132,13 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 	})
 
 	b.Run("cross_vendor_cache_hit_json", func(b *testing.B) {
-		h := newBenchHandler(10 * time.Minute)
+
+		header := newBenchHandler(10 * time.Minute)
 
 		// Warm with Cisco, benchmark Juniper rendering from cached raw expansion.
 		warmReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", bytes.NewReader(payload))
 		warmRec := httptest.NewRecorder()
-		h.ServeHTTP(warmRec, warmReq)
+		header.ServeHTTP(warmRec, warmReq)
 
 		juniperPayload := []byte(`{"vendor":"juniper","generation":"eacl","name":"BENCH","objects":["AS20597"],"aggregate":true}`)
 
@@ -142,7 +146,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 		for b.Loop() {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", bytes.NewReader(juniperPayload))
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
+			header.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
 				b.Fatalf("status = %d", rec.Code)
 			}

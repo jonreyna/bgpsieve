@@ -20,21 +20,21 @@ import (
 // freshness against opts.MaxAge. Reading stops with ctx's error when ctx ends.
 func LoadFile(ctx context.Context, path string, opts *LoadOptions) (*Table, error) {
 
-	o := normalizeLoadOptions(opts)
-	data, info, err := ctxfile.ReadFile(ctx, path, o.MaxBytes, nil)
+	options := normalizeLoadOptions(opts)
+	data, info, err := ctxfile.ReadFile(ctx, path, options.MaxBytes, nil)
 	if err != nil {
 		return nil, fmt.Errorf("read VRP file %q: %w", path, err)
 	}
 
-	if o.Source == "" {
-		o.Source = path
+	if options.Source == "" {
+		options.Source = path
 	}
 
-	if o.FallbackTimestamp.IsZero() {
-		o.FallbackTimestamp = info.ModTime().UTC()
+	if options.FallbackTimestamp.IsZero() {
+		options.FallbackTimestamp = info.ModTime().UTC()
 	}
 
-	return LoadJSON(bytes.NewReader(data), &o)
+	return LoadJSON(bytes.NewReader(data), &options)
 }
 
 // LoadJSON parses validator VRP JSON from r into an immutable [*Table].
@@ -45,15 +45,15 @@ func LoadFile(ctx context.Context, path string, opts *LoadOptions) (*Table, erro
 // empty table would leave every route NotFound.
 func LoadJSON(r io.Reader, opts *LoadOptions) (*Table, error) {
 
-	o := normalizeLoadOptions(opts)
+	options := normalizeLoadOptions(opts)
 
-	rawBytes, err := io.ReadAll(io.LimitReader(r, o.MaxBytes+1))
+	rawBytes, err := io.ReadAll(io.LimitReader(r, options.MaxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read VRP payload: %w", err)
 	}
 
-	if int64(len(rawBytes)) > o.MaxBytes {
-		return nil, fmt.Errorf("%w: VRP payload exceeds %d bytes", ErrPayloadTooLarge, o.MaxBytes)
+	if int64(len(rawBytes)) > options.MaxBytes {
+		return nil, fmt.Errorf("%w: VRP payload exceeds %d bytes", ErrPayloadTooLarge, options.MaxBytes)
 	}
 
 	var doc rawVRPDocument
@@ -65,20 +65,20 @@ func LoadJSON(r io.Reader, opts *LoadOptions) (*Table, error) {
 		return nil, fmt.Errorf("%w: missing \"roas\" array", ErrInvalidVRP)
 	}
 
-	if len(doc.ROAs) > o.MaxVRPs {
-		return nil, fmt.Errorf("%w: %d entries exceeds limit %d", ErrTooManyVRPs, len(doc.ROAs), o.MaxVRPs)
+	if len(doc.ROAs) > options.MaxVRPs {
+		return nil, fmt.Errorf("%w: %d entries exceeds limit %d", ErrTooManyVRPs, len(doc.ROAs), options.MaxVRPs)
 	}
 
 	vrps := make([]VRP, 0, len(doc.ROAs))
 	malformed := 0
 	for _, entry := range doc.ROAs {
-		v, ok := decodeROAEntry(entry)
+		value, ok := decodeROAEntry(entry)
 		if !ok {
 			malformed++
 			continue
 		}
 
-		vrps = append(vrps, v)
+		vrps = append(vrps, value)
 	}
 
 	if len(vrps) == 0 {
@@ -87,15 +87,15 @@ func LoadJSON(r io.Reader, opts *LoadOptions) (*Table, error) {
 
 	meta := Metadata{
 		GeneratedAt: parseDocumentTimestamp(doc.Metadata),
-		ModifiedAt:  o.FallbackTimestamp.UTC(),
-		LoadedAt:    o.Now().UTC(),
-		Source:      o.Source,
+		ModifiedAt:  options.FallbackTimestamp.UTC(),
+		LoadedAt:    options.Now().UTC(),
+		Source:      options.Source,
 		Malformed:   malformed,
 	}
 
 	table := NewTable(vrps, &meta)
-	if o.MaxAge > 0 {
-		if err := table.CheckFreshness(o.Now().UTC(), o.MaxAge); err != nil {
+	if options.MaxAge > 0 {
+		if err := table.CheckFreshness(options.Now().UTC(), options.MaxAge); err != nil {
 			return nil, err
 		}
 	}
@@ -110,7 +110,7 @@ func decodeROAEntry(entry rawROAEntry) (VRP, bool) {
 		return VRP{}, false
 	}
 
-	p, err := netip.ParsePrefix(strings.TrimSpace(entry.Prefix))
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(entry.Prefix))
 	if err != nil {
 		return VRP{}, false
 	}
@@ -122,21 +122,21 @@ func decodeROAEntry(entry rawROAEntry) (VRP, bool) {
 		}
 
 		// Explicitly distinguish explicit maxLength == 0 on a non-/0 prefix as malformed.
-		if *entry.MaxLength == 0 && p.Bits() > 0 {
+		if *entry.MaxLength == 0 && prefix.Bits() > 0 {
 			return VRP{}, false
 		}
 
 		maxLen = uint8(*entry.MaxLength)
 	}
 
-	v := VRP{
-		Prefix:    p,
+	value := VRP{
+		Prefix:    prefix,
 		MaxLength: maxLen,
 		ASN:       asnVal,
 		TA:        strings.TrimSpace(entry.TA),
 	}
 
-	return v.Normalize()
+	return value.Normalize()
 }
 
 func parseFlexibleASN(raw json.RawMessage) (uint32, bool) {
@@ -165,16 +165,16 @@ func parseFlexibleASN(raw json.RawMessage) (uint32, bool) {
 
 func parseASNString(raw string) (uint32, bool) {
 
-	s := strings.TrimSpace(raw)
-	if len(s) >= 2 && (s[0] == 'A' || s[0] == 'a') && (s[1] == 'S' || s[1] == 's') {
-		s = s[2:]
+	input := strings.TrimSpace(raw)
+	if len(input) >= 2 && (input[0] == 'A' || input[0] == 'a') && (input[1] == 'S' || input[1] == 's') {
+		input = input[2:]
 	}
 
-	if s == "" {
+	if input == "" {
 		return 0, false
 	}
 
-	v, err := strconv.ParseUint(s, 10, 32)
+	v, err := strconv.ParseUint(input, 10, 32)
 	if err != nil {
 		return 0, false
 	}

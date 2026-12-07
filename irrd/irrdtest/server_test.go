@@ -85,27 +85,27 @@ func TestServerRouteObjectsKeyedLikeIRRd4(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			resps, err := pool.QueryBatch(context.Background(), &irrd.BatchRequest{
 				Backend:  "local",
 				Addr:     srv.Addr(),
-				Sources:  tc.sources,
-				Commands: []string{tc.cmd},
+				Sources:  test.sources,
+				Commands: []string{test.cmd},
 			})
 			if err != nil {
-				t.Fatalf("QueryBatch(%q) error: %v", tc.cmd, err)
+				t.Fatalf("QueryBatch(%q) error: %v", test.cmd, err)
 			}
 
-			if got := resps[0].Code; got != tc.wantCode {
-				t.Fatalf("QueryBatch(%q) code = %c, want %c", tc.cmd, got, tc.wantCode)
+			if got := resps[0].Code; got != test.wantCode {
+				t.Fatalf("QueryBatch(%q) code = %c, want %c", test.cmd, got, test.wantCode)
 			}
 
-			if !slices.Equal(resps[0].Tokens, tc.wantTokens) {
-				t.Errorf("QueryBatch(%q) tokens = %q, want %q", tc.cmd, resps[0].Tokens, tc.wantTokens)
+			if !slices.Equal(resps[0].Tokens, test.wantTokens) {
+				t.Errorf("QueryBatch(%q) tokens = %q, want %q", test.cmd, resps[0].Tokens, test.wantTokens)
 			}
 		})
 	}

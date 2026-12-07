@@ -44,13 +44,13 @@ func TestDuplicateStaticRangesEnforceCumulativeBudget(t *testing.T) {
 	t.Parallel()
 
 	eng := NewEngine(nil)
-	q := &Query{
+	query := &Query{
 		Objects:                  []string{"192.0.2.0/24^25-26", "192.0.2.0/24^25-26"},
 		ExpandPrefixes:           true,
 		MaxExpandedRangePrefixes: 8,
 	}
 
-	if _, err := eng.Expand(context.Background(), q); !errors.Is(err, radix.ErrRangeTooLarge) {
+	if _, err := eng.Expand(context.Background(), query); !errors.Is(err, radix.ErrRangeTooLarge) {
 		t.Fatalf("err = %v, want radix.ErrRangeTooLarge on duplicate range budget exhaustion", err)
 	}
 }
@@ -70,6 +70,7 @@ func TestBFSHandlesDirtyRouteSetAndIPv6MembersWithoutAbort(t *testing.T) {
 	srv.SetFixture("", "!gas20597", "81.9.0.0/24")
 
 	eng := NewEngine(irrd.QuerierFunc(func(ctx context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
 		for _, cmd := range req.Commands {
 			if cmd == "!iRS-DIRTY" || cmd == "!i2001:db8::/32" || cmd == "!iAS20597:RS-ROUTES" {
 				t.Errorf("BFS misclassified non-AS-SET token as sub-AS-SET query: %q", cmd)

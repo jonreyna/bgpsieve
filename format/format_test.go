@@ -587,24 +587,25 @@ func TestGoldenMatrix(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			spec, ok := reg.Lookup(tc.vendor)
+			spec, ok := reg.Lookup(test.vendor)
 			if !ok {
-				t.Fatalf("vendor %q not registered", tc.vendor)
+				t.Fatalf("vendor %q not registered", test.vendor)
 			}
 
 			var buf bytes.Buffer
-			if err := spec.Formatter.Format(context.Background(), &buf, tc.res, tc.opts); err != nil {
+			if err := spec.Formatter.Format(context.Background(), &buf, test.res, test.opts); err != nil {
 				t.Fatalf("Format failed: %v", err)
 			}
 
 			got := buf.String()
-			assertGolden(t, tc.name, got)
+			assertGolden(t, test.name, got)
 
-			if tc.vendor == format.VendorJSON && !json.Valid(buf.Bytes()) {
+			if test.vendor == format.VendorJSON && !json.Valid(buf.Bytes()) {
 				t.Errorf("JSON output is not valid RFC 8259 JSON:\n%s", got)
 			}
 		})
@@ -681,13 +682,13 @@ func TestCustomFormatErrorsAndShortPatterns(t *testing.T) {
 	// Empty and 1-char format strings (C bgpq3 had strlen(format-2) UB here).
 	res := &format.Result{V4: buildV4Tree(t, false, "192.0.2.0/24")}
 	for _, pat := range []string{"", "x", `\x`, `\\`, "%n"} {
-		cf, err := format.CompileCustom(pat)
+		custom, err := format.CompileCustom(pat)
 		if err != nil {
 			t.Fatalf("CompileCustom(%q) unexpected err: %v", pat, err)
 		}
 
 		var buf bytes.Buffer
-		if err := cf.Format(context.Background(), &buf, res, &format.Options{}); err != nil {
+		if err := custom.Format(context.Background(), &buf, res, &format.Options{}); err != nil {
 			t.Fatalf("Format(%q) unexpected err: %v", pat, err)
 		}
 
@@ -867,20 +868,20 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 	}
 
 	// Register error cases and Clone isolation.
-	cp := reg.Clone()
-	if err := cp.Register(nil); !errors.Is(err, format.ErrUnsupportedVendor) {
+	cloned := reg.Clone()
+	if err := cloned.Register(nil); !errors.Is(err, format.ErrUnsupportedVendor) {
 		t.Fatalf("nil vendor err = %v, want ErrUnsupportedVendor", err)
 	}
 
-	if err := cp.Register(&format.VendorSpec{}); !errors.Is(err, format.ErrUnsupportedVendor) {
+	if err := cloned.Register(&format.VendorSpec{}); !errors.Is(err, format.ErrUnsupportedVendor) {
 		t.Fatalf("empty vendor err = %v, want ErrUnsupportedVendor", err)
 	}
 
-	if err := cp.Register(&format.VendorSpec{Vendor: "custom"}); !errors.Is(err, format.ErrUnsupportedVendor) {
+	if err := cloned.Register(&format.VendorSpec{Vendor: "custom"}); !errors.Is(err, format.ErrUnsupportedVendor) {
 		t.Fatalf("nil formatter err = %v, want ErrUnsupportedVendor", err)
 	}
 
-	if err := cp.Register(&juniper); !errors.Is(err, format.ErrDuplicateVendor) {
+	if err := cloned.Register(&juniper); !errors.Is(err, format.ErrDuplicateVendor) {
 		t.Fatalf("duplicate vendor err = %v, want ErrDuplicateVendor", err)
 	}
 
@@ -889,7 +890,7 @@ func TestRegistryCapabilitiesAndErrors(t *testing.T) {
 		Formatter: format.Func(func(context.Context, io.Writer, *format.Result, *format.Options) error { return nil }),
 	}
 
-	if err := cp.Register(&customSpec); err != nil {
+	if err := cloned.Register(&customSpec); err != nil {
 		t.Fatalf("Register custom failed: %v", err)
 	}
 
@@ -967,12 +968,13 @@ func TestCollapseASNRangesAndConcurrentStateless(t *testing.T) {
 		ASNs: buildASNSet(100, 101, 200, 196618),
 	}
 
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	for _, spec := range reg.List() {
 		for range 8 {
-			wg.Add(1)
-			go func(s format.VendorSpec) {
-				defer wg.Done()
+			group.Add(1)
+			go func(vendorSpec format.VendorSpec) {
+
+				defer group.Done()
 
 				var buf bytes.Buffer
 				opts := &format.Options{
@@ -981,22 +983,22 @@ func TestCollapseASNRangesAndConcurrentStateless(t *testing.T) {
 					CustomFormat: "%n/%l\n",
 				}
 
-				if err := s.Formatter.Format(context.Background(), &buf, res, opts); err != nil {
-					t.Errorf("concurrent %s failed: %v", s.Vendor, err)
+				if err := vendorSpec.Formatter.Format(context.Background(), &buf, res, opts); err != nil {
+					t.Errorf("concurrent %s failed: %v", vendorSpec.Vendor, err)
 				}
 			}(spec)
 		}
 	}
 
-	wg.Wait()
+	group.Wait()
 }
 
 type errFailingWriter struct {
 	err error
 }
 
-func (e errFailingWriter) Write([]byte) (int, error) {
-	return 0, e.err
+func (writer errFailingWriter) Write([]byte) (int, error) {
+	return 0, writer.err
 }
 
 func TestAdditionalFormatBranches(t *testing.T) {
@@ -1105,17 +1107,17 @@ func TestAdditionalFormatBranches(t *testing.T) {
 	}
 
 	// Template nil result, IPv6-only data, empty stem, missing file.
-	tf, err := format.NewTemplate("v6only", "{{ range .Entries }}{{ ip .Prefix }}\n{{ end }}", 0)
+	tmpl, err := format.NewTemplate("v6only", "{{ range .Entries }}{{ ip .Prefix }}\n{{ end }}", 0)
 	if err != nil {
 		t.Fatalf("NewTemplate failed: %v", err)
 	}
 
-	if err := tf.Format(context.Background(), &buf, nil, nil); !errors.Is(err, format.ErrNilResult) {
+	if err := tmpl.Format(context.Background(), &buf, nil, nil); !errors.Is(err, format.ErrNilResult) {
 		t.Fatalf("Template nil result err = %v, want ErrNilResult", err)
 	}
 
 	buf.Reset()
-	if err := tf.Format(context.Background(), &buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{IPv6: true}); err != nil || buf.String() != "2001:db8::\n" {
+	if err := tmpl.Format(context.Background(), &buf, &format.Result{V6: buildV6Tree(t, false, "2001:db8::/32")}, &format.Options{IPv6: true}); err != nil || buf.String() != "2001:db8::\n" {
 		t.Fatalf("Template v6only = %q, err = %v", buf.String(), err)
 	}
 

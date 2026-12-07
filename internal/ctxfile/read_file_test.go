@@ -35,6 +35,7 @@ func TestReadFile(t *testing.T) {
 		{name: "reads_whole_file", path: path, limit: 100, want: "hello\n"},
 		{name: "reads_one_byte_past_limit", path: path, limit: 3, want: "hell"},
 		{name: "check_sees_open_file", path: path, limit: 100, want: "hello\n", check: func(info fs.FileInfo) error {
+
 			if info.Size() != 6 {
 				return errRefused
 			}
@@ -46,21 +47,21 @@ func TestReadFile(t *testing.T) {
 		{name: "missing_file", path: path + ".missing", limit: 100, wantErr: fs.ErrNotExist},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			if tc.cancel {
+			if test.cancel {
 				cancel()
 			}
 
-			data, info, err := ctxfile.ReadFile(ctx, tc.path, tc.limit, tc.check)
-			if !errors.Is(err, tc.wantErr) || string(data) != tc.want {
-				t.Fatalf("ReadFile = %q, %v; want %q, %v", data, err, tc.want, tc.wantErr)
+			data, info, err := ctxfile.ReadFile(ctx, test.path, test.limit, test.check)
+			if !errors.Is(err, test.wantErr) || string(data) != test.want {
+				t.Fatalf("ReadFile = %q, %v; want %q, %v", data, err, test.want, test.wantErr)
 			}
 
 			if (err == nil) != (info != nil) {

@@ -74,18 +74,18 @@ func checkPreviousFileInfo(info fs.FileInfo) error {
 // report writes how the new output compares with the previous file to
 // stderr and reports whether it changed. Lines are compared as a multiset,
 // so output whose lines only moved shows +0 -0 and is called reordered.
-func (p *previousOutput) report(stderr io.Writer, current []byte) (changed bool) {
+func (previous *previousOutput) report(stderr io.Writer, current []byte) (changed bool) {
 
-	changed, added, removed := diffOutput(p.data, current)
+	changed, added, removed := diffOutput(previous.data, current)
 	switch {
-	case p.missing:
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: not found, compared as empty: +%d -%d lines\n", p.path, added, removed)
+	case previous.missing:
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: not found, compared as empty: +%d -%d lines\n", previous.path, added, removed)
 
 	case changed && added == 0 && removed == 0:
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +0 -0 lines, reordered\n", p.path)
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +0 -0 lines, reordered\n", previous.path)
 
 	default:
-		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +%d -%d lines\n", p.path, added, removed)
+		_, _ = fmt.Fprintf(stderr, "bgpsieve: %s: +%d -%d lines\n", previous.path, added, removed)
 	}
 
 	return changed

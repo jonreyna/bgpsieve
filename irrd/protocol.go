@@ -193,13 +193,13 @@ func readLineBounded(br *bufio.Reader) (string, error) {
 	}
 }
 
-func readResponse(br *bufio.Reader, maxPayloadBytes int) (Response, error) {
+func readResponse(reader *bufio.Reader, maxPayloadBytes int) (Response, error) {
 
 	if maxPayloadBytes <= 0 {
 		maxPayloadBytes = DefaultMaxPayloadBytes
 	}
 
-	line, err := readLineBounded(br)
+	line, err := readLineBounded(reader)
 	if err != nil {
 		return Response{}, err
 	}
@@ -210,7 +210,7 @@ func readResponse(br *bufio.Reader, maxPayloadBytes int) (Response, error) {
 
 	switch line[0] {
 	case 'A':
-		return readAResponse(br, line[1:], maxPayloadBytes)
+		return readAResponse(reader, line[1:], maxPayloadBytes)
 
 	case 'C':
 		return Response{Code: 'C'}, nil
@@ -229,7 +229,7 @@ func readResponse(br *bufio.Reader, maxPayloadBytes int) (Response, error) {
 	}
 }
 
-func readAResponse(br *bufio.Reader, lenStr string, maxPayloadBytes int) (Response, error) {
+func readAResponse(reader *bufio.Reader, lenStr string, maxPayloadBytes int) (Response, error) {
 
 	if lenStr == "" {
 		return Response{}, fmt.Errorf("%w: missing length in A reply", ErrMalformedReply)
@@ -255,7 +255,7 @@ func readAResponse(br *bufio.Reader, lenStr string, maxPayloadBytes int) (Respon
 	if payloadLen > 0 {
 		var buf bytes.Buffer
 		buf.Grow(min(payloadLen, 64*1024))
-		if _, err = io.CopyN(&buf, br, declaredLen); err != nil {
+		if _, err = io.CopyN(&buf, reader, declaredLen); err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
@@ -266,7 +266,7 @@ func readAResponse(br *bufio.Reader, lenStr string, maxPayloadBytes int) (Respon
 		payload = buf.Bytes()
 	}
 
-	trailer, err := readLineBounded(br)
+	trailer, err := readLineBounded(reader)
 	if err != nil {
 		return Response{}, fmt.Errorf("read A trailing status: %w", err)
 	}

@@ -15,6 +15,7 @@ func FuzzLoadJSON(f *testing.F) {
 	f.Add([]byte(`{`))
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
+
 		_, _ = rpki.LoadJSON(bytes.NewReader(data), &rpki.LoadOptions{
 			MaxBytes: 1 << 20,
 			MaxVRPs:  10000,

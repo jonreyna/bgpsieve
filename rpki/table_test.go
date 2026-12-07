@@ -42,18 +42,18 @@ func TestTableMaxSafeLength(t *testing.T) {
 		{name: "invalid_prefix", table: table, want: 0},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			var p netip.Prefix
-			if tc.prefix != "" {
-				p = netip.MustParsePrefix(tc.prefix)
+			if test.prefix != "" {
+				p = netip.MustParsePrefix(test.prefix)
 			}
 
-			if got := tc.table.MaxSafeLength(p, tc.origins); got != tc.want {
-				t.Errorf("MaxSafeLength(%s, %v) = %d, want %d", tc.prefix, tc.origins, got, tc.want)
+			if got := test.table.MaxSafeLength(p, test.origins); got != test.want {
+				t.Errorf("MaxSafeLength(%s, %v) = %d, want %d", test.prefix, test.origins, got, test.want)
 			}
 		})
 	}
@@ -87,14 +87,14 @@ func TestTableCheckFreshness(t *testing.T) {
 		{name: "no_max_age_skips_check", meta: rpki.Metadata{}, maxAge: 0},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			err := rpki.NewTable(vrps, &tc.meta).CheckFreshness(now, tc.maxAge)
-			if got := errors.Is(err, rpki.ErrStaleData); got != tc.wantStale {
-				t.Errorf("CheckFreshness error = %v, want stale %v", err, tc.wantStale)
+			err := rpki.NewTable(vrps, &test.meta).CheckFreshness(now, test.maxAge)
+			if got := errors.Is(err, rpki.ErrStaleData); got != test.wantStale {
+				t.Errorf("CheckFreshness error = %v, want stale %v", err, test.wantStale)
 			}
 		})
 	}

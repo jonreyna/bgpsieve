@@ -35,14 +35,14 @@ type Pipeline struct {
 
 // NewPipeline wraps an already-handshaked IRRd connection in a full-duplex
 // [Pipeline].
-func NewPipeline(conn net.Conn, br *bufio.Reader, bw *bufio.Writer, window, maxPayloadBytes int, ioTimeout time.Duration) *Pipeline {
+func NewPipeline(conn net.Conn, reader *bufio.Reader, buffered *bufio.Writer, window, maxPayloadBytes int, ioTimeout time.Duration) *Pipeline {
 
-	if br == nil {
-		br = bufio.NewReaderSize(conn, pipelineReadBufSize)
+	if reader == nil {
+		reader = bufio.NewReaderSize(conn, pipelineReadBufSize)
 	}
 
-	if bw == nil {
-		bw = bufio.NewWriterSize(conn, pipelineWriteBufSize)
+	if buffered == nil {
+		buffered = bufio.NewWriterSize(conn, pipelineWriteBufSize)
 	}
 
 	if window <= 0 {
@@ -55,8 +55,8 @@ func NewPipeline(conn net.Conn, br *bufio.Reader, bw *bufio.Writer, window, maxP
 
 	return &Pipeline{
 		conn:            conn,
-		br:              br,
-		bw:              bw,
+		br:              reader,
+		bw:              buffered,
 		window:          window,
 		maxPayloadBytes: maxPayloadBytes,
 		ioTimeout:       ioTimeout,
@@ -65,26 +65,26 @@ func NewPipeline(conn net.Conn, br *bufio.Reader, bw *bufio.Writer, window, maxP
 
 // Broken reports whether a transport or framing error has desynchronized the
 // underlying connection so it must not be reused.
-func (p *Pipeline) Broken() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.broken
+func (pipeline *Pipeline) Broken() bool {
+	pipeline.mu.Lock()
+	defer pipeline.mu.Unlock()
+	return pipeline.broken
 }
 
-func (p *Pipeline) markBroken() {
-	p.mu.Lock()
-	p.broken = true
-	p.mu.Unlock()
+func (pipeline *Pipeline) markBroken() {
+	pipeline.mu.Lock()
+	pipeline.broken = true
+	pipeline.mu.Unlock()
 }
 
 // Execute runs commands using the pipeline's configured window depth.
-func (p *Pipeline) Execute(ctx context.Context, commands []string) ([]Response, error) {
-	return p.ExecuteWithWindow(ctx, commands, p.window)
+func (pipeline *Pipeline) Execute(ctx context.Context, commands []string) ([]Response, error) {
+	return pipeline.ExecuteWithWindow(ctx, commands, pipeline.window)
 }
 
 // ExecuteWithWindow runs commands with an explicit bounded in-flight window
 // (for example, 1 for sequential mode).
-func (p *Pipeline) ExecuteWithWindow(ctx context.Context, commands []string, window int) ([]Response, error) {
+func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []string, window int) ([]Response, error) {
 
 	if len(commands) == 0 {
 		return nil, nil
@@ -97,13 +97,13 @@ func (p *Pipeline) ExecuteWithWindow(ctx context.Context, commands []string, win
 	}
 
 	if window <= 0 {
-		window = p.window
+		window = pipeline.window
 	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	pipeline.mu.Lock()
+	defer pipeline.mu.Unlock()
 
-	if p.broken {
+	if pipeline.broken {
 		return nil, fmt.Errorf("%w: connection broken", ErrMalformedReply)
 	}
 
@@ -111,66 +111,68 @@ func (p *Pipeline) ExecuteWithWindow(ctx context.Context, commands []string, win
 		return nil, err
 	}
 
-	if err := p.applyDeadline(ctx); err != nil {
-		p.broken = true
+	if err := pipeline.applyDeadline(ctx); err != nil {
+		pipeline.broken = true
 		return nil, err
 	}
 
 	stopCancel := context.AfterFunc(ctx, func() {
-		if dlErr := p.conn.SetDeadline(time.Now()); dlErr != nil {
+
+		if dlErr := pipeline.conn.SetDeadline(time.Now()); dlErr != nil {
 			// Best-effort unblock of in-flight I/O; connection will be marked broken.
 			return
 		}
 	})
 
 	defer func() {
+
 		if !stopCancel() {
-			p.broken = true
+			pipeline.broken = true
 		}
 
-		if !p.broken {
-			if dlErr := p.conn.SetDeadline(time.Time{}); dlErr != nil {
-				p.broken = true
+		if !pipeline.broken {
+			if dlErr := pipeline.conn.SetDeadline(time.Time{}); dlErr != nil {
+				pipeline.broken = true
 			}
 		}
 	}()
 
-	return p.runFullDuplex(ctx, commands, window)
+	return pipeline.runFullDuplex(ctx, commands, window)
 }
 
-func (p *Pipeline) applyDeadline(ctx context.Context) error {
+func (pipeline *Pipeline) applyDeadline(ctx context.Context) error {
 
 	if dl, ok := ctx.Deadline(); ok {
-		return p.conn.SetDeadline(dl)
+		return pipeline.conn.SetDeadline(dl)
 	}
 
-	if p.ioTimeout > 0 {
-		return p.conn.SetDeadline(time.Now().Add(p.ioTimeout))
+	if pipeline.ioTimeout > 0 {
+		return pipeline.conn.SetDeadline(time.Now().Add(pipeline.ioTimeout))
 	}
 
-	return p.conn.SetDeadline(time.Time{})
+	return pipeline.conn.SetDeadline(time.Time{})
 }
 
-func (p *Pipeline) runFullDuplex(ctx context.Context, commands []string, window int) ([]Response, error) {
+func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, window int) ([]Response, error) {
 
 	inFlight := make(chan int, window)
 	slots := make(chan struct{}, window)
 	readStop := make(chan struct{})
 	writerDone := make(chan error, 1)
 
-	go p.writeLoop(commands, window, inFlight, slots, readStop, writerDone)
+	go pipeline.writeLoop(commands, window, inFlight, slots, readStop, writerDone)
 
 	responses := make([]Response, len(commands))
 	var readErr error
 
 	for idx := range inFlight {
-		resp, err := readResponse(p.br, p.maxPayloadBytes)
+		resp, err := readResponse(pipeline.br, pipeline.maxPayloadBytes)
 		<-slots
 		if err != nil {
 			readErr = err
-			p.broken = true
+			pipeline.broken = true
 			close(readStop)
-			if dlErr := p.conn.SetDeadline(time.Now()); dlErr != nil {
+			if dlErr := pipeline.conn.SetDeadline(time.Now()); dlErr != nil {
 				break
 			}
 
@@ -182,7 +184,7 @@ func (p *Pipeline) runFullDuplex(ctx context.Context, commands []string, window 
 
 	writeErr := <-writerDone
 	if writeErr != nil {
-		p.broken = true
+		pipeline.broken = true
 	}
 
 	if readErr != nil {
@@ -209,12 +211,13 @@ func mapContextErr(ctx context.Context, err error) error {
 	return err
 }
 
-func (p *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int, slots chan<- struct{}, readStop <-chan struct{}, done chan<- error) {
+func (pipeline *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int, slots chan<- struct{}, readStop <-chan struct{}, done chan<- error) {
 
 	defer close(inFlight)
 
 	abortRead := func(err error) {
-		if dlErr := p.conn.SetDeadline(time.Now()); dlErr != nil {
+
+		if dlErr := pipeline.conn.SetDeadline(time.Now()); dlErr != nil {
 			done <- err
 			return
 		}
@@ -231,20 +234,20 @@ func (p *Pipeline) writeLoop(commands []string, window int, inFlight chan<- int,
 			return
 		}
 
-		if _, err := p.bw.WriteString(cmd); err != nil {
+		if _, err := pipeline.bw.WriteString(cmd); err != nil {
 			abortRead(err)
 			return
 		}
 
-		if err := p.bw.WriteByte('\n'); err != nil {
+		if err := pipeline.bw.WriteByte('\n'); err != nil {
 			abortRead(err)
 			return
 		}
 
 		// Flush when window is 1 (true sequential mode), when the window is full,
 		// on the final command, or once enough bytes have accumulated.
-		if window == 1 || len(slots) >= window || i == len(commands)-1 || p.bw.Buffered() >= pipelineFlushBytes {
-			if err := p.bw.Flush(); err != nil {
+		if window == 1 || len(slots) >= window || i == len(commands)-1 || pipeline.bw.Buffered() >= pipelineFlushBytes {
+			if err := pipeline.bw.Flush(); err != nil {
 				abortRead(err)
 				return
 			}

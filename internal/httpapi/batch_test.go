@@ -24,6 +24,7 @@ func TestBatchGenerateEndpoint(t *testing.T) {
 	})
 
 	t.Run("multi_vendor_shared_expansion_and_partial_error", func(t *testing.T) {
+
 		t.Parallel()
 		body := `{
 			"requests": [
@@ -72,6 +73,7 @@ func TestBatchGenerateEndpoint(t *testing.T) {
 	})
 
 	t.Run("empty_batch_rejected", func(t *testing.T) {
+
 		t.Parallel()
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate/batch", strings.NewReader(`{"requests":[]}`))
 		rec := httptest.NewRecorder()
@@ -83,6 +85,7 @@ func TestBatchGenerateEndpoint(t *testing.T) {
 	})
 
 	t.Run("unauth_batch_limit_enforced_and_admin_elevated", func(t *testing.T) {
+
 		t.Parallel()
 		items := make([]httpapi.GenerateRequest, 4)
 		for i := range items {
@@ -119,6 +122,7 @@ func TestBatchGenerateEndpoint(t *testing.T) {
 	})
 
 	t.Run("trailing_json_rejected", func(t *testing.T) {
+
 		t.Parallel()
 		req := httptest.NewRequestWithContext(
 			context.Background(),
@@ -192,7 +196,7 @@ func TestUIHandlerOptionalMount(t *testing.T) {
 		_, _ = io.WriteString(w, "embedded-ui-ok")
 	})
 
-	h := httpapi.NewHandler(&httpapi.ServerDeps{
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:        cfg,
 		Version:       "test",
 		BackendStatus: httpapi.NewBackendStatus([]string{"mock"}),
@@ -201,7 +205,7 @@ func TestUIHandlerOptionalMount(t *testing.T) {
 
 	uiReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 	uiRec := httptest.NewRecorder()
-	h.ServeHTTP(uiRec, uiReq)
+	handler.ServeHTTP(uiRec, uiReq)
 
 	if uiRec.Code != http.StatusOK || uiRec.Body.String() != "embedded-ui-ok" {
 		t.Fatalf("GET / with UIHandler = (%d, %q), want (200, embedded-ui-ok)", uiRec.Code, uiRec.Body.String())
@@ -209,7 +213,7 @@ func TestUIHandlerOptionalMount(t *testing.T) {
 
 	apiReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/info", http.NoBody)
 	apiRec := httptest.NewRecorder()
-	h.ServeHTTP(apiRec, apiReq)
+	handler.ServeHTTP(apiRec, apiReq)
 
 	if apiRec.Code != http.StatusOK || !strings.Contains(apiRec.Body.String(), "bgpsieved") {
 		t.Fatalf("GET /v1/info = (%d, %q), want 200 JSON", apiRec.Code, apiRec.Body.String())

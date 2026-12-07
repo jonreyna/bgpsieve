@@ -160,6 +160,7 @@ func buildDifferentialCases() []oracleCase {
 	v6Pfx := []string{"2001:db8::/32", "2001:db8::/33", "2001:db8:8000::/33", "2001:db8:1::/48"}
 	mixedPfx := append(append([]string{}, v4Pfx...), v6Pfx...)
 	with := func(flags []string, objs ...string) []string {
+
 		out := make([]string, 0, len(flags)+len(objs))
 		out = append(out, flags...)
 		out = append(out, objs...)
@@ -418,19 +419,20 @@ func TestCOracleDifferentialSuite(t *testing.T) {
 		t.Fatalf("expected >= 150 differential oracle cases, got %d", len(cases))
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			args := tc.args
-			if tc.useServer {
+			args := test.args
+			if test.useServer {
 				args = append([]string{"-h", srv.Addr()}, args...)
 			}
 
-			cOut, cErr, cCode := runCLI(t, cBin, args, tc.env)
-			goOut, goErr, goCode := runCLI(t, goBin, args, tc.env)
+			cOut, cErr, cCode := runCLI(t, cBin, args, test.env)
+			goOut, goErr, goCode := runCLI(t, goBin, args, test.env)
 
-			if tc.expectFail {
+			if test.expectFail {
 				if cCode <= 0 || goCode != 1 {
 					t.Fatalf("expected positive C exit code and Go exit code 1: cCode=%d goCode=%d\ncErr=%q\ngoErr=%q", cCode, goCode, cErr, goErr)
 				}
@@ -446,7 +448,7 @@ func TestCOracleDifferentialSuite(t *testing.T) {
 				t.Fatalf("Go bgpsieve failed (code %d): %s", goCode, goErr)
 			}
 
-			if tc.jsonEqual {
+			if test.jsonEqual {
 				assertJSONSemanticallyEqual(t, cOut, goOut)
 				return
 			}
@@ -488,6 +490,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #1: C bgpq3 crashes or mis-indexes on AS65535 (/65535 typo) in Juniper/Nokia/Huawei.
 	t.Run("bug1_as65535_no_crash", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"-h", srv.Addr(), "-p", "-Jf", "65535", "AS65535"}, nil)
@@ -498,6 +501,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #2: C bgpq3 -F reads before format pointer and prints extra blank line on \n suffix.
 	t.Run("bug2_custom_format_trailing_newline", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"-F", `%n/%l\n`, "192.0.2.0/24"}, nil)
@@ -508,6 +512,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #3: C bgpq3 has uninitialized max on single-length RPSL range ^n.
 	t.Run("bug3_single_length_range", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"192.0.2.0/24^25"}, nil)
@@ -518,6 +523,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #7: Cisco & Huawei -f 0 with single ASN erroneously emits "deny .*" in C.
 	t.Run("bug7_cisco_and_huawei_f0_single_asn", func(t *testing.T) {
+
 		t.Parallel()
 
 		for _, flags := range [][]string{{"-f0", "AS100"}, {"-Uf0", "AS100"}} {
@@ -535,6 +541,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #8: Cisco EACL /32 outputs host 255.255.255.255 in Go (C erroneously outputs host 0.0.0.0).
 	t.Run("bug8_cisco_eacl_host32_netmask", func(t *testing.T) {
+
 		t.Parallel()
 
 		cOut, _, _ := runCLI(t, cBin, []string{"-E", "192.0.2.1/32"}, nil)
@@ -550,6 +557,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #9: RADB leading-zero decimal IPv4 (010.0.0.0/24 -> 10.0.0.0/24, not octal 8.0.0.0/24).
 	t.Run("bug9_leading_zero_ipv4_decimal", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"010.0.0.0/24"}, nil)
@@ -560,6 +568,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	// Bug #15: Nokia classic -NG emits trailing exit\ncommit\n in Go (omitted in C).
 	t.Run("bug15_nokia_classic_oaspath_commit", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"-h", srv.Addr(), "-NG", "100", "AS-BASIC"}, nil)
@@ -571,6 +580,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 	// Bonus C bug discovered by this oracle: in -x mixed-AF mode, C passes maxlen=0
 	// to sx_prefix_range_parse for IPv6 ranges and clamps max=0, silently dropping them.
 	t.Run("mixed_af_ipv6_prefix_range_not_dropped", func(t *testing.T) {
+
 		t.Parallel()
 
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"-h", srv.Addr(), "-xAJEl", "RSX", "RS-MIXED-V6RANGE"}, nil)

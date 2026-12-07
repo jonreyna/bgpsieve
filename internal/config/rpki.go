@@ -30,6 +30,6 @@ type RPKI struct {
 }
 
 // Enabled reports whether either a local VRP file path or VRP URL is configured.
-func (c *RPKI) Enabled() bool {
-	return c != nil && (strings.TrimSpace(c.VRPsPath) != "" || strings.TrimSpace(c.VRPsURL) != "")
+func (config *RPKI) Enabled() bool {
+	return config != nil && (strings.TrimSpace(config.VRPsPath) != "" || strings.TrimSpace(config.VRPsURL) != "")
 }

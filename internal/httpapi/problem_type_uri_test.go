@@ -39,18 +39,18 @@ func TestProblemTypeURIHasDocumentedHeading(t *testing.T) {
 		{name: "upstream error", problemType: "upstream_error"},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			want := "https://github.com/jonreyna/bgpsieve/blob/main/docs/problems.md#" + tc.problemType
-			if got := httpapi.ProblemTypeURI(tc.problemType); got != want {
-				t.Errorf("httpapi.ProblemTypeURI(%q) = %q, want %q", tc.problemType, got, want)
+			want := "https://github.com/jonreyna/bgpsieve/blob/main/docs/problems.md#" + test.problemType
+			if got := httpapi.ProblemTypeURI(test.problemType); got != want {
+				t.Errorf("httpapi.ProblemTypeURI(%q) = %q, want %q", test.problemType, got, want)
 			}
 
-			if !strings.Contains(string(doc), "\n## "+tc.problemType+"\n") {
-				t.Errorf("docs/problems.md has no %q heading for the URI fragment", "## "+tc.problemType)
+			if !strings.Contains(string(doc), "\n## "+test.problemType+"\n") {
+				t.Errorf("docs/problems.md has no %q heading for the URI fragment", "## "+test.problemType)
 			}
 		})
 	}
@@ -103,13 +103,13 @@ func TestProblemResponsesUseProblemTypeURI(t *testing.T) {
 		},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			if got := tc.got(t); got != tc.want {
-				t.Errorf("type = %q, want %q", got, tc.want)
+			if got := test.got(t); got != test.want {
+				t.Errorf("type = %q, want %q", got, test.want)
 			}
 		})
 	}

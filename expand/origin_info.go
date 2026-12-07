@@ -33,10 +33,11 @@ type OriginInfo struct {
 }
 
 // Clone returns a deep copy of o so callers may inspect or mutate slices safely.
-func (o OriginInfo) Clone() OriginInfo {
+func (info OriginInfo) Clone() OriginInfo {
+
 	return OriginInfo{
-		ASNs:    slices.Clone(o.ASNs),
-		Unknown: o.Unknown,
-		Sources: slices.Clone(o.Sources),
+		ASNs:    slices.Clone(info.ASNs),
+		Unknown: info.Unknown,
+		Sources: slices.Clone(info.Sources),
 	}
 }

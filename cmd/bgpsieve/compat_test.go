@@ -97,20 +97,22 @@ func TestResolvePersonalityPrecedence(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
 			env := func(k string) string {
+
 				if k == "BGPSIEVE_COMPAT" {
-					return tc.envVal
+					return test.envVal
 				}
 
 				return ""
 			}
 
-			got, err := resolvePersonality(tc.args, env)
-			if tc.wantErr {
+			got, err := resolvePersonality(test.args, env)
+			if test.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got %q", got)
 				}
@@ -122,12 +124,12 @@ func TestResolvePersonalityPrecedence(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			if got != tc.want {
-				t.Fatalf("personality = %q, want %q", got, tc.want)
+			if got != test.want {
+				t.Fatalf("personality = %q, want %q", got, test.want)
 			}
 
-			if srv := defaultServerForCompat(got); srv != tc.wantSrv {
-				t.Fatalf("default server = %q, want %q", srv, tc.wantSrv)
+			if srv := defaultServerForCompat(got); srv != test.wantSrv {
+				t.Fatalf("default server = %q, want %q", srv, test.wantSrv)
 			}
 		})
 	}
@@ -138,6 +140,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 	t.Parallel()
 
 	t.Run("valid_flags", func(t *testing.T) {
+
 		t.Parallel()
 
 		cases := []struct {
@@ -149,6 +152,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "defaults_and_irrd4_flags",
 				args: []string{"bgpq4", "AS-EXAMPLE"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.compat != bgpsieve.CompatBgpq4 {
 						t.Errorf("compat = %q, want bgpq4", cfg.compat)
@@ -167,6 +171,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "mikrotik6_and_mikrotik7_bundled",
 				args: []string{"bgpq4", "-AK7l", "CUST", "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.request.Vendor != bgpsieve.VendorMikroTik7 || !cfg.request.Aggregate || cfg.request.Name != "CUST" {
 						t.Errorf("got vendor=%q agg=%v name=%q", cfg.request.Vendor, cfg.request.Aggregate, cfg.request.Name)
@@ -177,6 +182,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "mikrotik7_separate_flag",
 				args: []string{"bgpq4", "-K", "-7", "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.request.Vendor != bgpsieve.VendorMikroTik7 {
 						t.Errorf("vendor = %q, want mikrotik7", cfg.request.Vendor)
@@ -187,6 +193,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "nokia_srl_bundled",
 				args: []string{"bgpq4", "-An2l", "SRL", "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.request.Vendor != bgpsieve.VendorNokiaSRL || !cfg.request.Aggregate || cfg.request.Name != "SRL" {
 						t.Errorf("got vendor=%q agg=%v name=%q", cfg.request.Vendor, cfg.request.Aggregate, cfg.request.Name)
@@ -197,6 +204,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "arista_enables_sequence",
 				args: []string{"bgpq4", "-e", "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.request.Vendor != bgpsieve.VendorArista || !cfg.request.Sequence {
 						t.Errorf("got vendor=%q seq=%v", cfg.request.Vendor, cfg.request.Sequence)
@@ -207,6 +215,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "huawei_xpl",
 				args: []string{"bgpq4", "-u", "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.request.Vendor != bgpsieve.VendorHuaweiXPL {
 						t.Errorf("vendor = %q, want huawei-xpl", cfg.request.Vendor)
@@ -217,6 +226,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "juniper_origin_as_list_H",
 				args: []string{"bgpq4", "-J", "-H", "100", "AS-EXAMPLE"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if cfg.request.Generation != bgpsieve.GenASList || cfg.request.ASNumber != 100 {
 						t.Errorf("got gen=%q asn=%d", cfg.request.Generation, cfg.request.ASNumber)
@@ -227,6 +237,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "p_enables_special_and_as23456",
 				args: []string{"bgpq4", "-p", "-3", "AS-EXAMPLE"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if !cfg.request.AllowSpecialASNs || !cfg.request.AllowAS23456 || !cfg.request.ASN32 {
 						t.Errorf("expected AllowSpecialASNs, AllowAS23456, ASN32")
@@ -237,6 +248,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "hyper_long_flag",
 				args: []string{"bgpq4", "--hyper", "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if !cfg.request.HyperAggregate {
 						t.Errorf("expected HyperAggregate=true")
@@ -247,6 +259,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 				name: "aggregate_with_custom_format_allowed",
 				args: []string{"bgpq4", "-AF", `%n/%l\n`, "192.0.2.0/24"},
 				check: func(t *testing.T, cfg *cliConfig) {
+
 					t.Helper()
 					if !cfg.request.Aggregate || cfg.request.Vendor != bgpsieve.VendorFormat {
 						t.Errorf("got agg=%v vendor=%q", cfg.request.Aggregate, cfg.request.Vendor)
@@ -259,20 +272,22 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 			},
 		}
 
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+
 				t.Parallel()
-				cfg, err := parseCLIArgs(tc.args, emptyEnv)
+				cfg, err := parseCLIArgs(test.args, emptyEnv)
 				if err != nil {
-					t.Fatalf("parseCLIArgs(%v) error: %v", tc.args, err)
+					t.Fatalf("parseCLIArgs(%v) error: %v", test.args, err)
 				}
 
-				tc.check(t, cfg)
+				test.check(t, cfg)
 			})
 		}
 	})
 
 	t.Run("short_v_prints_version", func(t *testing.T) {
+
 		t.Parallel()
 		_, err := parseCLIArgs([]string{"bgpq4", "-v"}, emptyEnv)
 		if !errors.Is(err, errShowVersion) {
@@ -281,6 +296,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 	})
 
 	t.Run("rejected_flags_in_bgpq4_mode", func(t *testing.T) {
+
 		t.Parallel()
 
 		bad := [][]string{
@@ -306,6 +322,7 @@ func TestParseCLIArgsBgpq4Personality(t *testing.T) {
 	})
 
 	t.Run("bgpq4_validation_rejects_t_with_juniper", func(t *testing.T) {
+
 		t.Parallel()
 		cfg, err := parseCLIArgs([]string{"bgpq4", "-t", "-J", "AS100"}, emptyEnv)
 		if err != nil {
@@ -323,6 +340,7 @@ func TestParseCLIArgsBgpq3AndNativePersonalities(t *testing.T) {
 	t.Parallel()
 
 	t.Run("bgpq3_mode_defaults_and_restrictions", func(t *testing.T) {
+
 		t.Parallel()
 
 		cfg, err := parseCLIArgs([]string{"bgpq3", "-2", "-H", "-P", "-D", "-I", "127.0.0.1", "192.0.2.0/24"}, emptyEnv)
@@ -354,6 +372,7 @@ func TestParseCLIArgsBgpq3AndNativePersonalities(t *testing.T) {
 	})
 
 	t.Run("native_mode_accepts_bgpq4_vendors_and_keeps_bgpq3_flags", func(t *testing.T) {
+
 		t.Parallel()
 
 		cfg, err := parseCLIArgs([]string{"bgpsieve", "-e", "192.0.2.0/24"}, emptyEnv)
@@ -398,6 +417,7 @@ func TestBgpq4EndToEndViaRun(t *testing.T) {
 	srv.SetFixture("", "!gas196618", "198.51.100.0/24")
 
 	t.Run("bgpq4_arista_and_aquery", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
@@ -416,6 +436,7 @@ func TestBgpq4EndToEndViaRun(t *testing.T) {
 	})
 
 	t.Run("bgpq4_custom_format_with_A", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
@@ -433,6 +454,7 @@ func TestBgpq4EndToEndViaRun(t *testing.T) {
 	})
 
 	t.Run("bgpq4_juniper_origin_as_list", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer

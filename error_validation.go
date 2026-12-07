@@ -14,20 +14,20 @@ type ErrorValidation struct {
 }
 
 // Error implements the error interface.
-func (e *ErrorValidation) Error() string {
+func (validationErr *ErrorValidation) Error() string {
 
-	if e.Err != nil {
-		if e.Reason != "" {
-			return fmt.Sprintf("invalid %s: %s: %v", e.Field, e.Reason, e.Err)
+	if validationErr.Err != nil {
+		if validationErr.Reason != "" {
+			return fmt.Sprintf("invalid %s: %s: %v", validationErr.Field, validationErr.Reason, validationErr.Err)
 		}
 
-		return fmt.Sprintf("invalid %s: %v", e.Field, e.Err)
+		return fmt.Sprintf("invalid %s: %v", validationErr.Field, validationErr.Err)
 	}
 
-	return fmt.Sprintf("invalid %s: %s", e.Field, e.Reason)
+	return fmt.Sprintf("invalid %s: %s", validationErr.Field, validationErr.Reason)
 }
 
 // Unwrap returns the underlying error wrapped by e, if any.
-func (e *ErrorValidation) Unwrap() error {
-	return e.Err
+func (validationErr *ErrorValidation) Unwrap() error {
+	return validationErr.Err
 }

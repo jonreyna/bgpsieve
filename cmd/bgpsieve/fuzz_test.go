@@ -25,12 +25,14 @@ func FuzzParseCLIArgs(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, rawArgs, envCompat string) {
+
 		args := strings.Split(rawArgs, "\x00")
 		if len(args) > 32 {
 			args = args[:32]
 		}
 
 		env := func(k string) string {
+
 			if k == "BGPSIEVE_COMPAT" {
 				return envCompat
 			}

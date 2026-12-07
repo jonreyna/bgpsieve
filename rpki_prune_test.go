@@ -20,13 +20,13 @@ import (
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
-func mustTestPrefix(t *testing.T, s string) netip.Prefix {
+func mustTestPrefix(t *testing.T, raw string) netip.Prefix {
 
 	t.Helper()
 
-	p, err := netip.ParsePrefix(s)
+	p, err := netip.ParsePrefix(raw)
 	if err != nil {
-		t.Fatalf("parse prefix %q: %v", s, err)
+		t.Fatalf("parse prefix %q: %v", raw, err)
 	}
 
 	return p
@@ -55,42 +55,43 @@ func TestTransformRPKIPruning(t *testing.T) {
 	t.Parallel()
 
 	t.Run("multi_origin_valid_invalid_notfound_and_as0", func(t *testing.T) {
+
 		t.Parallel()
 
-		v4 := radix.IPv4Tree()
+		ipv4 := radix.IPv4Tree()
 		origins := expand.NewOriginIndex()
 
 		// 192.0.2.0/24: AS100 (Valid) + AS200 (Invalid) -> stays, only AS100 remains in Result.Origins.
 		pMulti := mustTestPrefix(t, "192.0.2.0/24")
-		v4.Insert(pMulti)
+		ipv4.Insert(pMulti)
 		origins.AddOrigin(pMulti, 100, expand.OriginSourceIRR)
 		origins.AddOrigin(pMulti, 200, expand.OriginSourceIRR)
 
 		// 198.51.100.0/24: AS200 (Invalid wrong ASN) -> dropped.
 		pInvalidASN := mustTestPrefix(t, "198.51.100.0/24")
-		v4.Insert(pInvalidASN)
+		ipv4.Insert(pInvalidASN)
 		origins.AddOrigin(pInvalidASN, 200, expand.OriginSourceIRR)
 
 		// 198.51.101.0/25: AS300 (Invalid maxLength exceeded, VRP is /24 maxLen 24) -> dropped.
 		pInvalidLen := mustTestPrefix(t, "198.51.101.0/25")
-		v4.Insert(pInvalidLen)
+		ipv4.Insert(pInvalidLen)
 		origins.AddOrigin(pInvalidLen, 300, expand.OriginSourceIRR)
 
 		// 203.0.113.0/24: AS400 (NotFound, no covering VRP) -> stays.
 		pNotFound := mustTestPrefix(t, "203.0.113.0/24")
-		v4.Insert(pNotFound)
+		ipv4.Insert(pNotFound)
 		origins.AddOrigin(pNotFound, 400, expand.OriginSourceIRR)
 
 		// 198.18.0.0/24: AS500 covered by AS0 VRP -> dropped.
 		pAS0 := mustTestPrefix(t, "198.18.0.0/24")
-		v4.Insert(pAS0)
+		ipv4.Insert(pAS0)
 		origins.AddOrigin(pAS0, 500, expand.OriginSourceIRR)
 
-		v6 := radix.IPv6Tree()
+		ipv6 := radix.IPv6Tree()
 		p6Valid := mustTestPrefix(t, "2001:db8:1::/48")
 		p6Invalid := mustTestPrefix(t, "2001:db8:2::/48")
-		v6.Insert(p6Valid)
-		v6.Insert(p6Invalid)
+		ipv6.Insert(p6Valid)
+		ipv6.Insert(p6Invalid)
 		origins.AddOrigin(p6Valid, 100, expand.OriginSourceIRR)
 		origins.AddOrigin(p6Invalid, 999, expand.OriginSourceIRR)
 
@@ -103,7 +104,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 			{Prefix: p6Invalid, MaxLength: 48, ASN: 100},
 		})
 
-		raw := &bgpsieve.RawResult{V4: v4, V6: v6, Origins: origins}
+		raw := &bgpsieve.RawResult{V4: ipv4, V6: ipv6, Origins: origins}
 		res, err := bgpsieve.DefaultTransformer().Transform(context.Background(), raw, &bgpsieve.TransformOptions{
 			RPKITable:       tbl,
 			RPKIDropInvalid: true,
@@ -139,9 +140,10 @@ func TestTransformRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("pruning_runs_after_bogons_and_before_refine_and_aggregate", func(t *testing.T) {
+
 		t.Parallel()
 
-		v4 := radix.IPv4Tree()
+		v4Tree := radix.IPv4Tree()
 		origins := expand.NewOriginIndex()
 
 		// Bogon 10.0.0.0/24 must be stripped by bogon pass before RPKI stats are counted.
@@ -153,7 +155,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 		pInvalidSuper := mustTestPrefix(t, "8.8.0.0/16")
 
 		for _, p := range []netip.Prefix{pBogon, pValid, pInvalidSibling, pInvalidSuper} {
-			v4.Insert(p)
+			v4Tree.Insert(p)
 		}
 
 		origins.AddOrigin(pBogon, 999, expand.OriginSourceIRR)
@@ -167,7 +169,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 			{Prefix: pInvalidSuper, MaxLength: 24, ASN: 100},
 		})
 
-		raw := &bgpsieve.RawResult{V4: v4, Origins: origins}
+		raw := &bgpsieve.RawResult{V4: v4Tree, Origins: origins}
 		res, err := bgpsieve.DefaultTransformer().Transform(context.Background(), raw, &bgpsieve.TransformOptions{
 			StripBogons:     true,
 			RPKITable:       tbl,
@@ -196,6 +198,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("unknown_origin_keep_and_drop", func(t *testing.T) {
+
 		t.Parallel()
 
 		pStatic := mustTestPrefix(t, "198.51.100.0/24")
@@ -207,13 +210,14 @@ func TestTransformRPKIPruning(t *testing.T) {
 		})
 
 		makeRaw := func() *bgpsieve.RawResult {
-			v4 := radix.IPv4Tree()
+
+			ipv4Tree := radix.IPv4Tree()
 			origins := expand.NewOriginIndex()
-			v4.Insert(pStatic)
-			v4.Insert(pValid)
+			ipv4Tree.Insert(pStatic)
+			ipv4Tree.Insert(pValid)
 			origins.MarkUnknown(pStatic, expand.OriginSourceStatic)
 			origins.AddOrigin(pValid, 100, expand.OriginSourceIRR)
-			return &bgpsieve.RawResult{V4: v4, Origins: origins}
+			return &bgpsieve.RawResult{V4: ipv4Tree, Origins: origins}
 		}
 
 		// Default/keep keeps unknown-origin prefix.
@@ -251,6 +255,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("unknown_origin_lookup_resolves_routeset_via_irrd", func(t *testing.T) {
+
 		t.Parallel()
 
 		srv, err := irrdtest.NewServer()
@@ -322,6 +327,7 @@ func TestTransformRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("validation_rejects_missing_table_or_invalid_policy", func(t *testing.T) {
+
 		t.Parallel()
 
 		reg := format.DefaultRegistry()
@@ -350,7 +356,7 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 	rng := rand.New(rand.NewPCG(20261206, 42))
 
 	for trial := range 60 {
-		v4 := radix.IPv4Tree()
+		ipv4 := radix.IPv4Tree()
 		origins := expand.NewOriginIndex()
 
 		prefixCount := 5 + rng.IntN(25)
@@ -359,21 +365,21 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 			b := byte(rng.IntN(256))
 			c := byte(rng.IntN(256))
 			plen := 16 + rng.IntN(9)
-			p := netip.PrefixFrom(netip.AddrFrom4([4]byte{a, b, c, 0}), plen).Masked()
-			v4.Insert(p)
+			prefix := netip.PrefixFrom(netip.AddrFrom4([4]byte{a, b, c, 0}), plen).Masked()
+			ipv4.Insert(prefix)
 
 			originCount := 1 + rng.IntN(3)
 			for range originCount {
 				originASN := asn.ASN(100 + rng.Uint32N(10))
-				origins.AddOrigin(p, originASN, expand.OriginSourceIRR)
+				origins.AddOrigin(prefix, originASN, expand.OriginSourceIRR)
 			}
 		}
 
 		vrpCount := 3 + rng.IntN(20)
 		vrps := make([]rpki.VRP, 0, vrpCount)
 		for range vrpCount {
-			a := byte(192 + rng.IntN(16))
-			b := byte(rng.IntN(256))
+			first := byte(192 + rng.IntN(16))
+			data := byte(rng.IntN(256))
 			plen := 16 + rng.IntN(8)
 			maxLen := uint8(plen + rng.IntN(25-plen))
 			var vrpASN uint32
@@ -382,7 +388,7 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 			}
 
 			vrps = append(vrps, rpki.VRP{
-				Prefix:    netip.PrefixFrom(netip.AddrFrom4([4]byte{a, b, 0, 0}), plen).Masked(),
+				Prefix:    netip.PrefixFrom(netip.AddrFrom4([4]byte{first, data, 0, 0}), plen).Masked(),
 				MaxLength: maxLen,
 				ASN:       vrpASN,
 			})
@@ -397,7 +403,7 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 
 		tblB := mustTestVRPTable(shuffled)
 
-		raw := &bgpsieve.RawResult{V4: v4, Origins: origins}
+		raw := &bgpsieve.RawResult{V4: ipv4, Origins: origins}
 		unpruned, err := bgpsieve.DefaultTransformer().Transform(context.Background(), raw, &bgpsieve.TransformOptions{})
 		if err != nil {
 			t.Fatalf("trial %d unpruned: %v", trial, err)
@@ -431,19 +437,19 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 			t.Fatalf("trial %d non-deterministic across VRP ordering: A=%v B=%v", trial, entriesA, entriesB)
 		}
 
-		for _, e := range entriesA {
-			if _, ok := unprunedSet[e.Prefix]; !ok {
-				t.Fatalf("trial %d pruned output prefix %s not in unpruned input", trial, e.Prefix)
+		for _, entry := range entriesA {
+			if _, ok := unprunedSet[entry.Prefix]; !ok {
+				t.Fatalf("trial %d pruned output prefix %s not in unpruned input", trial, entry.Prefix)
 			}
 
-			info, ok := prunedA.Origins.Lookup(e.Prefix)
+			info, ok := prunedA.Origins.Lookup(entry.Prefix)
 			if !ok || len(info.ASNs) == 0 {
-				t.Fatalf("trial %d surviving prefix %s missing origins", trial, e.Prefix)
+				t.Fatalf("trial %d surviving prefix %s missing origins", trial, entry.Prefix)
 			}
 
 			for _, originASN := range info.ASNs {
-				if tblA.Validate(e.Prefix, uint32(originASN)) == rpki.Invalid {
-					t.Fatalf("trial %d surviving prefix %s retained Invalid origin AS%d", trial, e.Prefix, originASN)
+				if tblA.Validate(entry.Prefix, uint32(originASN)) == rpki.Invalid {
+					t.Fatalf("trial %d surviving prefix %s retained Invalid origin AS%d", trial, entry.Prefix, originASN)
 				}
 			}
 		}
@@ -589,44 +595,44 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			raw := &bgpsieve.RawResult{Origins: expand.NewOriginIndex()}
-			for _, r := range tc.routes {
-				p := netip.MustParsePrefix(r.prefix)
+			for _, request := range test.routes {
+				parsedPrefix := netip.MustParsePrefix(request.prefix)
 				tree := &raw.V4
-				if p.Addr().Is6() {
+				if parsedPrefix.Addr().Is6() {
 					tree = &raw.V6
 				}
 
 				if *tree == nil {
-					*tree = radix.NewTree(p.Addr().Is6())
+					*tree = radix.NewTree(parsedPrefix.Addr().Is6())
 				}
 
-				(*tree).Insert(p)
-				if r.origin == 0 {
-					raw.Origins.MarkUnknown(p, expand.OriginSourceStatic)
+				(*tree).Insert(parsedPrefix)
+				if request.origin == 0 {
+					raw.Origins.MarkUnknown(parsedPrefix, expand.OriginSourceStatic)
 				} else {
-					raw.Origins.AddOrigin(p, asn.ASN(r.origin), expand.OriginSourceIRR)
+					raw.Origins.AddOrigin(parsedPrefix, asn.ASN(request.origin), expand.OriginSourceIRR)
 				}
 			}
 
 			res, err := bgpsieve.DefaultTransformer().Transform(context.Background(), raw, &bgpsieve.TransformOptions{
-				RPKITable:       mustTestVRPTable(tc.vrps),
-				RPKIDropInvalid: !tc.noDrop,
-				RefineLow:       tc.refineLow,
-				RefineHigh:      tc.refineHigh,
+				RPKITable:       mustTestVRPTable(test.vrps),
+				RPKIDropInvalid: !test.noDrop,
+				RefineLow:       test.refineLow,
+				RefineHigh:      test.refineHigh,
 			})
 			if err != nil {
 				t.Fatalf("Transform: %v", err)
 			}
 
 			got := append(collectTreeEntries(res.V4), collectTreeEntries(res.V6)...)
-			if !slices.Equal(got, tc.wantEntries) {
-				t.Errorf("entries = %+v, want %+v", got, tc.wantEntries)
+			if !slices.Equal(got, test.wantEntries) {
+				t.Errorf("entries = %+v, want %+v", got, test.wantEntries)
 			}
 		})
 	}

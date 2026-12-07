@@ -43,81 +43,82 @@ type RPKIStore struct {
 // to run periodic background refreshes.
 func NewRPKIStore(cfg *config.RPKI, opts *RPKIStoreOptions) *RPKIStore {
 
-	var c config.RPKI
+	var char config.RPKI
 	if cfg != nil {
-		c = *cfg
+		char = *cfg
 	}
 
-	var o RPKIStoreOptions
+	var options RPKIStoreOptions
 	if opts != nil {
-		o = *opts
+		options = *opts
 	}
 
-	client := o.HTTPClient
+	client := options.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: defaultRPKIHTTPTimeout}
 	}
 
-	nowFn := o.Now
+	nowFn := options.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 
-	ver := o.Version
+	ver := options.Version
 	if ver == "" {
 		ver = "dev"
 	}
 
 	return &RPKIStore{
-		cfg:     c,
+		cfg:     char,
 		client:  client,
-		metrics: o.Metrics,
-		logger:  o.Logger,
+		metrics: options.Metrics,
+		logger:  options.Logger,
 		version: ver,
 		now:     nowFn,
 	}
 }
 
 // Enabled reports whether a VRP file path or URL is configured.
-func (m *RPKIStore) Enabled() bool {
-	return m != nil && m.cfg.Enabled()
+func (store *RPKIStore) Enabled() bool {
+	return store != nil && store.cfg.Enabled()
 }
 
 // Refresh loads the configured VRP source (and optional SLURM file) and swaps
 // the active table atomically on success. On error, the previously loaded table
 // remains active.
-func (m *RPKIStore) Refresh(ctx context.Context) error {
+func (store *RPKIStore) Refresh(ctx context.Context) error {
 
-	if !m.Enabled() {
+	if !store.Enabled() {
 		return nil
 	}
 
-	tbl, err := m.loadTable(ctx)
+	tbl, err := store.loadTable(ctx)
 	if err != nil {
-		m.recordRefreshError(ctx, err)
+		store.recordRefreshError(ctx, err)
 		return err
 	}
 
-	m.current.Store(tbl)
-	rev := m.revision.Add(1)
-	m.recordRefreshSuccess(ctx, tbl, rev)
+	store.current.Store(tbl)
+	rev := store.revision.Add(1)
+	store.recordRefreshSuccess(ctx, tbl, rev)
 	return nil
 }
 
 // Start launches the background refresh loop on cfg.RefreshInterval until ctx
 // is canceled, returning a channel closed when the loop exits.
-func (m *RPKIStore) Start(ctx context.Context) <-chan struct{} {
+func (store *RPKIStore) Start(ctx context.Context) <-chan struct{} {
 
 	done := make(chan struct{})
-	if !m.Enabled() || m.cfg.RefreshInterval <= 0 {
+	if !store.Enabled() || store.cfg.RefreshInterval <= 0 {
 		close(done)
 		return done
 	}
 
 	go func() {
+
 		defer close(done)
 
-		ticker := time.NewTicker(m.cfg.RefreshInterval)
+		ticker := time.NewTicker(store.cfg.RefreshInterval)
 		defer ticker.Stop()
 
 		for {
@@ -127,8 +128,8 @@ func (m *RPKIStore) Start(ctx context.Context) <-chan struct{} {
 
 			case <-ticker.C:
 				refreshCtx, cancel := context.WithTimeout(ctx, defaultRPKIHTTPTimeout)
-				if err := m.Refresh(refreshCtx); err != nil && m.logger != nil {
-					m.logger.DebugContext(ctx, "background rpki refresh returned error", slog.Any("error", err))
+				if err := store.Refresh(refreshCtx); err != nil && store.logger != nil {
+					store.logger.DebugContext(ctx, "background rpki refresh returned error", slog.Any("error", err))
 				}
 
 				cancel()
@@ -144,93 +145,93 @@ func (m *RPKIStore) Start(ctx context.Context) <-chan struct{} {
 // If RPKI is disabled, Table returns (nil, 0, nil). If RPKI is enabled but no
 // table has loaded yet or the active dataset exceeds max_age, Table returns
 // [rpki.ErrStaleData].
-func (m *RPKIStore) Table() (*rpki.Table, uint64, error) {
+func (store *RPKIStore) Table() (*rpki.Table, uint64, error) {
 
-	if !m.Enabled() {
+	if !store.Enabled() {
 		return nil, 0, nil
 	}
 
-	tbl := m.current.Load()
+	tbl := store.current.Load()
 	if tbl == nil {
 		return nil, 0, fmt.Errorf("%w: no VRP dataset loaded", rpki.ErrStaleData)
 	}
 
-	now := m.now()
-	m.updateAgeGauge(tbl, now)
+	now := store.now()
+	store.updateAgeGauge(tbl, now)
 
-	if err := tbl.CheckFreshness(now, m.cfg.MaxAge); err != nil {
+	if err := tbl.CheckFreshness(now, store.cfg.MaxAge); err != nil {
 		return nil, 0, err
 	}
 
-	return tbl, m.revision.Load(), nil
+	return tbl, store.revision.Load(), nil
 }
 
 // Status returns a privacy-safe snapshot of the RPKI table state for GET /v1/rpki
 // and GET /v1/status.
-func (m *RPKIStore) Status() RPKIStatus {
+func (store *RPKIStore) Status() RPKIStatus {
 
-	if m == nil {
+	if store == nil {
 		return RPKIStatus{SourceType: "none"}
 	}
 
-	st := RPKIStatus{
-		Enabled:       m.cfg.Enabled(),
-		SourceType:    m.sourceType(),
-		MaxAgeSeconds: int64(m.cfg.MaxAge.Seconds()),
+	state := RPKIStatus{
+		Enabled:       store.cfg.Enabled(),
+		SourceType:    store.sourceType(),
+		MaxAgeSeconds: int64(store.cfg.MaxAge.Seconds()),
 	}
 
-	m.mu.RLock()
-	st.RefreshCount = m.refreshOK
-	st.RefreshErrors = m.refreshErr
-	m.mu.RUnlock()
+	store.mu.RLock()
+	state.RefreshCount = store.refreshOK
+	state.RefreshErrors = store.refreshErr
+	store.mu.RUnlock()
 
-	if !st.Enabled {
-		return st
+	if !state.Enabled {
+		return state
 	}
 
-	tbl := m.current.Load()
+	tbl := store.current.Load()
 	if tbl == nil {
-		st.Stale = true
-		return st
+		state.Stale = true
+		return state
 	}
 
-	now := m.now()
+	now := store.now()
 	meta := tbl.Metadata()
-	st.Loaded = true
-	st.VRPCount = tbl.Len()
-	st.MalformedCount = meta.Malformed
-	st.SLURMFiltered = meta.SLURMFiltered
-	st.SLURMAdded = meta.SLURMAdded
+	state.Loaded = true
+	state.VRPCount = tbl.Len()
+	state.MalformedCount = meta.Malformed
+	state.SLURMFiltered = meta.SLURMFiltered
+	state.SLURMAdded = meta.SLURMAdded
 
 	if !meta.GeneratedAt.IsZero() {
 		t := meta.GeneratedAt.UTC()
-		st.GeneratedAt = &t
+		state.GeneratedAt = &t
 	}
 
 	if !meta.LoadedAt.IsZero() {
 		t := meta.LoadedAt.UTC()
-		st.LoadedAt = &t
+		state.LoadedAt = &t
 	}
 
 	if ts := meta.EffectiveTimestamp(); !ts.IsZero() {
 		age := max(now.Sub(ts).Seconds(), 0)
-		st.AgeSeconds = &age
-		if m.metrics != nil && m.metrics.RPKIAgeSeconds != nil {
-			m.metrics.RPKIAgeSeconds.Set(age)
+		state.AgeSeconds = &age
+		if store.metrics != nil && store.metrics.RPKIAgeSeconds != nil {
+			store.metrics.RPKIAgeSeconds.Set(age)
 		}
 	}
 
-	st.Stale = tbl.CheckFreshness(now, m.cfg.MaxAge) != nil
-	return st
+	state.Stale = tbl.CheckFreshness(now, store.cfg.MaxAge) != nil
+	return state
 }
 
-func (m *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
+func (store *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
 
 	loadOpts := &rpki.LoadOptions{
-		MaxAge:   m.cfg.MaxAge,
-		MaxBytes: m.cfg.MaxBytes,
-		MaxVRPs:  m.cfg.MaxVRPs,
-		Now:      m.now,
+		MaxAge:   store.cfg.MaxAge,
+		MaxBytes: store.cfg.MaxBytes,
+		MaxVRPs:  store.cfg.MaxVRPs,
+		Now:      store.now,
 	}
 
 	var (
@@ -238,20 +239,20 @@ func (m *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
 		err error
 	)
 
-	if strings.TrimSpace(m.cfg.VRPsURL) != "" {
+	if strings.TrimSpace(store.cfg.VRPsURL) != "" {
 		loadOpts.Source = "url"
-		tbl, err = m.fetchURL(ctx, strings.TrimSpace(m.cfg.VRPsURL), loadOpts)
+		tbl, err = store.fetchURL(ctx, strings.TrimSpace(store.cfg.VRPsURL), loadOpts)
 	} else {
 		loadOpts.Source = "file"
-		tbl, err = rpki.LoadFile(ctx, strings.TrimSpace(m.cfg.VRPsPath), loadOpts)
+		tbl, err = rpki.LoadFile(ctx, strings.TrimSpace(store.cfg.VRPsPath), loadOpts)
 	}
 
 	if err != nil {
 		return nil, err
 	}
 
-	if slurmPath := strings.TrimSpace(m.cfg.SLURMPath); slurmPath != "" {
-		s, sErr := rpki.LoadSLURMFile(ctx, slurmPath, m.cfg.MaxBytes)
+	if slurmPath := strings.TrimSpace(store.cfg.SLURMPath); slurmPath != "" {
+		s, sErr := rpki.LoadSLURMFile(ctx, slurmPath, store.cfg.MaxBytes)
 		if sErr != nil {
 			return nil, sErr
 		}
@@ -262,7 +263,7 @@ func (m *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
 	return tbl, nil
 }
 
-func (m *RPKIStore) fetchURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
+func (store *RPKIStore) fetchURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions) (tbl *rpki.Table, err error) {
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
@@ -274,9 +275,9 @@ func (m *RPKIStore) fetchURL(ctx context.Context, rawURL string, opts *rpki.Load
 		return nil, fmt.Errorf("build RPKI request: %w", err)
 	}
 
-	req.Header.Set("User-Agent", "bgpsieved/"+m.version)
+	req.Header.Set("User-Agent", "bgpsieved/"+store.version)
 
-	resp, err := m.client.Do(req)
+	resp, err := store.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch configured RPKI VRPs: %w", err)
 	}
@@ -298,29 +299,29 @@ func (m *RPKIStore) fetchURL(ctx context.Context, rawURL string, opts *rpki.Load
 	return rpki.LoadJSON(resp.Body, opts)
 }
 
-func (m *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Table, rev uint64) {
+func (store *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Table, rev uint64) {
 
-	m.mu.Lock()
-	m.refreshOK++
-	m.mu.Unlock()
+	store.mu.Lock()
+	store.refreshOK++
+	store.mu.Unlock()
 
-	now := m.now()
-	if m.metrics != nil {
-		if m.metrics.RPKIVRPs != nil {
-			m.metrics.RPKIVRPs.Set(float64(tbl.Len()))
+	now := store.now()
+	if store.metrics != nil {
+		if store.metrics.RPKIVRPs != nil {
+			store.metrics.RPKIVRPs.Set(float64(tbl.Len()))
 		}
 
-		if m.metrics.RPKIRefreshTotal != nil {
-			m.metrics.RPKIRefreshTotal.With("result", "ok").Add(1)
+		if store.metrics.RPKIRefreshTotal != nil {
+			store.metrics.RPKIRefreshTotal.With("result", "ok").Add(1)
 		}
 	}
 
-	m.updateAgeGauge(tbl, now)
+	store.updateAgeGauge(tbl, now)
 
-	if m.logger != nil {
+	if store.logger != nil {
 		meta := tbl.Metadata()
-		m.logger.InfoContext(ctx, "rpki vrps refreshed",
-			slog.String("source_type", m.sourceType()),
+		store.logger.InfoContext(ctx, "rpki vrps refreshed",
+			slog.String("source_type", store.sourceType()),
 			slog.Uint64("revision", rev),
 			slog.Int("vrp_count", tbl.Len()),
 			slog.Int("malformed_count", meta.Malformed),
@@ -330,48 +331,48 @@ func (m *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Table, r
 	}
 }
 
-func (m *RPKIStore) recordRefreshError(ctx context.Context, err error) {
+func (store *RPKIStore) recordRefreshError(ctx context.Context, err error) {
 
-	m.mu.Lock()
-	m.refreshErr++
-	m.mu.Unlock()
+	store.mu.Lock()
+	store.refreshErr++
+	store.mu.Unlock()
 
-	if m.metrics != nil && m.metrics.RPKIRefreshTotal != nil {
-		m.metrics.RPKIRefreshTotal.With("result", "error").Add(1)
+	if store.metrics != nil && store.metrics.RPKIRefreshTotal != nil {
+		store.metrics.RPKIRefreshTotal.With("result", "error").Add(1)
 	}
 
-	if tbl := m.current.Load(); tbl != nil {
-		m.updateAgeGauge(tbl, m.now())
+	if tbl := store.current.Load(); tbl != nil {
+		store.updateAgeGauge(tbl, store.now())
 	}
 
-	if m.logger != nil {
-		m.logger.WarnContext(ctx, "rpki vrps refresh failed",
-			slog.String("source_type", m.sourceType()),
-			slog.Bool("retained_previous", m.current.Load() != nil),
+	if store.logger != nil {
+		store.logger.WarnContext(ctx, "rpki vrps refresh failed",
+			slog.String("source_type", store.sourceType()),
+			slog.Bool("retained_previous", store.current.Load() != nil),
 			slog.Any("error", err),
 		)
 	}
 }
 
-func (m *RPKIStore) updateAgeGauge(tbl *rpki.Table, now time.Time) {
+func (store *RPKIStore) updateAgeGauge(tbl *rpki.Table, now time.Time) {
 
-	if m.metrics == nil || m.metrics.RPKIAgeSeconds == nil || tbl == nil {
+	if store.metrics == nil || store.metrics.RPKIAgeSeconds == nil || tbl == nil {
 		return
 	}
 
 	meta := tbl.Metadata()
 	if ts := meta.EffectiveTimestamp(); !ts.IsZero() {
-		m.metrics.RPKIAgeSeconds.Set(max(now.Sub(ts).Seconds(), 0))
+		store.metrics.RPKIAgeSeconds.Set(max(now.Sub(ts).Seconds(), 0))
 	}
 }
 
-func (m *RPKIStore) sourceType() string {
+func (store *RPKIStore) sourceType() string {
 
-	if strings.TrimSpace(m.cfg.VRPsURL) != "" {
+	if strings.TrimSpace(store.cfg.VRPsURL) != "" {
 		return "url"
 	}
 
-	if strings.TrimSpace(m.cfg.VRPsPath) != "" {
+	if strings.TrimSpace(store.cfg.VRPsPath) != "" {
 		return "file"
 	}
 

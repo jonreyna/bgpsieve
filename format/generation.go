@@ -22,11 +22,11 @@ const (
 )
 
 // IsPrefixMode reports whether g renders prefix trees rather than ASN sets.
-func (g Generation) IsPrefixMode() bool {
-	return g == GenPrefixList || g == GenEACL || g == GenRouteFilterList
+func (generation Generation) IsPrefixMode() bool {
+	return generation == GenPrefixList || generation == GenEACL || generation == GenRouteFilterList
 }
 
 // IsASNMode reports whether g renders ASN sets (AS-path, AS-set, or AS-list output).
-func (g Generation) IsASNMode() bool {
-	return g == GenASPath || g == GenOASPath || g == GenASSet || g == GenASList
+func (generation Generation) IsASNMode() bool {
+	return generation == GenASPath || generation == GenOASPath || generation == GenASSet || generation == GenASList
 }

@@ -27,25 +27,26 @@ func TestCanonicalExcludeSets(t *testing.T) {
 		{name: "reject_space", input: []string{"AS BAD"}, wantErr: irrd.ErrInvalidCommand},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			got, err := irrd.CanonicalExcludeSets(tc.input)
-			if tc.wantErr != nil {
-				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("CanonicalExcludeSets(%v) err = %v, want %v", tc.input, err, tc.wantErr)
+			got, err := irrd.CanonicalExcludeSets(test.input)
+			if test.wantErr != nil {
+				if !errors.Is(err, test.wantErr) {
+					t.Fatalf("CanonicalExcludeSets(%v) err = %v, want %v", test.input, err, test.wantErr)
 				}
 
 				return
 			}
 
 			if err != nil {
-				t.Fatalf("CanonicalExcludeSets(%v) unexpected error: %v", tc.input, err)
+				t.Fatalf("CanonicalExcludeSets(%v) unexpected error: %v", test.input, err)
 			}
 
-			if got != tc.want {
-				t.Fatalf("CanonicalExcludeSets(%v) = %q, want %q", tc.input, got, tc.want)
+			if got != test.want {
+				t.Fatalf("CanonicalExcludeSets(%v) = %q, want %q", test.input, got, test.want)
 			}
 		})
 	}
@@ -56,6 +57,7 @@ func TestExcludeSetsAndAQueryWireProtocol(t *testing.T) {
 	t.Parallel()
 
 	t.Run("exclude_sets_cleared_between_pooled_calls", func(t *testing.T) {
+
 		t.Parallel()
 
 		srv, err := irrdtest.NewServer()
@@ -117,6 +119,7 @@ func TestExcludeSetsAndAQueryWireProtocol(t *testing.T) {
 	})
 
 	t.Run("exclude_unsupported_returns_sentinel_without_tripping_breaker", func(t *testing.T) {
+
 		t.Parallel()
 
 		srv, err := irrdtest.NewServer()

@@ -23,6 +23,7 @@ type Generator interface {
 func GeneratorChain(outer GeneratorMiddleware, others ...GeneratorMiddleware) GeneratorMiddleware {
 
 	return func(next Generator) Generator {
+
 		for _, mw := range slices.Backward(others) {
 			next = mw(next)
 		}
@@ -48,12 +49,13 @@ func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Re
 		rend = NewRenderer(reg)
 	}
 
-	return GeneratorFunc(func(ctx context.Context, req *Request, w io.Writer) (*Result, error) {
+	return GeneratorFunc(func(ctx context.Context, req *Request, writer io.Writer) (*Result, error) {
+
 		if req == nil {
 			return nil, ErrNilRequest
 		}
 
-		if w == nil {
+		if writer == nil {
 			return nil, ErrNilWriter
 		}
 
@@ -75,7 +77,7 @@ func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Re
 			return nil, err
 		}
 
-		if err := rend.Render(ctx, w, res, req.effectiveVendor(), req.FormatOptions()); err != nil {
+		if err := rend.Render(ctx, writer, res, req.effectiveVendor(), req.FormatOptions()); err != nil {
 			return nil, err
 		}
 
@@ -87,9 +89,9 @@ func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Re
 // root IRR objects when [Request.FailOnMissing] is enabled. It returns
 // [ErrAllInvalid] when RPKI pruning emptied the result, [ErrObjectMissing] on
 // any other violation, and nil when FailOnMissing is false.
-func (r *Request) CheckMissing(raw *RawResult, res *Result) error {
+func (request *Request) CheckMissing(raw *RawResult, res *Result) error {
 
-	if r == nil || !r.FailOnMissing {
+	if request == nil || !request.FailOnMissing {
 		return nil
 	}
 
@@ -97,7 +99,7 @@ func (r *Request) CheckMissing(raw *RawResult, res *Result) error {
 		return fmt.Errorf("%w: %s", ErrObjectMissing, strings.Join(raw.MissingObjects, ", "))
 	}
 
-	if r.effectiveGeneration().IsPrefixMode() {
+	if request.effectiveGeneration().IsPrefixMode() {
 		v4Empty := res == nil || res.V4 == nil || res.V4.Len() == 0
 		v6Empty := res == nil || res.V6 == nil || res.V6.Len() == 0
 		switch {

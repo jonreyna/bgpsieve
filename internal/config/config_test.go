@@ -61,12 +61,13 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	wd := filepath.Join(root, "wd")
+	wdVal := filepath.Join(root, "wd")
 	xdg := filepath.Join(root, "xdg")
 	home := filepath.Join(root, "home")
 	sys := filepath.Join(root, "sys")
 
 	writeCfg := func(path, listen string) {
+
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatalf("mkdir %s: %v", path, err)
@@ -80,7 +81,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	sysFile := filepath.Join(sys, "bgpsieved.yaml")
 	homeFile := filepath.Join(home, ".config", "bgpsieve", "bgpsieved.yaml")
 	xdgFile := filepath.Join(xdg, "bgpsieve", "bgpsieved.yaml")
-	wdFile := filepath.Join(wd, "bgpsieved.yaml")
+	wdFile := filepath.Join(wdVal, "bgpsieved.yaml")
 	envFile := filepath.Join(root, "env.yaml")
 	flagFile := filepath.Join(root, "flag.yaml")
 
@@ -89,7 +90,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	// 5. System config wins when lower layers absent.
 	cfg, err := config.Load(&config.LoadOptions{
 		Getenv:          mapEnv(nil),
-		Getwd:           func() (string, error) { return wd, nil },
+		Getwd:           func() (string, error) { return wdVal, nil },
 		UserHomeDir:     func() (string, error) { return home, nil },
 		SystemConfigDir: sys,
 	})
@@ -102,7 +103,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	writeCfg(homeFile, ":9004")
 	cfg, err = config.Load(&config.LoadOptions{
 		Getenv:          mapEnv(nil),
-		Getwd:           func() (string, error) { return wd, nil },
+		Getwd:           func() (string, error) { return wdVal, nil },
 		UserHomeDir:     func() (string, error) { return home, nil },
 		SystemConfigDir: sys,
 	})
@@ -115,7 +116,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	writeCfg(xdgFile, ":9003")
 	cfg, err = config.Load(&config.LoadOptions{
 		Getenv:          mapEnv(map[string]string{"XDG_CONFIG_HOME": xdg}),
-		Getwd:           func() (string, error) { return wd, nil },
+		Getwd:           func() (string, error) { return wdVal, nil },
 		UserHomeDir:     func() (string, error) { return home, nil },
 		SystemConfigDir: sys,
 	})
@@ -128,7 +129,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	writeCfg(wdFile, ":9002")
 	cfg, err = config.Load(&config.LoadOptions{
 		Getenv:          mapEnv(map[string]string{"XDG_CONFIG_HOME": xdg}),
-		Getwd:           func() (string, error) { return wd, nil },
+		Getwd:           func() (string, error) { return wdVal, nil },
 		UserHomeDir:     func() (string, error) { return home, nil },
 		SystemConfigDir: sys,
 	})
@@ -141,7 +142,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	writeCfg(envFile, ":9001")
 	cfg, err = config.Load(&config.LoadOptions{
 		Getenv:          mapEnv(map[string]string{"BGPSIEVE_CONFIG": envFile, "XDG_CONFIG_HOME": xdg}),
-		Getwd:           func() (string, error) { return wd, nil },
+		Getwd:           func() (string, error) { return wdVal, nil },
 		UserHomeDir:     func() (string, error) { return home, nil },
 		SystemConfigDir: sys,
 	})
@@ -155,7 +156,7 @@ func TestDiscoveryPriorityAndFailFast(t *testing.T) {
 	cfg, err = config.Load(&config.LoadOptions{
 		ConfigPath:      flagFile,
 		Getenv:          mapEnv(map[string]string{"BGPSIEVE_CONFIG": envFile}),
-		Getwd:           func() (string, error) { return wd, nil },
+		Getwd:           func() (string, error) { return wdVal, nil },
 		UserHomeDir:     func() (string, error) { return home, nil },
 		SystemConfigDir: sys,
 	})
@@ -339,13 +340,14 @@ func TestValidationAndParseErrors(t *testing.T) {
 		{"rpki_zero_max_vrps", func(c *config.Config) { c.RPKI.MaxVRPs = 0 }},
 	}
 
-	for _, tc := range badCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range badCases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 			c := config.Default()
-			tc.mutate(c)
+			test.mutate(c)
 			if err := c.Validate(); err == nil {
-				t.Fatalf("%s: expected validation error, got nil", tc.name)
+				t.Fatalf("%s: expected validation error, got nil", test.name)
 			}
 		})
 	}
@@ -436,20 +438,20 @@ func TestMaxPrefixesDefaultAndEnv(t *testing.T) {
 		{name: "env_not_a_number", env: map[string]string{"BGPSIEVE_MAX_PREFIXES": "lots"}, wantErr: true},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			dir := t.TempDir()
 			cfg, err := config.Load(&config.LoadOptions{
-				Getenv:          mapEnv(tc.env),
+				Getenv:          mapEnv(test.env),
 				Getwd:           func() (string, error) { return dir, nil },
 				UserHomeDir:     func() (string, error) { return dir, nil },
 				SystemConfigDir: filepath.Join(dir, "etc"),
 			})
 
-			if tc.wantErr {
+			if test.wantErr {
 				if err == nil {
 					t.Fatalf("Load succeeded with max_prefixes %d, want an error", cfg.Limits.MaxPrefixes)
 				}
@@ -461,8 +463,8 @@ func TestMaxPrefixesDefaultAndEnv(t *testing.T) {
 				t.Fatalf("Load: %v", err)
 			}
 
-			if cfg.Limits.MaxPrefixes != tc.want {
-				t.Errorf("Limits.MaxPrefixes = %d, want %d", cfg.Limits.MaxPrefixes, tc.want)
+			if cfg.Limits.MaxPrefixes != test.want {
+				t.Errorf("Limits.MaxPrefixes = %d, want %d", cfg.Limits.MaxPrefixes, test.want)
 			}
 		})
 	}

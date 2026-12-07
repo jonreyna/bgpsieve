@@ -40,7 +40,7 @@ func formatMikroTik7(ctx context.Context, w io.Writer, res *Result, opts *Option
 	return formatMikroTik(ctx, w, res, opts, true)
 }
 
-func formatMikroTik(ctx context.Context, w io.Writer, res *Result, opts *Options, v7 bool) error {
+func formatMikroTik(ctx context.Context, writer io.Writer, res *Result, opts *Options, v7Val bool) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -50,56 +50,56 @@ func formatMikroTik(ctx context.Context, w io.Writer, res *Result, opts *Options
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	if o.Generation != GenPrefixList {
-		return fmt.Errorf("%w: MikroTik RouterOS does not support %q", ErrUnsupportedGeneration, o.Generation)
+	if options.Generation != GenPrefixList {
+		return fmt.Errorf("%w: MikroTik RouterOS does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	ew := newWriteState(w)
-	tree := res.primaryTree(o.IPv6)
+	writeBuf := newWriteState(writer)
+	tree := res.primaryTree(options.IPv6)
 	if isTreeEmpty(tree) {
-		ew.printf("# generated prefix-list %s is empty\n", o.Name)
-		return ew.flush()
+		writeBuf.printf("# generated prefix-list %s is empty\n", options.Name)
+		return writeBuf.flush()
 	}
 
-	for e := range tree.Entries() {
+	for entry := range tree.Entries() {
 		afTag := "V4"
-		if e.Prefix.Addr().Is6() {
+		if entry.Prefix.Addr().Is6() {
 			afTag = "V6"
 		}
 
-		if v7 {
-			writeMikroTik7Entry(ew, o.Name, afTag, e)
+		if v7Val {
+			writeMikroTik7Entry(writeBuf, options.Name, afTag, entry)
 		} else {
-			writeMikroTik6Entry(ew, o.Name, afTag, e)
+			writeMikroTik6Entry(writeBuf, options.Name, afTag, entry)
 		}
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeMikroTik6Entry(ew *writeState, name, afTag string, e radix.Entry) {
+func writeMikroTik6Entry(writer *writeState, name, afTag string, entry radix.Entry) {
 
-	if e.IsAggregate {
-		ew.printf("/routing filter add action=accept chain=\"%s-%s\" prefix=%s prefix-length=%d-%d\n",
-			name, afTag, e.Prefix, e.AggregateLow, e.AggregateHi)
+	if entry.IsAggregate {
+		writer.printf("/routing filter add action=accept chain=\"%s-%s\" prefix=%s prefix-length=%d-%d\n",
+			name, afTag, entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("/routing filter add action=accept chain=\"%s-%s\" prefix=%s\n", name, afTag, e.Prefix)
+	writer.printf("/routing filter add action=accept chain=\"%s-%s\" prefix=%s\n", name, afTag, entry.Prefix)
 }
 
-func writeMikroTik7Entry(ew *writeState, name, afTag string, e radix.Entry) {
+func writeMikroTik7Entry(writer *writeState, name, afTag string, entry radix.Entry) {
 
-	if e.IsAggregate {
-		ew.printf("/routing filter rule add chain=\"%s-%s\" rule=\"if (dst in %s && dst-len in %d-%d) {accept}\"\n",
-			name, afTag, e.Prefix, e.AggregateLow, e.AggregateHi)
+	if entry.IsAggregate {
+		writer.printf("/routing filter rule add chain=\"%s-%s\" rule=\"if (dst in %s && dst-len in %d-%d) {accept}\"\n",
+			name, afTag, entry.Prefix, entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("/routing filter rule add chain=\"%s-%s\" rule=\"if (dst==%s) {accept}\"\n", name, afTag, e.Prefix)
+	writer.printf("/routing filter rule add chain=\"%s-%s\" rule=\"if (dst==%s) {accept}\"\n", name, afTag, entry.Prefix)
 }

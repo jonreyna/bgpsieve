@@ -38,10 +38,12 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	srv.SetFixture("RIPE", "!gas196618", "81.9.2.0/24")
 
 	t.Run("bundled_juniper_eacl_match_and_env_sources", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
 		env := func(k string) string {
+
 			if k == "IRRD_SOURCES" {
 				return "RIPE"
 			}
@@ -71,6 +73,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("bundled_aspath_f0_and_debug", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
@@ -92,6 +95,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("help_and_version_attribution", func(t *testing.T) {
+
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
@@ -114,6 +118,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("template_dir_plugin_via_cli", func(t *testing.T) {
+
 		t.Parallel()
 
 		dir := t.TempDir()
@@ -136,6 +141,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("source_pin_isolation_with_default_sources", func(t *testing.T) {
+
 		t.Parallel()
 
 		// RIPE::AS-SHARED resolves AS-SET from RIPE, while member routes must
@@ -160,6 +166,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("asn_flags_last_wins_in_cli_order", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stdout, stderr bytes.Buffer
@@ -191,6 +198,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("epipe_exits_cleanly_zero", func(t *testing.T) {
+
 		t.Parallel()
 
 		var stderr bytes.Buffer
@@ -201,6 +209,7 @@ func TestCLIBundledFlagsAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("error_cases_exit_1", func(t *testing.T) {
+
 		t.Parallel()
 
 		badInvocations := [][]string{

@@ -83,7 +83,7 @@ func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKI, nowFn func() time.Ti
 	ready := new(atomic.Bool)
 	ready.Store(true)
 
-	h := httpapi.NewHandler(&httpapi.ServerDeps{
+	handler := httpapi.NewHandler(&httpapi.ServerDeps{
 		Config:        cfg,
 		Version:       "test",
 		Registry:      reg,
@@ -98,7 +98,7 @@ func newRPKITestHandler(t *testing.T, rpkiCfg *config.RPKI, nowFn func() time.Ti
 		Ready:         ready,
 	})
 
-	return h, mgr, promReg
+	return handler, mgr, promReg
 }
 
 func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
@@ -106,34 +106,36 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 	t.Parallel()
 
 	t.Run("disabled_server_reports_status_and_rejects_pruning", func(t *testing.T) {
+
 		t.Parallel()
 
-		h, _, _ := newRPKITestHandler(t, nil, nil)
+		handler, _, _ := newRPKITestHandler(t, nil, nil)
 
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/rpki", http.NoBody))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/rpki", http.NoBody))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /v1/rpki status = %d, want 200", rec.Code)
 		}
 
-		var st httpapi.RPKIStatus
-		if err := json.NewDecoder(rec.Body).Decode(&st); err != nil {
+		var state httpapi.RPKIStatus
+		if err := json.NewDecoder(rec.Body).Decode(&state); err != nil {
 			t.Fatalf("decode /v1/rpki: %v", err)
 		}
 
-		if st.Enabled || st.Loaded || st.SourceType != "none" {
-			t.Fatalf("unexpected disabled /v1/rpki: %+v", st)
+		if state.Enabled || state.Loaded || state.SourceType != "none" {
+			t.Fatalf("unexpected disabled /v1/rpki: %+v", state)
 		}
 
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["AS-CUST"],"rpki_drop_invalid":true}`))
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("POST /v1/generate disabled RPKI status = %d, want 400: %s", rec.Code, rec.Body.String())
 		}
 	})
 
 	t.Run("enabled_url_slurm_etag_failed_refresh_stale_and_metrics", func(t *testing.T) {
+
 		t.Parallel()
 
 		baseTime := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -142,22 +144,23 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 		nowFn := func() time.Time { return *clock.Load() }
 
 		var upstreamMode atomic.Int32 // 0=v1, 1=error500, 2=v2
-		vrpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		vrpSrv := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+
 			switch upstreamMode.Load() {
 			case 1:
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = io.WriteString(w, "upstream exploded")
+				writer.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(writer, "upstream exploded")
 
 			case 2:
 				// v2 makes 198.51.100.0/24 valid for AS200 too.
-				_, _ = fmt.Fprintf(w, `{"metadata":{"generated":%d},"roas":[
+				_, _ = fmt.Fprintf(writer, `{"metadata":{"generated":%d},"roas":[
 					{"prefix":"192.0.2.0/24","maxLength":24,"asn":"AS100"},
 					{"prefix":"198.51.100.0/24","maxLength":24,"asn":"AS200"}
 				]}`, nowFn().Unix())
 
 			default:
 				// v1 makes 192.0.2.0/24 valid for AS100 and 198.51.100.0/24 invalid for AS200.
-				_, _ = fmt.Fprintf(w, `{"metadata":{"generated":%d},"roas":[
+				_, _ = fmt.Fprintf(writer, `{"metadata":{"generated":%d},"roas":[
 					{"prefix":"192.0.2.0/24","maxLength":24,"asn":"AS100"},
 					{"prefix":"198.51.100.0/24","maxLength":24,"asn":"AS100"}
 				]}`, nowFn().Unix())
@@ -187,14 +190,14 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 			MaxVRPs:         1000,
 		}
 
-		h, mgr, promReg := newRPKITestHandler(t, rpkiCfg, nowFn)
+		httpHandler, mgr, promReg := newRPKITestHandler(t, rpkiCfg, nowFn)
 		if err := mgr.Refresh(context.Background()); err != nil {
 			t.Fatalf("initial Refresh: %v", err)
 		}
 
 		// SSRF guard: client-supplied rpki_vrps field must be rejected with 400.
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"objects":["AS-CUST"],"rpki_vrps":"http://169.254.169.254/latest"}`)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("request-supplied rpki_vrps status = %d, want 400", rec.Code)
@@ -202,7 +205,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 
 		// Generate with rpki_drop_invalid: true -> drops 198.51.100.0/24, keeps 192.0.2.0/24 & 203.0.113.0/24.
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"objects":["AS-CUST"],"vendor":"cisco","rpki_drop_invalid":true}`)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("POST /v1/generate v1 status = %d: %s", rec.Code, rec.Body.String())
@@ -224,7 +227,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 
 		// Convenience GET endpoint also supports rpki_drop_invalid=true.
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/prefix-lists/cisco/AS-CUST?rpki_drop_invalid=true", http.NoBody))
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/prefix-lists/cisco/AS-CUST?rpki_drop_invalid=true", http.NoBody))
 		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "198.51.100.0/24") {
 			t.Fatalf("GET convenience pruning failed: code=%d body=%s", rec.Code, rec.Body.String())
 		}
@@ -236,7 +239,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 		}
 
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"objects":["AS-CUST"],"vendor":"cisco","rpki_drop_invalid":true}`)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("request after failed refresh should still use last-good table: code=%d body=%s", rec.Code, rec.Body.String())
@@ -249,7 +252,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 		}
 
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"objects":["AS-CUST"],"vendor":"cisco","rpki_drop_invalid":true}`)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("POST /v1/generate v2 status = %d: %s", rec.Code, rec.Body.String())
@@ -265,19 +268,19 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 
 		// Check /v1/rpki and /v1/status telemetry.
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/rpki", http.NoBody))
-		var st httpapi.RPKIStatus
-		if err := json.NewDecoder(rec.Body).Decode(&st); err != nil {
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/rpki", http.NoBody))
+		var status httpapi.RPKIStatus
+		if err := json.NewDecoder(rec.Body).Decode(&status); err != nil {
 			t.Fatalf("decode /v1/rpki: %v", err)
 		}
 
-		if !st.Enabled || !st.Loaded || st.Stale || st.SourceType != "url" || st.VRPCount != 3 ||
-			st.SLURMAdded != 1 || st.RefreshCount != 2 || st.RefreshErrors != 1 {
-			t.Fatalf("unexpected /v1/rpki status: %+v", st)
+		if !status.Enabled || !status.Loaded || status.Stale || status.SourceType != "url" || status.VRPCount != 3 ||
+			status.SLURMAdded != 1 || status.RefreshCount != 2 || status.RefreshErrors != 1 {
+			t.Fatalf("unexpected /v1/rpki status: %+v", status)
 		}
 
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", http.NoBody))
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", http.NoBody))
 		var statusPayload map[string]any
 		if err := json.NewDecoder(rec.Body).Decode(&statusPayload); err != nil {
 			t.Fatalf("decode /v1/status: %v", err)
@@ -298,7 +301,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 		clock.Store(&expired)
 
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",
 			strings.NewReader(`{"objects":["AS-CUST"],"rpki_drop_invalid":true}`)))
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "#rpki_stale") {
 			t.Fatalf("stale generate response = %d %s, want 503 rpki_stale", rec.Code, rec.Body.String())
@@ -306,7 +309,7 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 
 		// Batch item also reports 503 rpki_stale cleanly.
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate/batch",
+		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate/batch",
 			strings.NewReader(`{"requests":[{"objects":["AS-CUST"],"rpki_drop_invalid":true}]}`)))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "#rpki_stale") {
 			t.Fatalf("stale batch response = %d %s, want 200 with rpki_stale item error", rec.Code, rec.Body.String())
@@ -333,13 +336,14 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 	]}`, nowUnix)
 
 	var toggle atomic.Bool
-	vrpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	vrpSrv := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+
 		if toggle.Swap(!toggle.Load()) {
-			_, _ = io.WriteString(w, datasetB)
+			_, _ = io.WriteString(writer, datasetB)
 			return
 		}
 
-		_, _ = io.WriteString(w, datasetA)
+		_, _ = io.WriteString(writer, datasetA)
 	}))
 	t.Cleanup(vrpSrv.Close)
 
@@ -351,7 +355,7 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 		MaxVRPs:         1000,
 	}
 
-	h, mgr, _ := newRPKITestHandler(t, rpkiCfg, nil)
+	handler, mgr, _ := newRPKITestHandler(t, rpkiCfg, nil)
 	if err := mgr.Refresh(context.Background()); err != nil {
 		t.Fatalf("initial Refresh: %v", err)
 	}
@@ -364,14 +368,15 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 	})
 
 	body := []byte(`{"objects":["AS-CUST"],"vendor":"cisco","rpki_drop_invalid":true}`)
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	errCh := make(chan error, 8)
 
 	for range 8 {
-		wg.Go(func() {
+		group.Go(func() {
+
 			for range 25 {
 				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate", bytes.NewReader(body)))
+				handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate", bytes.NewReader(body)))
 				if rec.Code != http.StatusOK {
 					errCh <- fmt.Errorf("unexpected status %d: %s", rec.Code, rec.Body.String())
 					return
@@ -393,7 +398,7 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 		})
 	}
 
-	wg.Wait()
+	group.Wait()
 	close(errCh)
 
 	for err := range errCh {

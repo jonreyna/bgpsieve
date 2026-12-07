@@ -11,15 +11,15 @@ type chunkReader struct {
 	chunk int
 }
 
-func (r *chunkReader) Read(p []byte) (int, error) {
+func (reader *chunkReader) Read(data []byte) (int, error) {
 
-	if len(r.data) == 0 {
+	if len(reader.data) == 0 {
 		return 0, io.EOF
 	}
 
-	n := min(len(p), len(r.data), max(r.chunk, 1))
-	copy(p[:n], r.data[:n])
-	r.data = r.data[n:]
+	n := min(len(data), len(reader.data), max(reader.chunk, 1))
+	copy(data[:n], reader.data[:n])
+	reader.data = reader.data[n:]
 	return n, nil
 }
 

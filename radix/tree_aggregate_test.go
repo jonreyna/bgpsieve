@@ -16,6 +16,7 @@ func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
 	}
 
 	matchesAny := func(q netip.Prefix) bool {
+
 		for _, e := range entries {
 			if e.Matches(q) {
 				return true
@@ -26,24 +27,24 @@ func verifyAggregateEquivalence(t *testing.T, orig []netip.Prefix, agg *Tree) {
 	}
 
 	// Every original prefix must match.
-	for p := range origSet {
-		if !matchesAny(p) {
-			t.Fatalf("aggregated tree denied original prefix %s; entries=%v", p, entries)
+	for prefix := range origSet {
+		if !matchesAny(prefix) {
+			t.Fatalf("aggregated tree denied original prefix %s; entries=%v", prefix, entries)
 		}
 
 		// Check immediate parent and children (if not in origSet, must be denied).
-		if p.Bits() > 0 {
-			parent := netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
+		if prefix.Bits() > 0 {
+			parent := netip.PrefixFrom(prefix.Addr(), prefix.Bits()-1).Masked()
 			_, wantParent := origSet[parent]
 			if got := matchesAny(parent); got != wantParent {
 				t.Fatalf("parent probe %s: got=%v want=%v; entries=%v", parent, got, wantParent, entries)
 			}
 		}
 
-		maxBits := p.Addr().BitLen()
-		if p.Bits() < maxBits {
-			left := netip.PrefixFrom(p.Addr(), p.Bits()+1)
-			right := netip.PrefixFrom(setBit(p.Addr(), uint8(p.Bits()+1)), p.Bits()+1)
+		maxBits := prefix.Addr().BitLen()
+		if prefix.Bits() < maxBits {
+			left := netip.PrefixFrom(prefix.Addr(), prefix.Bits()+1)
+			right := netip.PrefixFrom(setBit(prefix.Addr(), uint8(prefix.Bits()+1)), prefix.Bits()+1)
 			for _, child := range []netip.Prefix{left, right} {
 				_, wantChild := origSet[child]
 				if got := matchesAny(child); got != wantChild {
@@ -68,55 +69,58 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 	IPv4Tree().HyperAggregate()
 
 	t.Run("branch1_exact_siblings_under_glue", func(t *testing.T) {
+
 		t.Parallel()
-		tr := IPv4Tree()
-		in := []netip.Prefix{
+		tree := IPv4Tree()
+		input := []netip.Prefix{
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
 		}
 
-		for _, p := range in {
-			tr.Insert(p)
+		for _, p := range input {
+			tree.Insert(p)
 		}
 
-		tr.Aggregate()
+		tree.Aggregate()
 		want := []Entry{{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 24, AggregateHi: 24}}
-		if got := collectEntries(tr); !slices.Equal(got, want) {
+		if got := collectEntries(tree); !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 
-		verifyAggregateEquivalence(t, in, tr)
+		verifyAggregateEquivalence(t, input, tree)
 	})
 
 	t.Run("branch1_exact_siblings_under_active_parent", func(t *testing.T) {
+
 		t.Parallel()
-		tr := IPv4Tree()
-		in := []netip.Prefix{
+		transport := IPv4Tree()
+		rawInput := []netip.Prefix{
 			mustPrefix(t, "10.0.0.0/23"),
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
 		}
 
-		for _, p := range in {
-			tr.Insert(p)
+		for _, p := range rawInput {
+			transport.Insert(p)
 		}
 
-		tr.Aggregate()
+		transport.Aggregate()
 		want := []Entry{{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 23, AggregateHi: 24}}
-		if got := collectEntries(tr); !slices.Equal(got, want) {
+		if got := collectEntries(transport); !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 
-		verifyAggregateEquivalence(t, in, tr)
+		verifyAggregateEquivalence(t, rawInput, transport)
 	})
 
 	t.Run("branch1_exact_siblings_with_matching_sons", func(t *testing.T) {
+
 		t.Parallel()
 		// 10.0.0.0/24 + all 4 /26s under it (creates son [26,26] on /24)
 		// 10.0.1.0/24 + all 4 /26s under it (creates son [26,26] on /24)
 		// Under glue /23 -> merges exact /24s AND merges their matching sons!
-		tr := IPv4Tree()
-		in := []netip.Prefix{
+		tracker := IPv4Tree()
+		input1 := []netip.Prefix{
 			mustPrefix(t, "10.0.0.0/24"),
 			mustPrefix(t, "10.0.1.0/24"),
 		}
@@ -126,31 +130,31 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		in = append(in, subs...)
-		for _, p := range in {
-			tr.Insert(p)
+		input1 = append(input1, subs...)
+		for _, p := range input1 {
+			tracker.Insert(p)
 		}
 
-		tr.Aggregate()
+		tracker.Aggregate()
 		want := []Entry{
 			{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 24, AggregateHi: 24},
 			{Prefix: mustPrefix(t, "10.0.0.0/23"), IsAggregate: true, AggregateLow: 26, AggregateHi: 26},
 		}
 
-		if got := collectEntries(tr); !slices.Equal(got, want) {
+		if got := collectEntries(tracker); !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 
-		verifyAggregateEquivalence(t, in, tr)
+		verifyAggregateEquivalence(t, input1, tracker)
 
 		// Verify Clone, early break inside son chain, and Delete handle son chains cleanly.
-		cp := tr.Clone()
-		if !slices.Equal(collectEntries(cp), want) {
-			t.Fatalf("Clone of tree with son mismatch: got %v, want %v", collectEntries(cp), want)
+		cloned := tracker.Clone()
+		if !slices.Equal(collectEntries(cloned), want) {
+			t.Fatalf("Clone of tree with son mismatch: got %v, want %v", collectEntries(cloned), want)
 		}
 
 		sonBreak := 0
-		for range cp.Entries() {
+		for range cloned.Entries() {
 			sonBreak++
 			if sonBreak == 2 {
 				break
@@ -161,12 +165,13 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 			t.Fatalf("early break on son chain yielded %d", sonBreak)
 		}
 
-		if !cp.Delete(mustPrefix(t, "10.0.0.0/23")) {
+		if !cloned.Delete(mustPrefix(t, "10.0.0.0/23")) {
 			t.Fatal("Delete of node with son failed")
 		}
 	})
 
 	t.Run("branch2a_2b_2c_and_son_son_chain", func(t *testing.T) {
+
 		t.Parallel()
 		// Branch 2a: 4 /24s under glue /22 -> 10.0.0.0/22 [24,24].
 		tr2a := IPv4Tree()
@@ -235,6 +240,7 @@ func TestAggregateAllFiveBranches(t *testing.T) {
 	})
 
 	t.Run("branch3_and_branch4_asymmetric_son_merge", func(t *testing.T) {
+
 		t.Parallel()
 		// Branch 3 (l.son + r) under glue parent and active parent:
 		// Left half 10.0.0.0/23 (active) + its 4 /25s (creates l.son [25,25]);
@@ -283,26 +289,26 @@ func TestHyperAggregate(t *testing.T) {
 
 	// Active /22 + all 4 /24s (which creates son [24,24] during Aggregate)
 	// plus an unrelated /24 pair (192.0.2.0/24, 192.0.3.0/24 -> /23).
-	tr := IPv4Tree()
-	tr.Insert(mustPrefix(t, "10.0.0.0/22"))
+	tree := IPv4Tree()
+	tree.Insert(mustPrefix(t, "10.0.0.0/22"))
 	p24, _ := ExpandRange("10.0.0.0/22^24", ParseOptions{}, 0, 100)
 	for _, p := range p24 {
-		tr.Insert(p)
+		tree.Insert(p)
 	}
 
-	tr.Insert(mustPrefix(t, "192.0.2.0/24"))
-	tr.Insert(mustPrefix(t, "192.0.3.0/24"))
-	tr.Insert(mustPrefix(t, "192.0.2.128/25"))
+	tree.Insert(mustPrefix(t, "192.0.2.0/24"))
+	tree.Insert(mustPrefix(t, "192.0.3.0/24"))
+	tree.Insert(mustPrefix(t, "192.0.2.128/25"))
 
-	tr.Aggregate()
-	tr.HyperAggregate()
+	tree.Aggregate()
+	tree.HyperAggregate()
 
 	want := []Entry{
 		{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: false},
 		{Prefix: mustPrefix(t, "192.0.2.0/23"), IsAggregate: false},
 	}
 
-	if got := collectEntries(tr); !slices.Equal(got, want) {
+	if got := collectEntries(tree); !slices.Equal(got, want) {
 		t.Fatalf("HyperAggregate got %v, want %v", got, want)
 	}
 }
@@ -312,18 +318,19 @@ func TestRefineAndRefineLow(t *testing.T) {
 	t.Parallel()
 
 	t.Run("refine_upper_only", func(t *testing.T) {
-		t.Parallel()
-		tr := IPv4Tree()
-		tr.Insert(mustPrefix(t, "10.0.0.0/20"))
-		tr.Insert(mustPrefix(t, "10.0.1.0/24"))    // left half covered -> glued
-		tr.Insert(mustPrefix(t, "10.0.2.0/28"))    // left half >24 -> preserved as-is!
-		tr.Insert(mustPrefix(t, "10.0.8.0/24"))    // right half covered -> glued
-		tr.Insert(mustPrefix(t, "10.0.12.0/28"))   // right half >24 -> preserved as-is!
-		tr.Insert(mustPrefix(t, "192.0.2.0/24"))   // ==24 -> stays exact
-		tr.Insert(mustPrefix(t, "192.0.2.0/28"))   // left child under ==24 -> preserved
-		tr.Insert(mustPrefix(t, "192.0.2.128/28")) // right child under ==24 -> preserved
 
-		tr.Refine(24)
+		t.Parallel()
+		tree := IPv4Tree()
+		tree.Insert(mustPrefix(t, "10.0.0.0/20"))
+		tree.Insert(mustPrefix(t, "10.0.1.0/24"))    // left half covered -> glued
+		tree.Insert(mustPrefix(t, "10.0.2.0/28"))    // left half >24 -> preserved as-is!
+		tree.Insert(mustPrefix(t, "10.0.8.0/24"))    // right half covered -> glued
+		tree.Insert(mustPrefix(t, "10.0.12.0/28"))   // right half >24 -> preserved as-is!
+		tree.Insert(mustPrefix(t, "192.0.2.0/24"))   // ==24 -> stays exact
+		tree.Insert(mustPrefix(t, "192.0.2.0/28"))   // left child under ==24 -> preserved
+		tree.Insert(mustPrefix(t, "192.0.2.128/28")) // right child under ==24 -> preserved
+
+		tree.Refine(24)
 
 		want := []Entry{
 			{Prefix: mustPrefix(t, "10.0.0.0/20"), IsAggregate: true, AggregateLow: 20, AggregateHi: 24},
@@ -334,41 +341,43 @@ func TestRefineAndRefineLow(t *testing.T) {
 			{Prefix: mustPrefix(t, "192.0.2.128/28"), IsAggregate: false},
 		}
 
-		if got := collectEntries(tr); !slices.Equal(got, want) {
+		if got := collectEntries(tree); !slices.Equal(got, want) {
 			t.Fatalf("Refine(24) got %v, want %v", got, want)
 		}
 	})
 
 	t.Run("refine_and_refineLow_combined", func(t *testing.T) {
-		t.Parallel()
-		tr := IPv4Tree()
-		tr.Insert(mustPrefix(t, "81.9.0.0/20"))
-		tr.Insert(mustPrefix(t, "81.9.1.0/24"))
-		tr.Insert(mustPrefix(t, "81.9.8.0/24"))
-		tr.Insert(mustPrefix(t, "81.9.2.0/30"))
 
-		tr.Refine(32)
-		tr.RefineLow(29)
+		t.Parallel()
+		transport := IPv4Tree()
+		transport.Insert(mustPrefix(t, "81.9.0.0/20"))
+		transport.Insert(mustPrefix(t, "81.9.1.0/24"))
+		transport.Insert(mustPrefix(t, "81.9.8.0/24"))
+		transport.Insert(mustPrefix(t, "81.9.2.0/30"))
+
+		transport.Refine(32)
+		transport.RefineLow(29)
 
 		want := []Entry{
 			{Prefix: mustPrefix(t, "81.9.0.0/20"), IsAggregate: true, AggregateLow: 29, AggregateHi: 32},
 		}
 
-		if got := collectEntries(tr); !slices.Equal(got, want) {
+		if got := collectEntries(transport); !slices.Equal(got, want) {
 			t.Fatalf("Refine(32)+RefineLow(29) got %v, want %v", got, want)
 		}
 	})
 
 	t.Run("refineLow_standalone_ipv4_and_ipv6", func(t *testing.T) {
+
 		t.Parallel()
-		v4 := IPv4Tree()
-		v4.Insert(mustPrefix(t, "10.0.0.0/22"))
-		v4.Insert(mustPrefix(t, "10.0.0.0/24"))
-		v4.Insert(mustPrefix(t, "10.0.1.0/28"))
-		v4.Insert(mustPrefix(t, "10.0.2.0/24"))
-		v4.Insert(mustPrefix(t, "10.0.3.0/28"))
-		v4.Insert(mustPrefix(t, "192.0.2.0/24"))
-		v4.RefineLow(24)
+		ipv4 := IPv4Tree()
+		ipv4.Insert(mustPrefix(t, "10.0.0.0/22"))
+		ipv4.Insert(mustPrefix(t, "10.0.0.0/24"))
+		ipv4.Insert(mustPrefix(t, "10.0.1.0/28"))
+		ipv4.Insert(mustPrefix(t, "10.0.2.0/24"))
+		ipv4.Insert(mustPrefix(t, "10.0.3.0/28"))
+		ipv4.Insert(mustPrefix(t, "192.0.2.0/24"))
+		ipv4.RefineLow(24)
 
 		wantV4 := []Entry{
 			{Prefix: mustPrefix(t, "10.0.0.0/22"), IsAggregate: true, AggregateLow: 24, AggregateHi: 32},
@@ -377,20 +386,20 @@ func TestRefineAndRefineLow(t *testing.T) {
 			{Prefix: mustPrefix(t, "192.0.2.0/24"), IsAggregate: true, AggregateLow: 24, AggregateHi: 32},
 		}
 
-		if got := collectEntries(v4); !slices.Equal(got, wantV4) {
+		if got := collectEntries(ipv4); !slices.Equal(got, wantV4) {
 			t.Fatalf("v4 RefineLow(24) got %v, want %v", got, wantV4)
 		}
 
-		v6 := IPv6Tree()
-		v6.Insert(mustPrefix(t, "2001:db8::/32"))
-		v6.Insert(mustPrefix(t, "2001:db8:1::/48"))
-		v6.RefineLow(48)
+		ipv6 := IPv6Tree()
+		ipv6.Insert(mustPrefix(t, "2001:db8::/32"))
+		ipv6.Insert(mustPrefix(t, "2001:db8:1::/48"))
+		ipv6.RefineLow(48)
 
 		wantV6 := []Entry{
 			{Prefix: mustPrefix(t, "2001:db8::/32"), IsAggregate: true, AggregateLow: 48, AggregateHi: 128},
 		}
 
-		if got := collectEntries(v6); !slices.Equal(got, wantV6) {
+		if got := collectEntries(ipv6); !slices.Equal(got, wantV6) {
 			t.Fatalf("v6 RefineLow(48) got %v, want %v", got, wantV6)
 		}
 	})

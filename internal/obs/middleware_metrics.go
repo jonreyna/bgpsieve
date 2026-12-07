@@ -13,17 +13,19 @@ import (
 // ExpanderMiddlewareMetrics records domain-specific prefix and ASN distribution
 // histograms for completed IRR expansions. RED metrics are owned by the HTTP
 // endpoint layer so counters never overlap.
-func ExpanderMiddlewareMetrics(m *ServiceMetrics) bgpsieve.ExpanderMiddleware {
+func ExpanderMiddlewareMetrics(metrics *ServiceMetrics) bgpsieve.ExpanderMiddleware {
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
-		if m == nil {
+
+		if metrics == nil {
 			return next
 		}
 
 		return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 			raw, err := next.Expand(ctx, req)
 			if err == nil && raw != nil {
-				observeExpanderMetrics(m, req, raw)
+				observeExpanderMetrics(metrics, req, raw)
 			}
 
 			return raw, err
@@ -31,55 +33,57 @@ func ExpanderMiddlewareMetrics(m *ServiceMetrics) bgpsieve.ExpanderMiddleware {
 	}
 }
 
-func observeExpanderMetrics(m *ServiceMetrics, req *bgpsieve.ExpandRequest, raw *bgpsieve.RawResult) {
+func observeExpanderMetrics(metrics *ServiceMetrics, req *bgpsieve.ExpandRequest, raw *bgpsieve.RawResult) {
 
-	v4, v6, asns := rawCounts(raw)
-	if m.PrefixesCount != nil {
+	v4, ipv6, asns := rawCounts(raw)
+	if metrics.PrefixesCount != nil {
 		if raw.V4 != nil {
-			m.PrefixesCount.With("family", "ipv4").Observe(float64(v4))
+			metrics.PrefixesCount.With("family", "ipv4").Observe(float64(v4))
 		}
 
 		if raw.V6 != nil {
-			m.PrefixesCount.With("family", "ipv6").Observe(float64(v6))
+			metrics.PrefixesCount.With("family", "ipv6").Observe(float64(ipv6))
 		}
 	}
 
-	if m.ASNsCount != nil {
+	if metrics.ASNsCount != nil {
 		genLabel := "as"
 		if req != nil && req.ExpandPrefixes {
 			genLabel = "prefix"
 		}
 
-		m.ASNsCount.With("generation", genLabel).Observe(float64(asns))
+		metrics.ASNsCount.With("generation", genLabel).Observe(float64(asns))
 	}
 }
 
 // QuerierMiddlewareMetrics records upstream IRRd command counts, reply-code
 // breakdowns, and batch latency histograms on [IRRdMetrics].
-func QuerierMiddlewareMetrics(m *IRRdMetrics) irrd.QuerierMiddleware {
+func QuerierMiddlewareMetrics(metrics *IRRdMetrics) irrd.QuerierMiddleware {
 
 	return func(next irrd.Querier) irrd.Querier {
-		if m == nil {
+
+		if metrics == nil {
 			return next
 		}
 
 		return irrd.QuerierFunc(func(ctx context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
 			start := time.Now()
 			resps, err := next.QueryBatch(ctx, req)
-			observeQuerierMetrics(m, req, resps, err, time.Since(start).Seconds())
+			observeQuerierMetrics(metrics, req, resps, err, time.Since(start).Seconds())
 			return resps, err
 		})
 	}
 }
 
-func observeQuerierMetrics(m *IRRdMetrics, req *irrd.BatchRequest, resps []irrd.Response, err error, elapsed float64) {
+func observeQuerierMetrics(metrics *IRRdMetrics, req *irrd.BatchRequest, resps []irrd.Response, err error, elapsed float64) {
 
 	backend, cmdType, batchSize := batchTelemetryFields(req)
-	if m.QueryDuration != nil {
-		m.QueryDuration.With("backend", backend, "command", cmdType).Observe(elapsed)
+	if metrics.QueryDuration != nil {
+		metrics.QueryDuration.With("backend", backend, "command", cmdType).Observe(elapsed)
 	}
 
-	if m.QueriesTotal == nil {
+	if metrics.QueriesTotal == nil {
 		return
 	}
 
@@ -87,23 +91,23 @@ func observeQuerierMetrics(m *IRRdMetrics, req *irrd.BatchRequest, resps []irrd.
 		code := "error"
 		if errors.Is(err, irrd.ErrCircuitOpen) {
 			code = "circuit_open"
-			if m.PoliteThrottled != nil {
-				m.PoliteThrottled.With("backend", backend, "reason", "circuit_open").Add(1)
+			if metrics.PoliteThrottled != nil {
+				metrics.PoliteThrottled.With("backend", backend, "reason", "circuit_open").Add(1)
 			}
 		}
 
 		count := max(batchSize, 1)
-		m.QueriesTotal.With("backend", backend, "command", cmdType, "reply_code", code).Add(float64(count))
+		metrics.QueriesTotal.With("backend", backend, "command", cmdType, "reply_code", code).Add(float64(count))
 		return
 	}
 
-	for i, r := range resps {
+	for i, request := range resps {
 		c := cmdType
 		if req != nil && i < len(req.Commands) {
 			c = classifyIRRdCommand(req.Commands[i])
 		}
 
-		m.QueriesTotal.With("backend", backend, "command", c, "reply_code", replyCodeLabel(r.Code)).Add(1)
+		metrics.QueriesTotal.With("backend", backend, "command", c, "reply_code", replyCodeLabel(request.Code)).Add(1)
 	}
 }
 

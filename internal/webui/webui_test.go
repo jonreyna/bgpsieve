@@ -17,7 +17,7 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 
 	t.Parallel()
 
-	h, err := webui.NewHandler(docs.OpenAPISpec)
+	handler, err := webui.NewHandler(docs.OpenAPISpec)
 	if err != nil {
 		t.Fatalf("NewHandler() error = %v", err)
 	}
@@ -99,28 +99,29 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, http.NoBody)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, test.path, http.NoBody)
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
+			handler.ServeHTTP(rec, req)
 
-			if rec.Code != tc.wantCode {
-				t.Fatalf("GET %s status = %d, want %d", tc.path, rec.Code, tc.wantCode)
+			if rec.Code != test.wantCode {
+				t.Fatalf("GET %s status = %d, want %d", test.path, rec.Code, test.wantCode)
 			}
 
-			if tc.wantCode != http.StatusOK {
+			if test.wantCode != http.StatusOK {
 				return
 			}
 
-			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, tc.wantType) {
-				t.Errorf("Content-Type = %q, want substring %q", ct, tc.wantType)
+			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, test.wantType) {
+				t.Errorf("Content-Type = %q, want substring %q", ct, test.wantType)
 			}
 
-			if got := rec.Header().Get("Cache-Control"); got != tc.wantCache {
-				t.Errorf("Cache-Control = %q, want %q", got, tc.wantCache)
+			if got := rec.Header().Get("Cache-Control"); got != test.wantCache {
+				t.Errorf("Cache-Control = %q, want %q", got, test.wantCache)
 			}
 
 			csp := rec.Header().Get("Content-Security-Policy")
@@ -137,9 +138,9 @@ func TestWebUIRoutesAndSecurityHeaders(t *testing.T) {
 			}
 
 			body := rec.Body.String()
-			for _, sub := range tc.wantContain {
+			for _, sub := range test.wantContain {
 				if !strings.Contains(body, sub) {
-					t.Errorf("GET %s body missing %q", tc.path, sub)
+					t.Errorf("GET %s body missing %q", test.path, sub)
 				}
 			}
 		})
@@ -150,7 +151,7 @@ func TestWebUINoBackgroundPolling(t *testing.T) {
 
 	t.Parallel()
 
-	h, err := webui.NewHandler(docs.OpenAPISpec)
+	handler, err := webui.NewHandler(docs.OpenAPISpec)
 	if err != nil {
 		t.Fatalf("NewHandler() error = %v", err)
 	}
@@ -158,7 +159,7 @@ func TestWebUINoBackgroundPolling(t *testing.T) {
 	for _, asset := range []string{"/static/app.js", "/static/docs.js"} {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, asset, http.NoBody)
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		handler.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want 200", asset, rec.Code)
@@ -180,13 +181,14 @@ func TestWebUICommandPreviewCoversEveryGeneration(t *testing.T) {
 
 	t.Parallel()
 
-	h, err := webui.NewHandler(docs.OpenAPISpec)
+	handler, err := webui.NewHandler(docs.OpenAPISpec)
 	if err != nil {
 		t.Fatalf("NewHandler() error = %v", err)
 	}
+
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.js", http.NoBody)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /static/app.js status = %d, want 200", rec.Code)

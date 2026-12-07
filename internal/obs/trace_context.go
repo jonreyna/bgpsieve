@@ -29,46 +29,48 @@ type TraceContext struct {
 
 // Handle attaches OpenTelemetry trace context fields from ctx before delegating
 // to the underlying handler.
-func (h TraceContext) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler interface requires slog.Record by value.
+func (handler TraceContext) Handle(ctx context.Context, request slog.Record) error { //nolint:gocritic // slog.Handler interface requires slog.Record by value.
 
-	if sc := trace.SpanFromContext(ctx).SpanContext(); sc.IsValid() {
-		if h.GCPFormat {
-			traceVal := sc.TraceID().String()
-			if h.GCPProjectID != "" {
-				traceVal = "projects/" + h.GCPProjectID + "/traces/" + traceVal
+	if spanCtx := trace.SpanFromContext(ctx).SpanContext(); spanCtx.IsValid() {
+		if handler.GCPFormat {
+			traceVal := spanCtx.TraceID().String()
+			if handler.GCPProjectID != "" {
+				traceVal = "projects/" + handler.GCPProjectID + "/traces/" + traceVal
 			}
 
-			r.AddAttrs(
-				slog.String("logging.googleapis.com/trace", traceVal),              //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/trace key.
-				slog.String("logging.googleapis.com/spanId", sc.SpanID().String()), //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/spanId key.
-				slog.Bool("logging.googleapis.com/trace_sampled", sc.IsSampled()),  //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/trace_sampled key.
+			request.AddAttrs(
+				slog.String("logging.googleapis.com/trace", traceVal),                   //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/trace key.
+				slog.String("logging.googleapis.com/spanId", spanCtx.SpanID().String()), //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/spanId key.
+				slog.Bool("logging.googleapis.com/trace_sampled", spanCtx.IsSampled()),  //nolint:sloglint // Google Cloud Logging requires exact logging.googleapis.com/trace_sampled key.
 			)
 		} else {
-			r.AddAttrs(
-				slog.String("trace_id", sc.TraceID().String()),
-				slog.String("span_id", sc.SpanID().String()),
+			request.AddAttrs(
+				slog.String("trace_id", spanCtx.TraceID().String()),
+				slog.String("span_id", spanCtx.SpanID().String()),
 			)
 		}
 	}
 
-	return h.Handler.Handle(ctx, r)
+	return handler.Handler.Handle(ctx, request)
 }
 
 // WithAttrs preserves [TraceContext] wrapping when attributes are bound.
-func (h TraceContext) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (handler TraceContext) WithAttrs(attrs []slog.Attr) slog.Handler {
+
 	return TraceContext{
-		Handler:      h.Handler.WithAttrs(attrs),
-		GCPFormat:    h.GCPFormat,
-		GCPProjectID: h.GCPProjectID,
+		Handler:      handler.Handler.WithAttrs(attrs),
+		GCPFormat:    handler.GCPFormat,
+		GCPProjectID: handler.GCPProjectID,
 	}
 }
 
 // WithGroup preserves [TraceContext] wrapping when a log group is opened.
-func (h TraceContext) WithGroup(name string) slog.Handler {
+func (handler TraceContext) WithGroup(name string) slog.Handler {
+
 	return TraceContext{
-		Handler:      h.Handler.WithGroup(name),
-		GCPFormat:    h.GCPFormat,
-		GCPProjectID: h.GCPProjectID,
+		Handler:      handler.Handler.WithGroup(name),
+		GCPFormat:    handler.GCPFormat,
+		GCPProjectID: handler.GCPProjectID,
 	}
 }
 
@@ -96,7 +98,7 @@ func ParseLogLevel(raw string) (slog.Level, error) {
 
 // NewLogger constructs a trace-correlated [*slog.Logger] writing to w in
 // "json", "gcp_json", or "text" format controlled dynamically by levelVar.
-func NewLogger(w io.Writer, format string, levelVar *slog.LevelVar) (*slog.Logger, error) {
+func NewLogger(writer io.Writer, format string, levelVar *slog.LevelVar) (*slog.Logger, error) {
 
 	if levelVar == nil {
 		levelVar = new(slog.LevelVar)
@@ -109,17 +111,17 @@ func NewLogger(w io.Writer, format string, levelVar *slog.LevelVar) (*slog.Logge
 
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json", "":
-		base = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: levelVar})
+		base = slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: levelVar})
 
 	case "gcp_json":
 		gcpFormat = true
-		base = slog.NewJSONHandler(w, &slog.HandlerOptions{
+		base = slog.NewJSONHandler(writer, &slog.HandlerOptions{
 			Level:       levelVar,
 			ReplaceAttr: replaceGCPAttr,
 		})
 
 	case "text":
-		base = slog.NewTextHandler(w, &slog.HandlerOptions{Level: levelVar})
+		base = slog.NewTextHandler(writer, &slog.HandlerOptions{Level: levelVar})
 
 	default:
 		return nil, fmt.Errorf("invalid log format %q: expected json, gcp_json, or text", format)
@@ -143,21 +145,21 @@ func detectGCPProjectID() string {
 	return ""
 }
 
-func replaceGCPAttr(_ []string, a slog.Attr) slog.Attr {
+func replaceGCPAttr(_ []string, first slog.Attr) slog.Attr {
 
-	switch a.Key {
+	switch first.Key {
 	case slog.TimeKey:
-		a.Key = "timestamp"
+		first.Key = "timestamp"
 
 	case slog.LevelKey:
-		a.Key = "severity"
-		if lvl, ok := a.Value.Any().(slog.Level); ok && lvl == slog.LevelWarn {
-			a.Value = slog.StringValue("WARNING")
+		first.Key = "severity"
+		if lvl, ok := first.Value.Any().(slog.Level); ok && lvl == slog.LevelWarn {
+			first.Value = slog.StringValue("WARNING")
 		}
 
 	case slog.MessageKey:
-		a.Key = "message"
+		first.Key = "message"
 	}
 
-	return a
+	return first
 }

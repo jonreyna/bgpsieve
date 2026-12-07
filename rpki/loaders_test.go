@@ -21,6 +21,7 @@ func TestLoadJSONFormatsAndBounds(t *testing.T) {
 	nowFn := func() time.Time { return fixedNow }
 
 	t.Run("rpki_client_json_with_int_asn_and_buildtime", func(t *testing.T) {
+
 		t.Parallel()
 
 		payload := `{
@@ -50,6 +51,7 @@ func TestLoadJSONFormatsAndBounds(t *testing.T) {
 	})
 
 	t.Run("routinator_json_and_jsonext_and_ripe_missing_maxlen", func(t *testing.T) {
+
 		t.Parallel()
 
 		payload := `{
@@ -84,6 +86,7 @@ func TestLoadJSONFormatsAndBounds(t *testing.T) {
 	})
 
 	t.Run("stale_data_rejected_from_metadata_and_file_mtime", func(t *testing.T) {
+
 		t.Parallel()
 
 		staleJSON := `{"metadata": {"buildtime": "2026-12-03T00:00:00Z"}, "roas": [{"asn": 100, "prefix": "192.0.2.0/24", "maxLength": 24}]}`
@@ -92,22 +95,23 @@ func TestLoadJSONFormatsAndBounds(t *testing.T) {
 		}
 
 		// No metadata timestamp -> falls back to file modification time.
-		p := filepath.Join(t.TempDir(), "vrps.json")
-		if err := os.WriteFile(p, []byte(`{"roas": [{"asn": 100, "prefix": "192.0.2.0/24", "maxLength": 24}]}`), 0o600); err != nil {
+		prefix := filepath.Join(t.TempDir(), "vrps.json")
+		if err := os.WriteFile(prefix, []byte(`{"roas": [{"asn": 100, "prefix": "192.0.2.0/24", "maxLength": 24}]}`), 0o600); err != nil {
 			t.Fatalf("write vrp file: %v", err)
 		}
 
 		oldTime := fixedNow.Add(-48 * time.Hour)
-		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+		if err := os.Chtimes(prefix, oldTime, oldTime); err != nil {
 			t.Fatalf("chtimes: %v", err)
 		}
 
-		if _, err := rpki.LoadFile(context.Background(), p, &rpki.LoadOptions{Now: nowFn, MaxAge: 24 * time.Hour}); !errors.Is(err, rpki.ErrStaleData) {
+		if _, err := rpki.LoadFile(context.Background(), prefix, &rpki.LoadOptions{Now: nowFn, MaxAge: 24 * time.Hour}); !errors.Is(err, rpki.ErrStaleData) {
 			t.Fatalf("expected ErrStaleData for old file mtime, got %v", err)
 		}
 	})
 
 	t.Run("size_and_entry_caps_enforced", func(t *testing.T) {
+
 		t.Parallel()
 
 		payload := `{"roas": [{"asn": 100, "prefix": "192.0.2.0/24", "maxLength": 24}, {"asn": 200, "prefix": "198.51.100.0/24", "maxLength": 24}]}`
@@ -189,6 +193,7 @@ func TestIRRdRPKIPseudoObjects(t *testing.T) {
 	t.Parallel()
 
 	t.Run("parse_rpsl_pseudo_objects_with_max_length", func(t *testing.T) {
+
 		t.Parallel()
 
 		rpsl := `
@@ -292,13 +297,13 @@ func TestLoadSLURMRejectsBadDocuments(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			_, err := rpki.LoadSLURM(strings.NewReader(tc.doc), 0)
-			if tc.wantErr == "" {
+			_, err := rpki.LoadSLURM(strings.NewReader(test.doc), 0)
+			if test.wantErr == "" {
 				if err != nil {
 					t.Fatalf("LoadSLURM error: %v", err)
 				}
@@ -306,8 +311,8 @@ func TestLoadSLURMRejectsBadDocuments(t *testing.T) {
 				return
 			}
 
-			if !errors.Is(err, rpki.ErrInvalidSLURM) || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Errorf("LoadSLURM error = %v, want ErrInvalidSLURM containing %q", err, tc.wantErr)
+			if !errors.Is(err, rpki.ErrInvalidSLURM) || !strings.Contains(err.Error(), test.wantErr) {
+				t.Errorf("LoadSLURM error = %v, want ErrInvalidSLURM containing %q", err, test.wantErr)
 			}
 		})
 	}
@@ -339,18 +344,18 @@ func TestApplySLURMCountsOnlyNewAssertions(t *testing.T) {
 		{name: "longer_max_length_is_new", assertions: []rpki.VRP{newVRP("192.0.2.0/24", 25, 100)}, wantAdded: 1, wantLen: 2},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			merged := rpki.ApplySLURM(rpki.NewTable([]rpki.VRP{existing}, nil), &rpki.SLURM{PrefixAssertions: tc.assertions})
-			if got := merged.Metadata().SLURMAdded; got != tc.wantAdded {
-				t.Errorf("SLURMAdded = %d, want %d", got, tc.wantAdded)
+			merged := rpki.ApplySLURM(rpki.NewTable([]rpki.VRP{existing}, nil), &rpki.SLURM{PrefixAssertions: test.assertions})
+			if got := merged.Metadata().SLURMAdded; got != test.wantAdded {
+				t.Errorf("SLURMAdded = %d, want %d", got, test.wantAdded)
 			}
 
-			if got := merged.Len(); got != tc.wantLen {
-				t.Errorf("Len = %d, want %d", got, tc.wantLen)
+			if got := merged.Len(); got != test.wantLen {
+				t.Errorf("Len = %d, want %d", got, test.wantLen)
 			}
 		})
 	}
@@ -396,20 +401,20 @@ func TestLoadFilesHonorContext(t *testing.T) {
 		{name: "slurm_file_stops_when_context_ends", loader: "slurm_file", cancel: true, wantErr: context.Canceled},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			if tc.cancel {
+			if test.cancel {
 				cancel()
 			}
 
-			if err := load[tc.loader](ctx); !errors.Is(err, tc.wantErr) {
-				t.Fatalf("%s error = %v, want %v", tc.loader, err, tc.wantErr)
+			if err := load[test.loader](ctx); !errors.Is(err, test.wantErr) {
+				t.Fatalf("%s error = %v, want %v", test.loader, err, test.wantErr)
 			}
 		})
 	}

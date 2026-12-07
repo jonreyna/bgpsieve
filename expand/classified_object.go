@@ -102,14 +102,14 @@ func splitPinnedSource(raw string) (source, obj string, pinned bool, err error) 
 	return "", raw, false, nil
 }
 
-func isValidSourceToken(s string) bool {
+func isValidSourceToken(raw string) bool {
 
-	if s == "" {
+	if raw == "" {
 		return false
 	}
 
-	for i := range len(s) {
-		c := s[i]
+	for i := range len(raw) {
+		c := raw[i]
 		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 		isDigit := c >= '0' && c <= '9'
 		if !isLetter && !isDigit && c != '-' && c != '_' {
@@ -132,14 +132,14 @@ func hasNonHexASCIILetter(s string) bool {
 	return false
 }
 
-func hasDisallowedChars(s string) bool {
+func hasDisallowedChars(raw string) bool {
 
-	if s == "" {
+	if raw == "" {
 		return true
 	}
 
-	for i := range len(s) {
-		if s[i] <= 0x20 || s[i] == 0x7f {
+	for i := range len(raw) {
+		if raw[i] <= 0x20 || raw[i] == 0x7f {
 			return true
 		}
 	}
@@ -171,14 +171,14 @@ func isSubSetToken(tok string) bool {
 	return false
 }
 
-func isAllDigits(s string) bool {
+func isAllDigits(raw string) bool {
 
-	if s == "" {
+	if raw == "" {
 		return false
 	}
 
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
+	for i := range len(raw) {
+		if raw[i] < '0' || raw[i] > '9' {
 			return false
 		}
 	}

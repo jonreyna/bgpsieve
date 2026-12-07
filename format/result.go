@@ -16,21 +16,22 @@ type Result struct {
 	ASNs *asn.Set
 }
 
-func (r *Result) primaryTree(ipv6 bool) *radix.Tree {
+func (result *Result) primaryTree(ipv6 bool) *radix.Tree {
+
 	if ipv6 {
-		return r.V6
+		return result.V6
 	}
 
-	return r.V4
+	return result.V4
 }
 
-func (r *Result) isPrefixEmpty(opts *Options) bool {
+func (result *Result) isPrefixEmpty(opts *Options) bool {
 
 	if opts.MixedAF {
-		return isTreeEmpty(r.V4) && isTreeEmpty(r.V6)
+		return isTreeEmpty(result.V4) && isTreeEmpty(result.V6)
 	}
 
-	return isTreeEmpty(r.primaryTree(opts.IPv6))
+	return isTreeEmpty(result.primaryTree(opts.IPv6))
 }
 
 func isTreeEmpty(t *radix.Tree) bool {

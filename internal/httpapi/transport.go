@@ -74,6 +74,7 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	}
 
 	buildEP := func(name string) endpoint.Endpoint {
+
 		return endpoint.Chain(
 			EndpointMiddlewareTrace(deps.Tracer, name),
 			MiddlewareEndpointRateLimit(deps.Limiter),
@@ -143,25 +144,26 @@ func NewAdminMetricsHandler(reg *stdprometheus.Registry, levelVar *slog.LevelVar
 	return mux
 }
 
-func setCacheResponseHeaders(w http.ResponseWriter, etag string, status CacheStatus, publicCacheable bool) {
+func setCacheResponseHeaders(writer http.ResponseWriter, etag string, status CacheStatus, publicCacheable bool) {
 
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Add("Vary", "Accept")
-	w.Header().Set("ETag", etag)
-	w.Header().Set("X-Cache", status.HeaderValue())
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	writer.Header().Add("Vary", "Accept")
+	writer.Header().Set("ETag", etag)
+	writer.Header().Set("X-Cache", status.HeaderValue())
 	if status == CacheStatusStale {
-		w.Header().Set("Warning", `110 - "Response is Stale"`)
+		writer.Header().Set("Warning", `110 - "Response is Stale"`)
 		return
 	}
 
 	if publicCacheable {
-		w.Header().Set("Cache-Control", "public, max-age=600, stale-while-revalidate=300")
+		writer.Header().Set("Cache-Control", "public, max-age=600, stale-while-revalidate=300")
 	}
 }
 
 func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeResponseFunc {
 
-	return func(ctx context.Context, w http.ResponseWriter, response any) error {
+	return func(ctx context.Context, writer http.ResponseWriter, response any) error {
+
 		resp, ok := response.(*endpointGenerateResponse)
 		if !ok || resp == nil {
 			return errors.New("unexpected response type")
@@ -169,9 +171,9 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 
 		span := trace.SpanFromContext(ctx)
 		if resp.notModified {
-			setCacheResponseHeaders(w, resp.etag, resp.cacheStatus, resp.publicCacheable)
+			setCacheResponseHeaders(writer, resp.etag, resp.cacheStatus, resp.publicCacheable)
 			span.AddEvent("http.etag_not_modified")
-			w.WriteHeader(http.StatusNotModified)
+			writer.WriteHeader(http.StatusNotModified)
 			return nil
 		}
 
@@ -179,7 +181,7 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 		vendor := resolvedVendor(&resp.request)
 
 		if prefersPlainText(resp.accept) {
-			return streamPlainText(ctx, w, rend, resp, vendor, fmtOpts, span)
+			return streamPlainText(ctx, writer, rend, resp, vendor, fmtOpts, span)
 		}
 
 		buf := newBufferLimited(maxJSONRenderBytes)
@@ -193,17 +195,17 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 			return err
 		}
 
-		setCacheResponseHeaders(w, resp.etag, resp.cacheStatus, resp.publicCacheable)
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		bw := bufio.NewWriterSize(newWriteLimit(w, maxJSONResponseBytes), 32*1024)
-		err = body.writeTo(bw)
+		setCacheResponseHeaders(writer, resp.etag, resp.cacheStatus, resp.publicCacheable)
+		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+		writer.WriteHeader(http.StatusOK)
+		buffered := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), 32*1024)
+		err = body.writeTo(buffered)
 		if err == nil {
-			err = bw.WriteByte('\n')
+			err = buffered.WriteByte('\n')
 		}
 
 		if err == nil {
-			err = bw.Flush()
+			err = buffered.Flush()
 		}
 
 		if err != nil {
@@ -219,29 +221,30 @@ func wrapGenerateTransport(
 	sem chan struct{},
 	ipExtractor *ClientIPPolicy,
 	limiter *IPRateLimit,
-	m *obs.ServiceMetrics,
+	metrics *obs.ServiceMetrics,
 	logger *slog.Logger,
 	next http.Handler,
 ) http.Handler {
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, tel := withRequestTelemetry(r.Context())
+	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+
+		ctx, tel := withRequestTelemetry(request.Context())
 		rec := &responseStatus{ResponseWriter: w}
 		start := time.Now()
 
-		if m != nil && m.InFlight != nil {
-			m.InFlight.With("method", method).Add(1)
-			defer m.InFlight.With("method", method).Add(-1)
+		if metrics != nil && metrics.InFlight != nil {
+			metrics.InFlight.With("method", method).Add(1)
+			defer metrics.InFlight.With("method", method).Add(-1)
 		}
 
 		if limiter != nil && ipExtractor != nil {
-			ip := ipExtractor.Extract(r)
-			noCache := hasNoCacheDirective(r.Header.Get("Cache-Control"))
+			ip := ipExtractor.Extract(request)
+			noCache := hasNoCacheDirective(request.Header.Get("Cache-Control"))
 			if wait, ok := limiter.TakeN(ip, noCache, 1); !ok {
 				limitErr := &errorRateLimited{retryAfter: wait}
 				tel.err = limitErr
 				encodeProblemJSON(ctx, limitErr, rec)
-				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), metrics, logger)
 				return
 			}
 
@@ -256,7 +259,7 @@ func wrapGenerateTransport(
 			default:
 				tel.err = ErrTooManyConcurrent
 				encodeProblemJSON(ctx, ErrTooManyConcurrent, rec)
-				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+				finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), metrics, logger)
 				return
 			}
 		}
@@ -264,10 +267,10 @@ func wrapGenerateTransport(
 		// Deferred so an aborted response, which unwinds with
 		// http.ErrAbortHandler, is still counted and logged.
 		defer func() {
-			finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), m, logger)
+			finalizeTransportTelemetry(ctx, method, tel, rec.statusCode(), time.Since(start), metrics, logger)
 		}()
 
-		next.ServeHTTP(rec, r.WithContext(ctx))
+		next.ServeHTTP(rec, request.WithContext(ctx))
 	})
 }
 
@@ -277,7 +280,7 @@ func finalizeTransportTelemetry(
 	tel *requestTelemetry,
 	statusCode int,
 	elapsed time.Duration,
-	m *obs.ServiceMetrics,
+	metrics *obs.ServiceMetrics,
 	logger *slog.Logger,
 ) {
 
@@ -286,13 +289,13 @@ func finalizeTransportTelemetry(
 		status = "aborted"
 	}
 
-	if m != nil {
-		if m.RequestDuration != nil {
-			m.RequestDuration.With("method", method, "vendor", tel.vendor, "generation", tel.generation).Observe(elapsed.Seconds())
+	if metrics != nil {
+		if metrics.RequestDuration != nil {
+			metrics.RequestDuration.With("method", method, "vendor", tel.vendor, "generation", tel.generation).Observe(elapsed.Seconds())
 		}
 
-		if m.RequestsTotal != nil {
-			m.RequestsTotal.With("method", method, "vendor", tel.vendor, "generation", tel.generation, "status", status).Add(1)
+		if metrics.RequestsTotal != nil {
+			metrics.RequestsTotal.With("method", method, "vendor", tel.vendor, "generation", tel.generation, "status", status).Add(1)
 		}
 	}
 
@@ -322,7 +325,7 @@ func finalizeTransportTelemetry(
 
 func streamPlainText(
 	ctx context.Context,
-	w http.ResponseWriter,
+	writer http.ResponseWriter,
 	rend bgpsieve.Renderer,
 	resp *endpointGenerateResponse,
 	vendor bgpsieve.Vendor,
@@ -331,26 +334,26 @@ func streamPlainText(
 ) error {
 
 	lazy := &lazyPlainText{
-		w:               w,
+		w:               writer,
 		etag:            resp.etag,
 		cacheStatus:     resp.cacheStatus,
 		publicCacheable: resp.publicCacheable,
 		maxBytes:        maxPlainTextRenderBytes,
 	}
 
-	bw, ok := bufioWriterPool.Get().(*bufio.Writer)
-	if !ok || bw == nil {
-		bw = bufio.NewWriterSize(lazy, 32*1024)
+	bufWriter, ok := bufioWriterPool.Get().(*bufio.Writer)
+	if !ok || bufWriter == nil {
+		bufWriter = bufio.NewWriterSize(lazy, 32*1024)
 	} else {
-		bw.Reset(lazy)
+		bufWriter.Reset(lazy)
 	}
 
 	defer func() {
-		bw.Reset(io.Discard)
-		bufioWriterPool.Put(bw)
+		bufWriter.Reset(io.Discard)
+		bufioWriterPool.Put(bufWriter)
 	}()
 
-	if err := rend.Render(ctx, bw, resp.result, vendor, opts); err != nil {
+	if err := rend.Render(ctx, bufWriter, resp.result, vendor, opts); err != nil {
 		if !lazy.committed {
 			return err
 		}
@@ -358,7 +361,7 @@ func streamPlainText(
 		abortResponse(ctx, fmt.Errorf("stream render after headers were sent: %w", err))
 	}
 
-	buffered, err := lazy.flush(bw)
+	buffered, err := lazy.flush(bufWriter)
 	if err != nil {
 		if !lazy.committed {
 			return err
@@ -371,7 +374,7 @@ func streamPlainText(
 	return nil
 }
 
-func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
+func encodeProblemJSON(ctx context.Context, err error, writer http.ResponseWriter) {
 
 	if tel := requestTelemetryFromContext(ctx); tel != nil && tel.err == nil {
 		tel.err = err
@@ -380,36 +383,36 @@ func encodeProblemJSON(ctx context.Context, err error, w http.ResponseWriter) {
 	var valErr *bgpsieve.ErrorValidation
 	switch {
 	case errors.As(err, &valErr) || errors.Is(err, expand.ErrInvalidObject) || errors.Is(err, irrd.ErrInvalidSource):
-		writeProblem(w, http.StatusBadRequest, "validation_error", err.Error())
+		writeProblem(writer, http.StatusBadRequest, "validation_error", err.Error())
 
 	case errors.Is(err, ErrAdminDisabled):
-		writeProblem(w, http.StatusNotFound, "not_found", "administrative endpoint is disabled")
+		writeProblem(writer, http.StatusNotFound, "not_found", "administrative endpoint is disabled")
 
 	case errors.Is(err, bgpsieve.ErrObjectMissing) || errors.Is(err, bgpsieve.ErrAllInvalid):
-		writeProblem(w, http.StatusNotFound, "not_found", err.Error())
+		writeProblem(writer, http.StatusNotFound, "not_found", err.Error())
 
 	case errors.Is(err, ErrUnauthorized):
-		w.Header().Set("WWW-Authenticate", `Bearer realm="bgpsieved"`)
-		writeProblem(w, http.StatusUnauthorized, "unauthorized", "valid admin bearer token required")
+		writer.Header().Set("WWW-Authenticate", `Bearer realm="bgpsieved"`)
+		writeProblem(writer, http.StatusUnauthorized, "unauthorized", "valid admin bearer token required")
 
 	case errors.Is(err, ratelimit.ErrLimited) || errors.Is(err, ErrTooManyConcurrent):
-		w.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(err), 10))
-		writeProblem(w, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
+		writer.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(err), 10))
+		writeProblem(writer, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 
 	case isLimitExceededErr(err):
-		writeProblem(w, http.StatusUnprocessableEntity, "limit_exceeded", err.Error())
+		writeProblem(writer, http.StatusUnprocessableEntity, "limit_exceeded", err.Error())
 
 	case errors.Is(err, context.DeadlineExceeded):
-		writeProblem(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream IRRd request timed out")
+		writeProblem(writer, http.StatusGatewayTimeout, "upstream_timeout", "upstream IRRd request timed out")
 
 	case errors.Is(err, irrd.ErrCircuitOpen):
-		writeProblem(w, http.StatusServiceUnavailable, "upstream_unavailable", "upstream IRRd circuit breaker is open")
+		writeProblem(writer, http.StatusServiceUnavailable, "upstream_unavailable", "upstream IRRd circuit breaker is open")
 
 	case errors.Is(err, rpki.ErrStaleData):
-		writeProblem(w, http.StatusServiceUnavailable, "rpki_stale", err.Error())
+		writeProblem(writer, http.StatusServiceUnavailable, "rpki_stale", err.Error())
 
 	default:
-		writeProblem(w, http.StatusBadGateway, "upstream_error", "upstream IRRd request failed")
+		writeProblem(writer, http.StatusBadGateway, "upstream_error", "upstream IRRd request failed")
 	}
 }
 
@@ -436,7 +439,8 @@ func makeInfoHandler(deps *ServerDeps) http.HandlerFunc {
 		SupportsMixedAF bool     `json:"supports_mixed_af"`
 	}
 
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+
 		specs := deps.Registry.List()
 		vendors := make([]vendorInfo, 0, len(specs))
 		for _, spec := range specs {
@@ -459,7 +463,7 @@ func makeInfoHandler(deps *ServerDeps) http.HandlerFunc {
 
 		slices.Sort(backends)
 
-		writeJSON(w, http.StatusOK, map[string]any{
+		writeJSON(writer, http.StatusOK, map[string]any{
 			"service":         "bgpsieved",
 			"version":         deps.Version,
 			"license":         "BSD-2-Clause",
@@ -480,7 +484,8 @@ func makeInfoHandler(deps *ServerDeps) http.HandlerFunc {
 
 func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+
 		overall, backendStates := deps.BackendStatus.Snapshot()
 
 		var stats CacheStats
@@ -496,7 +501,7 @@ func makeStatusHandler(deps *ServerDeps) http.HandlerFunc {
 			hitRate = float64(stats.Hits) / float64(totalLookups)
 		}
 
-		writeJSON(w, http.StatusOK, map[string]any{
+		writeJSON(writer, http.StatusOK, map[string]any{
 			"status":             overall,
 			"public_polite_mode": deps.Config.IRRd.Polite.Enabled,
 			"backends":           backendStates,
@@ -536,9 +541,10 @@ func currentRPKIStatus(deps *ServerDeps) RPKIStatus {
 
 func makeCacheStatsHandler(deps *ServerDeps) http.HandlerFunc {
 
-	return func(w http.ResponseWriter, r *http.Request) {
+	return func(writer http.ResponseWriter, r *http.Request) {
+
 		if err := checkAdminAuth(r, deps.Config.Security.AdminToken); err != nil {
-			encodeProblemJSON(r.Context(), err, w)
+			encodeProblemJSON(r.Context(), err, writer)
 			return
 		}
 
@@ -547,57 +553,60 @@ func makeCacheStatsHandler(deps *ServerDeps) http.HandlerFunc {
 			stats = sp.Stats()
 		}
 
-		writeJSON(w, http.StatusOK, stats)
+		writeJSON(writer, http.StatusOK, stats)
 	}
 }
 
 func makeCacheInvalidateHandler(deps *ServerDeps) http.HandlerFunc {
 
-	return func(w http.ResponseWriter, r *http.Request) {
-		if err := checkAdminAuth(r, deps.Config.Security.AdminToken); err != nil {
-			encodeProblemJSON(r.Context(), err, w)
+	return func(writer http.ResponseWriter, request *http.Request) {
+
+		if err := checkAdminAuth(request, deps.Config.Security.AdminToken); err != nil {
+			encodeProblemJSON(request.Context(), err, writer)
 			return
 		}
 
 		removed := 0
 		if inv, ok := deps.Cache.(CacheInvalidator); ok {
 			filter := CacheFilter{
-				Backend: r.URL.Query().Get("backend"),
-				Object:  r.URL.Query().Get("object"),
+				Backend: request.URL.Query().Get("backend"),
+				Object:  request.URL.Query().Get("object"),
 			}
 
-			removed = inv.Invalidate(r.Context(), filter)
+			removed = inv.Invalidate(request.Context(), filter)
 		}
 
 		if deps.Logger != nil {
-			deps.Logger.InfoContext(r.Context(), "cache invalidated",
+			deps.Logger.InfoContext(request.Context(), "cache invalidated",
 				slog.Int("removed_entries", removed),
-				slog.String("backend", r.URL.Query().Get("backend")),
+				slog.String("backend", request.URL.Query().Get("backend")),
 			)
 		}
 
-		w.WriteHeader(http.StatusNoContent)
+		writer.WriteHeader(http.StatusNoContent)
 	}
 }
 
 func makeAdminLogLevelHandler(adminToken string, levelVar *slog.LevelVar, logger *slog.Logger) http.HandlerFunc {
 
 	inner := makeInternalLogLevelHandler(levelVar, logger)
-	return func(w http.ResponseWriter, r *http.Request) {
-		if err := checkAdminAuth(r, adminToken); err != nil {
-			encodeProblemJSON(r.Context(), err, w)
+	return func(writer http.ResponseWriter, request *http.Request) {
+
+		if err := checkAdminAuth(request, adminToken); err != nil {
+			encodeProblemJSON(request.Context(), err, writer)
 			return
 		}
 
-		inner(w, r)
+		inner(writer, request)
 	}
 }
 
 func makeInternalLogLevelHandler(levelVar *slog.LevelVar, logger *slog.Logger) http.HandlerFunc {
 
-	return func(w http.ResponseWriter, r *http.Request) {
+	return func(writer http.ResponseWriter, request *http.Request) {
+
 		if levelVar == nil {
-			writeProblem(w, http.StatusNotImplemented, "not_implemented", "dynamic log level is unavailable")
+			writeProblem(writer, http.StatusNotImplemented, "not_implemented", "dynamic log level is unavailable")
 			return
 		}
 
@@ -605,23 +614,23 @@ func makeInternalLogLevelHandler(levelVar *slog.LevelVar, logger *slog.Logger) h
 			Level string `json:"level"`
 		}
 
-		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil {
-			writeProblem(w, http.StatusBadRequest, "validation_error", "invalid JSON payload")
+		if err := json.NewDecoder(io.LimitReader(request.Body, 4096)).Decode(&payload); err != nil {
+			writeProblem(writer, http.StatusBadRequest, "validation_error", "invalid JSON payload")
 			return
 		}
 
 		lvl, err := obs.ParseLogLevel(payload.Level)
 		if err != nil {
-			writeProblem(w, http.StatusBadRequest, "validation_error", err.Error())
+			writeProblem(writer, http.StatusBadRequest, "validation_error", err.Error())
 			return
 		}
 
 		levelVar.Set(lvl)
 		if logger != nil {
-			logger.InfoContext(r.Context(), "log level updated", slog.String("level", strings.ToLower(lvl.String())))
+			logger.InfoContext(request.Context(), "log level updated", slog.String("level", strings.ToLower(lvl.String())))
 		}
 
-		writeJSON(w, http.StatusOK, map[string]string{"level": strings.ToLower(lvl.String())})
+		writeJSON(writer, http.StatusOK, map[string]string{"level": strings.ToLower(lvl.String())})
 	}
 }
 
@@ -641,13 +650,14 @@ func handleRobotsTxt(w http.ResponseWriter, _ *http.Request) {
 
 func makeReadyzHandler(deps *ServerDeps) http.HandlerFunc {
 
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+
 		if deps.Ready != nil && !deps.Ready.Load() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+			writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
 			return
 		}
 
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+		writeJSON(writer, http.StatusOK, map[string]string{"status": "ready"})
 	}
 }
 
@@ -657,14 +667,15 @@ func wrapAdminRateLimit(extractor *ClientIPPolicy, limiter *IPRateLimit, next ht
 		return next
 	}
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := extractor.Extract(r)
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+
+		ip := extractor.Extract(request)
 		if wait, ok := limiter.TakeN(ip, false, 1); !ok {
-			encodeProblemJSON(r.Context(), &errorRateLimited{retryAfter: wait}, w)
+			encodeProblemJSON(request.Context(), &errorRateLimited{retryAfter: wait}, writer)
 			return
 		}
 
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(writer, request)
 	})
 }
 

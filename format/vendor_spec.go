@@ -35,36 +35,39 @@ type VendorSpec struct {
 }
 
 // SupportsGeneration reports whether s supports generation mode g.
-func (s *VendorSpec) SupportsGeneration(g Generation) bool {
-	return slices.Contains(s.SupportedGenerations, g)
+func (spec *VendorSpec) SupportsGeneration(g Generation) bool {
+	return slices.Contains(spec.SupportedGenerations, g)
 }
 
 // DefaultASWidth returns the default per-line ASN width for generation mode g,
 // or 0 if no default is defined.
-func (s *VendorSpec) DefaultASWidth(g Generation) int {
-	if s.DefaultASWidths == nil {
+func (spec *VendorSpec) DefaultASWidth(gen Generation) int {
+
+	if spec.DefaultASWidths == nil {
 		return 0
 	}
 
-	return s.DefaultASWidths[g]
+	return spec.DefaultASWidths[gen]
 }
 
 // SupportsAggregationFor reports whether s supports -A aggregation for mode g.
-func (s *VendorSpec) SupportsAggregationFor(g Generation) bool {
-	if s.SupportsAggregation == nil {
+func (spec *VendorSpec) SupportsAggregationFor(gen Generation) bool {
+
+	if spec.SupportsAggregation == nil {
 		return false
 	}
 
-	return s.SupportsAggregation[g]
+	return spec.SupportsAggregation[gen]
 }
 
 // SupportsRefineFor reports whether s supports -r/-R refinement for mode g.
-func (s *VendorSpec) SupportsRefineFor(g Generation) bool {
-	if s.SupportsRefine == nil {
+func (spec *VendorSpec) SupportsRefineFor(gen Generation) bool {
+
+	if spec.SupportsRefine == nil {
 		return false
 	}
 
-	return s.SupportsRefine[g]
+	return spec.SupportsRefine[gen]
 }
 
 func generationFlags(gens ...Generation) map[Generation]bool {

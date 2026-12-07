@@ -41,13 +41,13 @@ func LoadSLURMFile(ctx context.Context, path string, maxBytes int64) (*SLURM, er
 // LoadSLURM parses an RFC 8416 SLURM JSON document from r. A member RFC 8416
 // doesn't define is an error, so a misspelled filter or assertion fails the
 // load instead of being dropped without a word.
-func LoadSLURM(r io.Reader, maxBytes int64) (*SLURM, error) {
+func LoadSLURM(reader io.Reader, maxBytes int64) (*SLURM, error) {
 
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
 
-	rawBytes, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	rawBytes, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read SLURM payload: %w", err)
 	}
@@ -90,11 +90,11 @@ func LoadSLURM(r io.Reader, maxBytes int64) (*SLURM, error) {
 func parseSLURMFilters(raw []rawSLURMPrefixFilter) ([]SLURMPrefixFilter, error) {
 
 	out := make([]SLURMPrefixFilter, 0, len(raw))
-	for i, f := range raw {
+	for i, file := range raw {
 		var item SLURMPrefixFilter
-		item.Comment = f.Comment
+		item.Comment = file.Comment
 
-		if pStr := strings.TrimSpace(f.Prefix); pStr != "" {
+		if pStr := strings.TrimSpace(file.Prefix); pStr != "" {
 			p, err := netip.ParsePrefix(pStr)
 			if err != nil {
 				return nil, fmt.Errorf("%w: prefixFilters[%d]: invalid prefix %q", ErrInvalidSLURM, i, pStr)
@@ -104,8 +104,8 @@ func parseSLURMFilters(raw []rawSLURMPrefixFilter) ([]SLURMPrefixFilter, error) 
 			item.HasPrefix = true
 		}
 
-		if rawASN := strings.TrimSpace(string(f.ASN)); rawASN != "" && rawASN != "null" {
-			a, ok := parseFlexibleASN(f.ASN)
+		if rawASN := strings.TrimSpace(string(file.ASN)); rawASN != "" && rawASN != "null" {
+			a, ok := parseFlexibleASN(file.ASN)
 			if !ok {
 				return nil, fmt.Errorf("%w: prefixFilters[%d]: invalid asn %s", ErrInvalidSLURM, i, rawASN)
 			}
@@ -127,39 +127,39 @@ func parseSLURMFilters(raw []rawSLURMPrefixFilter) ([]SLURMPrefixFilter, error) 
 func parseSLURMAssertions(raw []rawSLURMPrefixAssertion) ([]VRP, error) {
 
 	out := make([]VRP, 0, len(raw))
-	for i, a := range raw {
-		asnVal, ok := parseFlexibleASN(a.ASN)
+	for i, first := range raw {
+		asnVal, ok := parseFlexibleASN(first.ASN)
 		if !ok {
 			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid asn", ErrInvalidSLURM, i)
 		}
 
-		p, err := netip.ParsePrefix(strings.TrimSpace(a.Prefix))
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(first.Prefix))
 		if err != nil {
-			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid prefix %q", ErrInvalidSLURM, i, a.Prefix)
+			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid prefix %q", ErrInvalidSLURM, i, first.Prefix)
 		}
 
-		ml := uint8(p.Bits()) //nolint:gosec // Prefix Bits is 0..128.
-		if a.MaxPrefixLength != nil {
+		mlVal := uint8(prefix.Bits()) //nolint:gosec // Prefix Bits is 0..128.
+		if first.MaxPrefixLength != nil {
 			familyMax := 32
-			if p.Addr().Is6() {
+			if prefix.Addr().Is6() {
 				familyMax = 128
 			}
 
-			switch n := *a.MaxPrefixLength; {
-			case n < p.Bits():
-				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d is shorter than prefix %s", ErrInvalidSLURM, i, n, p)
+			switch count := *first.MaxPrefixLength; {
+			case count < prefix.Bits():
+				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d is shorter than prefix %s", ErrInvalidSLURM, i, count, prefix)
 
-			case n > familyMax:
-				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d exceeds %d for prefix %s", ErrInvalidSLURM, i, n, familyMax, p)
+			case count > familyMax:
+				return nil, fmt.Errorf("%w: prefixAssertions[%d]: maxPrefixLength %d exceeds %d for prefix %s", ErrInvalidSLURM, i, count, familyMax, prefix)
 
 			default:
-				ml = uint8(n) //nolint:gosec // n is checked to be 0..128.
+				mlVal = uint8(count) //nolint:gosec // n is checked to be 0..128.
 			}
 		}
 
-		v, valid := (VRP{Prefix: p, MaxLength: ml, ASN: asnVal, TA: "slurm"}).Normalize()
+		v, valid := (VRP{Prefix: prefix, MaxLength: mlVal, ASN: asnVal, TA: "slurm"}).Normalize()
 		if !valid {
-			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid prefix %s", ErrInvalidSLURM, i, p)
+			return nil, fmt.Errorf("%w: prefixAssertions[%d]: invalid prefix %s", ErrInvalidSLURM, i, prefix)
 		}
 
 		out = append(out, v)
@@ -173,10 +173,10 @@ func parseSLURMAssertions(raw []rawSLURMPrefixAssertion) ([]VRP, error) {
 // An assertion for a prefix, maxLength and ASN the table already holds, or
 // that repeats an earlier assertion, adds nothing and isn't counted in
 // [Metadata.SLURMAdded].
-func ApplySLURM(t *Table, s *SLURM) *Table {
+func ApplySLURM(table *Table, raw *SLURM) *Table {
 
-	if s == nil {
-		return t
+	if raw == nil {
+		return table
 	}
 
 	var (
@@ -184,9 +184,9 @@ func ApplySLURM(t *Table, s *SLURM) *Table {
 		meta Metadata
 	)
 
-	if t != nil {
-		base = t.All()
-		meta = t.Metadata()
+	if table != nil {
+		base = table.All()
+		meta = table.Metadata()
 	}
 
 	type vrpKey struct {
@@ -195,26 +195,26 @@ func ApplySLURM(t *Table, s *SLURM) *Table {
 		asn       uint32
 	}
 
-	held := make(map[vrpKey]struct{}, len(base)+len(s.PrefixAssertions))
-	filtered := make([]VRP, 0, len(base)+len(s.PrefixAssertions))
-	for _, v := range base {
-		if matchesAnySLURMFilter(s.PrefixFilters, v) {
+	held := make(map[vrpKey]struct{}, len(base)+len(raw.PrefixAssertions))
+	filtered := make([]VRP, 0, len(base)+len(raw.PrefixAssertions))
+	for _, value := range base {
+		if matchesAnySLURMFilter(raw.PrefixFilters, value) {
 			meta.SLURMFiltered++
 			continue
 		}
 
-		held[vrpKey{v.Prefix, v.MaxLength, v.ASN}] = struct{}{}
-		filtered = append(filtered, v)
+		held[vrpKey{value.Prefix, value.MaxLength, value.ASN}] = struct{}{}
+		filtered = append(filtered, value)
 	}
 
-	for _, a := range s.PrefixAssertions {
-		k := vrpKey{a.Prefix, a.MaxLength, a.ASN}
+	for _, first := range raw.PrefixAssertions {
+		k := vrpKey{first.Prefix, first.MaxLength, first.ASN}
 		if _, dup := held[k]; dup {
 			continue
 		}
 
 		held[k] = struct{}{}
-		filtered = append(filtered, a)
+		filtered = append(filtered, first)
 		meta.SLURMAdded++
 	}
 

@@ -14,61 +14,64 @@ type writeState struct {
 	numBuf [24]byte
 }
 
-func newWriteState(w io.Writer) *writeState {
+func newWriteState(writer io.Writer) *writeState {
 
-	if bw, ok := w.(*bufio.Writer); ok {
+	if bw, ok := writer.(*bufio.Writer); ok {
 		return &writeState{bw: bw}
 	}
 
 	return &writeState{
-		bw:     bufio.NewWriter(w),
+		bw:     bufio.NewWriter(writer),
 		ownBuf: true,
 	}
 }
 
-func (ew *writeState) writeString(s string) {
-	if ew.err != nil {
+func (state *writeState) writeString(raw string) {
+
+	if state.err != nil {
 		return
 	}
 
-	_, ew.err = ew.bw.WriteString(s)
+	_, state.err = state.bw.WriteString(raw)
 }
 
-func (ew *writeState) writeByte(b byte) {
-	if ew.err != nil {
+func (state *writeState) writeByte(data byte) {
+
+	if state.err != nil {
 		return
 	}
 
-	ew.err = ew.bw.WriteByte(b)
+	state.err = state.bw.WriteByte(data)
 }
 
-func (ew *writeState) writeUint(v uint64) {
+func (state *writeState) writeUint(value uint64) {
 
-	if ew.err != nil {
+	if state.err != nil {
 		return
 	}
 
-	b := strconv.AppendUint(ew.numBuf[:0], v, 10)
-	_, ew.err = ew.bw.Write(b)
+	b := strconv.AppendUint(state.numBuf[:0], value, 10)
+	_, state.err = state.bw.Write(b)
 }
 
-func (ew *writeState) printf(format string, args ...any) {
-	if ew.err != nil {
+func (state *writeState) printf(format string, args ...any) {
+
+	if state.err != nil {
 		return
 	}
 
-	_, ew.err = fmt.Fprintf(ew.bw, format, args...)
+	_, state.err = fmt.Fprintf(state.bw, format, args...)
 }
 
-func (ew *writeState) flush() error {
+func (state *writeState) flush() error {
 
-	if ew.err != nil {
-		return ew.err
+	if state.err != nil {
+		return state.err
 	}
 
-	if ew.ownBuf {
-		ew.err = ew.bw.Flush()
+	if state.ownBuf {
+		state.err = state.bw.Flush()
 	}
 
-	return ew.err
+	return state.err
 }

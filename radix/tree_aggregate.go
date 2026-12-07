@@ -7,140 +7,141 @@ package radix
 // prefix present in t will be denied. When an exact prefix coexists with
 // sibling aggregated ranges under it, secondary range entries are attached to
 // the node's son chain.
-func (t *Tree) Aggregate() {
-	if t == nil || t.root == nil {
+func (tree *Tree) Aggregate() {
+
+	if tree == nil || tree.root == nil {
 		return
 	}
 
-	t.aggregateNode(t.root)
+	tree.aggregateNode(tree.root)
 }
 
-func (t *Tree) aggregateNode(n *node) {
+func (tree *Tree) aggregateNode(parent *node) {
 
-	if n.left != nil {
-		t.aggregateNode(n.left)
+	if parent.left != nil {
+		tree.aggregateNode(parent.left)
 	}
 
-	if n.right != nil {
-		t.aggregateNode(n.right)
+	if parent.right != nil {
+		tree.aggregateNode(parent.right)
 	}
 
-	if n.left == nil || n.right == nil {
+	if parent.left == nil || parent.right == nil {
 		return
 	}
 
-	nBits := uint8(n.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
+	nBits := uint8(parent.prefix.Bits()) //nolint:gosec // Masked prefix Bits is 0..128.
 	childBits := int(nBits) + 1
-	l := n.left
-	r := n.right
-	if l.prefix.Bits() != childBits || r.prefix.Bits() != childBits {
+	left := parent.left
+	right := parent.right
+	if left.prefix.Bits() != childBits || right.prefix.Bits() != childBits {
 		return
 	}
 
 	switch {
-	case !r.isAggregate && !l.isAggregate && !r.isGlue && !l.isGlue:
-		t.mergeExactChildren(n, l, r, nBits)
+	case !right.isAggregate && !left.isAggregate && !right.isGlue && !left.isGlue:
+		tree.mergeExactChildren(parent, left, right, nBits)
 
-	case !r.isGlue && !l.isGlue && r.isAggregate && l.isAggregate &&
-		r.aggregateHi == l.aggregateHi && r.aggregateLow == l.aggregateLow:
-		t.mergeAggregateChildren(n, l, r, nBits)
+	case !right.isGlue && !left.isGlue && right.isAggregate && left.isAggregate &&
+		right.aggregateHi == left.aggregateHi && right.aggregateLow == left.aggregateLow:
+		tree.mergeAggregateChildren(parent, left, right, nBits)
 
-	case l.son != nil && !l.son.isGlue && !r.isGlue &&
-		r.isAggregate && l.son.isAggregate &&
-		r.aggregateHi == l.son.aggregateHi && r.aggregateLow == l.son.aggregateLow:
-		t.mergeNodeAndSon(n, r, l.son)
+	case left.son != nil && !left.son.isGlue && !right.isGlue &&
+		right.isAggregate && left.son.isAggregate &&
+		right.aggregateHi == left.son.aggregateHi && right.aggregateLow == left.son.aggregateLow:
+		tree.mergeNodeAndSon(parent, right, left.son)
 
-	case r.son != nil && !r.son.isGlue && !l.isGlue &&
-		l.isAggregate && r.son.isAggregate &&
-		l.aggregateHi == r.son.aggregateHi && l.aggregateLow == r.son.aggregateLow:
-		t.mergeNodeAndSon(n, l, r.son)
+	case right.son != nil && !right.son.isGlue && !left.isGlue &&
+		left.isAggregate && right.son.isAggregate &&
+		left.aggregateHi == right.son.aggregateHi && left.aggregateLow == right.son.aggregateLow:
+		tree.mergeNodeAndSon(parent, left, right.son)
 	}
 }
 
-func (t *Tree) mergeExactChildren(n, l, r *node, nBits uint8) {
+func (tree *Tree) mergeExactChildren(parent, left, right *node, nBits uint8) {
 
-	n.isAggregate = true
-	r.isGlue = true
-	l.isGlue = true
-	n.aggregateHi = nBits + 1
-	if n.isGlue {
-		n.isGlue = false
-		n.aggregateLow = nBits + 1
+	parent.isAggregate = true
+	right.isGlue = true
+	left.isGlue = true
+	parent.aggregateHi = nBits + 1
+	if parent.isGlue {
+		parent.isGlue = false
+		parent.aggregateLow = nBits + 1
 	} else {
-		n.aggregateLow = nBits
+		parent.aggregateLow = nBits
 	}
 
-	if r.son != nil && l.son != nil &&
-		!r.son.isGlue && !l.son.isGlue &&
-		r.son.isAggregate && l.son.isAggregate &&
-		r.son.aggregateHi == l.son.aggregateHi &&
-		r.son.aggregateLow == l.son.aggregateLow {
-		n.son = t.newAggregateSon(n, r.son.aggregateLow, r.son.aggregateHi)
-		r.son.isGlue = true
-		l.son.isGlue = true
+	if right.son != nil && left.son != nil &&
+		!right.son.isGlue && !left.son.isGlue &&
+		right.son.isAggregate && left.son.isAggregate &&
+		right.son.aggregateHi == left.son.aggregateHi &&
+		right.son.aggregateLow == left.son.aggregateLow {
+		parent.son = tree.newAggregateSon(parent, right.son.aggregateLow, right.son.aggregateHi)
+		right.son.isGlue = true
+		left.son.isGlue = true
 	}
 }
 
-func (t *Tree) mergeAggregateChildren(n, l, r *node, nBits uint8) {
+func (tree *Tree) mergeAggregateChildren(parent, left, right *node, nBits uint8) {
 
 	switch {
-	case n.isGlue:
-		r.isGlue = true
-		l.isGlue = true
-		n.isAggregate = true
-		n.isGlue = false
-		n.aggregateHi = r.aggregateHi
-		n.aggregateLow = r.aggregateLow
+	case parent.isGlue:
+		right.isGlue = true
+		left.isGlue = true
+		parent.isAggregate = true
+		parent.isGlue = false
+		parent.aggregateHi = right.aggregateHi
+		parent.aggregateLow = right.aggregateLow
 
-	case r.aggregateLow == nBits+1:
-		r.isGlue = true
-		l.isGlue = true
-		n.isAggregate = true
-		n.aggregateHi = r.aggregateHi
-		n.aggregateLow = nBits
+	case right.aggregateLow == nBits+1:
+		right.isGlue = true
+		left.isGlue = true
+		parent.isAggregate = true
+		parent.aggregateHi = right.aggregateHi
+		parent.aggregateLow = nBits
 
 	default:
-		n.son = t.newAggregateSon(n, r.aggregateLow, r.aggregateHi)
-		r.isGlue = true
-		l.isGlue = true
+		parent.son = tree.newAggregateSon(parent, right.aggregateLow, right.aggregateHi)
+		right.isGlue = true
+		left.isGlue = true
 
-		if r.son != nil && l.son != nil &&
-			!r.son.isGlue && !l.son.isGlue &&
-			r.son.isAggregate && l.son.isAggregate &&
-			r.son.aggregateHi == l.son.aggregateHi &&
-			r.son.aggregateLow == l.son.aggregateLow {
-			n.son.son = t.newAggregateSon(n, r.son.aggregateLow, r.son.aggregateHi)
-			r.son.isGlue = true
-			l.son.isGlue = true
+		if right.son != nil && left.son != nil &&
+			!right.son.isGlue && !left.son.isGlue &&
+			right.son.isAggregate && left.son.isAggregate &&
+			right.son.aggregateHi == left.son.aggregateHi &&
+			right.son.aggregateLow == left.son.aggregateLow {
+			parent.son.son = tree.newAggregateSon(parent, right.son.aggregateLow, right.son.aggregateHi)
+			right.son.isGlue = true
+			left.son.isGlue = true
 		}
 	}
 }
 
-func (t *Tree) mergeNodeAndSon(n, aggChild, sonChild *node) {
+func (tree *Tree) mergeNodeAndSon(parent, aggChild, sonChild *node) {
 
-	if n.isGlue {
+	if parent.isGlue {
 		aggChild.isGlue = true
 		sonChild.isGlue = true
-		n.isAggregate = true
-		n.isGlue = false
-		n.aggregateHi = aggChild.aggregateHi
-		n.aggregateLow = aggChild.aggregateLow
+		parent.isAggregate = true
+		parent.isGlue = false
+		parent.aggregateHi = aggChild.aggregateHi
+		parent.aggregateLow = aggChild.aggregateLow
 		return
 	}
 
-	n.son = t.newAggregateSon(n, aggChild.aggregateLow, aggChild.aggregateHi)
+	parent.son = tree.newAggregateSon(parent, aggChild.aggregateLow, aggChild.aggregateHi)
 	aggChild.isGlue = true
 	sonChild.isGlue = true
 }
 
-func (t *Tree) newAggregateSon(parent *node, low, hi uint8) *node {
+func (tree *Tree) newAggregateSon(parent *node, low, high uint8) *node {
 
-	t.nodeCount++
+	tree.nodeCount++
 	return &node{
 		prefix:       parent.prefix,
 		isAggregate:  true,
 		aggregateLow: low,
-		aggregateHi:  hi,
+		aggregateHi:  high,
 	}
 }
 
@@ -152,51 +153,52 @@ func (t *Tree) newAggregateSon(parent *node, low, hi uint8) *node {
 // Callers replicating bgpq3 -H should call [Tree.Aggregate] before calling
 // [Tree.HyperAggregate] so adjacent sibling prefixes merge into supernets
 // prior to pruning specifics.
-func (t *Tree) HyperAggregate() {
-	if t == nil || t.root == nil {
+func (tree *Tree) HyperAggregate() {
+
+	if tree == nil || tree.root == nil {
 		return
 	}
 
-	hyperAggregateNode(t.root)
+	hyperAggregateNode(tree.root)
 }
 
-func hyperAggregateNode(n *node) {
+func hyperAggregateNode(count *node) {
 
-	if !n.isGlue {
-		n.isAggregate = false
-		n.aggregateLow = 0
-		n.aggregateHi = 0
-		markSonChainGlue(n.son)
-		if n.left != nil {
-			markSubtreeGlue(n.left)
+	if !count.isGlue {
+		count.isAggregate = false
+		count.aggregateLow = 0
+		count.aggregateHi = 0
+		markSonChainGlue(count.son)
+		if count.left != nil {
+			markSubtreeGlue(count.left)
 		}
 
-		if n.right != nil {
-			markSubtreeGlue(n.right)
+		if count.right != nil {
+			markSubtreeGlue(count.right)
 		}
 
 		return
 	}
 
-	if n.left != nil {
-		hyperAggregateNode(n.left)
+	if count.left != nil {
+		hyperAggregateNode(count.left)
 	}
 
-	if n.right != nil {
-		hyperAggregateNode(n.right)
+	if count.right != nil {
+		hyperAggregateNode(count.right)
 	}
 }
 
-func markSubtreeGlue(n *node) {
+func markSubtreeGlue(count *node) {
 
-	n.isGlue = true
-	markSonChainGlue(n.son)
-	if n.left != nil {
-		markSubtreeGlue(n.left)
+	count.isGlue = true
+	markSonChainGlue(count.son)
+	if count.left != nil {
+		markSubtreeGlue(count.left)
 	}
 
-	if n.right != nil {
-		markSubtreeGlue(n.right)
+	if count.right != nil {
+		markSubtreeGlue(count.right)
 	}
 }
 

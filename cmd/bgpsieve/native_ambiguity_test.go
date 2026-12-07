@@ -28,21 +28,22 @@ func TestParseCLIArgsNativeAmbiguities(t *testing.T) {
 		{name: "bgpq4_H_number", args: []string{"bgpq4", "-H", "65000", "AS-FOO"}},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			_, err := parseCLIArgs(tc.args, emptyEnv)
-			if tc.wantErr == nil {
+			_, err := parseCLIArgs(test.args, emptyEnv)
+			if test.wantErr == nil {
 				if err != nil {
-					t.Fatalf("parseCLIArgs(%q) error = %v, want nil", tc.args, err)
+					t.Fatalf("parseCLIArgs(%q) error = %v, want nil", test.args, err)
 				}
 
 				return
 			}
 
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("parseCLIArgs(%q) error = %v, want %v", tc.args, err, tc.wantErr)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("parseCLIArgs(%q) error = %v, want %v", test.args, err, test.wantErr)
 			}
 		})
 	}

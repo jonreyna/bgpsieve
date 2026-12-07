@@ -19,25 +19,25 @@ import (
 //
 // Standard valid CIDR strings take a zero-allocation fast path via
 // [netip.ParsePrefix].
-func ParsePrefix(s string, opts ParseOptions) (netip.Prefix, error) {
+func ParsePrefix(raw string, opts ParseOptions) (netip.Prefix, error) {
 
-	if p, err := netip.ParsePrefix(s); err == nil {
+	if p, err := netip.ParsePrefix(raw); err == nil {
 		return p.Masked(), nil
 	}
 
-	trimmed := strings.TrimRight(s, " \t\r\n")
+	trimmed := strings.TrimRight(raw, " \t\r\n")
 	if trimmed == "" {
-		return netip.Prefix{}, fmt.Errorf("%w: %q", ErrInvalidPrefix, s)
+		return netip.Prefix{}, fmt.Errorf("%w: %q", ErrInvalidPrefix, raw)
 	}
 
 	addrStr, maskStr, hasSlash := strings.Cut(trimmed, "/")
 	if hasSlash && (maskStr == "" || strings.ContainsRune(maskStr, '/')) {
-		return netip.Prefix{}, fmt.Errorf("%w: %q", ErrInvalidPrefix, s)
+		return netip.Prefix{}, fmt.Errorf("%w: %q", ErrInvalidPrefix, raw)
 	}
 
 	addr, ok := parseAddrFlexible(addrStr)
 	if !ok {
-		return netip.Prefix{}, fmt.Errorf("%w: %q", ErrInvalidPrefix, s)
+		return netip.Prefix{}, fmt.Errorf("%w: %q", ErrInvalidPrefix, raw)
 	}
 
 	maxBits := addr.BitLen()
@@ -45,7 +45,7 @@ func ParsePrefix(s string, opts ParseOptions) (netip.Prefix, error) {
 	if hasSlash {
 		parsedBits, err := parseMaskLen(maskStr, maxBits, opts.CompatClampMasklen)
 		if err != nil {
-			return netip.Prefix{}, fmt.Errorf("%w: %q: %w", ErrInvalidPrefix, s, err)
+			return netip.Prefix{}, fmt.Errorf("%w: %q: %w", ErrInvalidPrefix, raw, err)
 		}
 
 		maskBits = parsedBits
@@ -57,49 +57,49 @@ func ParsePrefix(s string, opts ParseOptions) (netip.Prefix, error) {
 // PrefixMask returns the network mask corresponding to p's prefix length
 // (for example, 255.255.255.0 for a /24 or ffff:ffff:: for a /32).
 // It returns the zero [netip.Addr] if p is invalid.
-func PrefixMask(p netip.Prefix) netip.Addr {
+func PrefixMask(prefix netip.Prefix) netip.Addr {
 
-	if !p.IsValid() {
+	if !prefix.IsValid() {
 		return netip.Addr{}
 	}
 
-	if p.Addr().Is4() {
+	if prefix.Addr().Is4() {
 		var b [4]byte
-		fillMaskBytes(b[:], p.Bits())
+		fillMaskBytes(b[:], prefix.Bits())
 		return netip.AddrFrom4(b)
 	}
 
 	var b [16]byte
-	fillMaskBytes(b[:], p.Bits())
+	fillMaskBytes(b[:], prefix.Bits())
 	return netip.AddrFrom16(b)
 }
 
 // PrefixInverseMask returns the wildcard (inverse) mask corresponding to p's
 // prefix length (for example, 0.0.0.255 for a /24).
 // It returns the zero [netip.Addr] if p is invalid.
-func PrefixInverseMask(p netip.Prefix) netip.Addr {
+func PrefixInverseMask(prefix netip.Prefix) netip.Addr {
 
-	if !p.IsValid() {
+	if !prefix.IsValid() {
 		return netip.Addr{}
 	}
 
-	if p.Addr().Is4() {
-		var b [4]byte
-		fillMaskBytes(b[:], p.Bits())
-		for i := range b {
-			b[i] = ^b[i]
+	if prefix.Addr().Is4() {
+		var data [4]byte
+		fillMaskBytes(data[:], prefix.Bits())
+		for i := range data {
+			data[i] = ^data[i]
 		}
 
-		return netip.AddrFrom4(b)
+		return netip.AddrFrom4(data)
 	}
 
-	var b [16]byte
-	fillMaskBytes(b[:], p.Bits())
-	for i := range b {
-		b[i] = ^b[i]
+	var raw [16]byte
+	fillMaskBytes(raw[:], prefix.Bits())
+	for i := range raw {
+		raw[i] = ^raw[i]
 	}
 
-	return netip.AddrFrom16(b)
+	return netip.AddrFrom16(raw)
 }
 
 func fillMaskBytes(dst []byte, bits int) {
@@ -114,9 +114,9 @@ func fillMaskBytes(dst []byte, bits int) {
 	}
 }
 
-func parseAddrFlexible(s string) (netip.Addr, bool) {
+func parseAddrFlexible(raw string) (netip.Addr, bool) {
 
-	if addr, err := netip.ParseAddr(s); err == nil {
+	if addr, err := netip.ParseAddr(raw); err == nil {
 		if addr.Zone() != "" {
 			return netip.Addr{}, false
 		}
@@ -124,11 +124,11 @@ func parseAddrFlexible(s string) (netip.Addr, bool) {
 		return addr, true
 	}
 
-	if strings.ContainsRune(s, ':') {
+	if strings.ContainsRune(raw, ':') {
 		return netip.Addr{}, false
 	}
 
-	return parseIPv4DecimalOctets(s)
+	return parseIPv4DecimalOctets(raw)
 }
 
 func parseIPv4DecimalOctets(s string) (netip.Addr, bool) {
@@ -184,30 +184,30 @@ func parseDecimalOctet(part string) (byte, bool) {
 	return byte(val), true
 }
 
-func parseMaskLen(s string, maxBits int, compatClamp bool) (int, error) {
+func parseMaskLen(raw string, maxBits int, compatClamp bool) (int, error) {
 
 	start := 0
-	if s[0] == '-' {
-		if !compatClamp || len(s) == 1 {
-			return 0, fmt.Errorf("negative mask length %q", s)
+	if raw[0] == '-' {
+		if !compatClamp || len(raw) == 1 {
+			return 0, fmt.Errorf("negative mask length %q", raw)
 		}
 
 		start = 1
 	}
 
-	for i := start; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, fmt.Errorf("non-numeric mask length %q", s)
+	for i := start; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("non-numeric mask length %q", raw)
 		}
 	}
 
-	bits, err := strconv.Atoi(s)
+	bits, err := strconv.Atoi(raw)
 	if err != nil {
 		if compatClamp {
 			return maxBits, nil
 		}
 
-		return 0, fmt.Errorf("mask length %q out of range", s)
+		return 0, fmt.Errorf("mask length %q out of range", raw)
 	}
 
 	if bits < 0 || bits > maxBits {

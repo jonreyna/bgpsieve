@@ -129,19 +129,19 @@ func Default() *Config {
 // < explicit CLI overrides in opts.
 func Load(opts *LoadOptions) (*Config, error) {
 
-	var o LoadOptions
+	var options LoadOptions
 	if opts != nil {
-		o = *opts
+		options = *opts
 	}
 
-	getenv := o.Getenv
+	getenv := options.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
 	}
 
 	cfg := Default()
 
-	path, explicit, err := discoverPath(&o, getenv)
+	path, explicit, err := discoverPath(&options, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func Load(opts *LoadOptions) (*Config, error) {
 		return nil, err
 	}
 
-	applyCLI(cfg, &o)
+	applyCLI(cfg, &options)
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -172,22 +172,22 @@ func Load(opts *LoadOptions) (*Config, error) {
 }
 
 // RedactedYAML encodes c as YAML with sensitive fields replaced by REDACTED.
-func (c *Config) RedactedYAML() ([]byte, error) {
+func (config *Config) RedactedYAML() ([]byte, error) {
 
-	if c == nil {
+	if config == nil {
 		return nil, errors.New("config is nil")
 	}
 
-	cp := *c
-	cp.IRRd.Backends = maps.Clone(c.IRRd.Backends)
-	if cp.Security.AdminToken != "" {
-		cp.Security.AdminToken = redactedValue
+	cloned := *config
+	cloned.IRRd.Backends = maps.Clone(config.IRRd.Backends)
+	if cloned.Security.AdminToken != "" {
+		cloned.Security.AdminToken = redactedValue
 	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(&cp); err != nil {
+	if err := enc.Encode(&cloned); err != nil {
 		return nil, fmt.Errorf("encode config yaml: %w", err)
 	}
 
@@ -200,46 +200,46 @@ func (c *Config) RedactedYAML() ([]byte, error) {
 
 // Validate verifies that all configuration fields, timeouts, backend addresses,
 // proxy CIDRs, and plugin directories are valid and internally consistent.
-func (c *Config) Validate() error {
+func (config *Config) Validate() error {
 
-	if c == nil {
+	if config == nil {
 		return errors.New("config is nil")
 	}
 
-	if err := validateServer(&c.Server); err != nil {
+	if err := validateServer(&config.Server); err != nil {
 		return err
 	}
 
-	if err := validateLogging(&c.Logging); err != nil {
+	if err := validateLogging(&config.Logging); err != nil {
 		return err
 	}
 
-	if err := validateIRRd(&c.IRRd); err != nil {
+	if err := validateIRRd(&config.IRRd); err != nil {
 		return err
 	}
 
-	if err := validateCache(&c.Cache); err != nil {
+	if err := validateCache(&config.Cache); err != nil {
 		return err
 	}
 
-	if err := validateLimits(&c.Limits); err != nil {
+	if err := validateLimits(&config.Limits); err != nil {
 		return err
 	}
 
-	if err := validatePlugins(&c.Plugins); err != nil {
+	if err := validatePlugins(&config.Plugins); err != nil {
 		return err
 	}
 
-	if err := validateSecurity(&c.Security); err != nil {
+	if err := validateSecurity(&config.Security); err != nil {
 		return err
 	}
 
-	return validateRPKI(&c.RPKI)
+	return validateRPKI(&config.RPKI)
 }
 
-func discoverPath(o *LoadOptions, getenv func(string) string) (path string, explicit bool, err error) {
+func discoverPath(options *LoadOptions, getenv func(string) string) (path string, explicit bool, err error) {
 
-	if p := strings.TrimSpace(o.ConfigPath); p != "" {
+	if p := strings.TrimSpace(options.ConfigPath); p != "" {
 		if _, statErr := os.Stat(p); statErr != nil {
 			return "", true, fmt.Errorf("config file %q: %w", p, statErr)
 		}
@@ -255,7 +255,7 @@ func discoverPath(o *LoadOptions, getenv func(string) string) (path string, expl
 		return p, true, nil
 	}
 
-	candidates := searchCandidates(o, getenv)
+	candidates := searchCandidates(options, getenv)
 	for _, cand := range candidates {
 		info, statErr := os.Stat(cand)
 		if statErr == nil && !info.IsDir() {
@@ -266,11 +266,11 @@ func discoverPath(o *LoadOptions, getenv func(string) string) (path string, expl
 	return "", false, nil
 }
 
-func searchCandidates(o *LoadOptions, getenv func(string) string) []string {
+func searchCandidates(options *LoadOptions, getenv func(string) string) []string {
 
 	var candidates []string
 
-	getwd := o.Getwd
+	getwd := options.Getwd
 	if getwd == nil {
 		getwd = os.Getwd
 	}
@@ -288,7 +288,7 @@ func searchCandidates(o *LoadOptions, getenv func(string) string) []string {
 			filepath.Join(xdg, "bgpsieve", "bgpsieved.yml"),
 		)
 	} else {
-		homeDir := o.UserHomeDir
+		homeDir := options.UserHomeDir
 		if homeDir == nil {
 			homeDir = os.UserHomeDir
 		}
@@ -301,7 +301,7 @@ func searchCandidates(o *LoadOptions, getenv func(string) string) []string {
 		}
 	}
 
-	sysDir := o.SystemConfigDir
+	sysDir := options.SystemConfigDir
 	if sysDir == "" {
 		sysDir = "/etc/bgpsieve"
 	}
@@ -317,18 +317,18 @@ func searchCandidates(o *LoadOptions, getenv func(string) string) []string {
 func decodeFile(path string, dst *Config) (err error) {
 
 	clean := filepath.Clean(path)
-	f, err := os.Open(clean)
+	file, err := os.Open(clean)
 	if err != nil {
 		return err
 	}
 
 	defer func() {
-		if closeErr := f.Close(); closeErr != nil && err == nil {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
 			err = closeErr
 		}
 	}()
 
-	dec := yaml.NewDecoder(f)
+	dec := yaml.NewDecoder(file)
 	dec.KnownFields(true)
 	if decErr := dec.Decode(dst); decErr != nil && !errors.Is(decErr, io.EOF) {
 		return decErr
@@ -471,49 +471,49 @@ func applyLimitsEnv(cfg *Config, getenv func(string) string) error {
 	return nil
 }
 
-func applyCLI(cfg *Config, o *LoadOptions) {
+func applyCLI(cfg *Config, options *LoadOptions) {
 
-	if o.Listen != nil {
-		cfg.Server.Listen = *o.Listen
+	if options.Listen != nil {
+		cfg.Server.Listen = *options.Listen
 	}
 
-	if o.MetricsListen != nil {
-		cfg.Server.MetricsListen = *o.MetricsListen
+	if options.MetricsListen != nil {
+		cfg.Server.MetricsListen = *options.MetricsListen
 	}
 
-	if o.LogLevel != nil {
-		cfg.Logging.Level = *o.LogLevel
+	if options.LogLevel != nil {
+		cfg.Logging.Level = *options.LogLevel
 	}
 
-	if o.LogFormat != nil {
-		cfg.Logging.Format = *o.LogFormat
+	if options.LogFormat != nil {
+		cfg.Logging.Format = *options.LogFormat
 	}
 
-	if o.EnableUI != nil {
-		cfg.UI.Enabled = *o.EnableUI
+	if options.EnableUI != nil {
+		cfg.UI.Enabled = *options.EnableUI
 	}
 
-	if o.TemplateDir != nil {
-		cfg.Plugins.TemplateDir = *o.TemplateDir
+	if options.TemplateDir != nil {
+		cfg.Plugins.TemplateDir = *options.TemplateDir
 	}
 
-	if o.DefaultBackend != nil {
-		cfg.IRRd.DefaultBackend = *o.DefaultBackend
+	if options.DefaultBackend != nil {
+		cfg.IRRd.DefaultBackend = *options.DefaultBackend
 	}
 
-	if o.PublicPoliteMode != nil {
-		cfg.IRRd.Polite.Enabled = *o.PublicPoliteMode
+	if options.PublicPoliteMode != nil {
+		cfg.IRRd.Polite.Enabled = *options.PublicPoliteMode
 	}
 
-	if len(o.Backends) > 0 {
+	if len(options.Backends) > 0 {
 		if cfg.IRRd.Backends == nil {
-			cfg.IRRd.Backends = make(map[string]string, len(o.Backends))
+			cfg.IRRd.Backends = make(map[string]string, len(options.Backends))
 		}
 
-		maps.Copy(cfg.IRRd.Backends, o.Backends)
+		maps.Copy(cfg.IRRd.Backends, options.Backends)
 	}
 
-	applyRPKICLI(cfg, o)
+	applyRPKICLI(cfg, options)
 }
 
 func applyRPKIEnv(cfg *Config, getenv func(string) string) error {
@@ -537,26 +537,26 @@ func applyRPKIEnv(cfg *Config, getenv func(string) string) error {
 	return parseDurationEnv(getenv, "BGPSIEVE_RPKI_MAX_AGE", &cfg.RPKI.MaxAge)
 }
 
-func applyRPKICLI(cfg *Config, o *LoadOptions) {
+func applyRPKICLI(cfg *Config, options *LoadOptions) {
 
-	if o.RPKIVRPsPath != nil {
-		cfg.RPKI.VRPsPath = *o.RPKIVRPsPath
+	if options.RPKIVRPsPath != nil {
+		cfg.RPKI.VRPsPath = *options.RPKIVRPsPath
 	}
 
-	if o.RPKIVRPsURL != nil {
-		cfg.RPKI.VRPsURL = *o.RPKIVRPsURL
+	if options.RPKIVRPsURL != nil {
+		cfg.RPKI.VRPsURL = *options.RPKIVRPsURL
 	}
 
-	if o.RPKISLURMPath != nil {
-		cfg.RPKI.SLURMPath = *o.RPKISLURMPath
+	if options.RPKISLURMPath != nil {
+		cfg.RPKI.SLURMPath = *options.RPKISLURMPath
 	}
 
-	if o.RPKIRefreshInterval != nil {
-		cfg.RPKI.RefreshInterval = *o.RPKIRefreshInterval
+	if options.RPKIRefreshInterval != nil {
+		cfg.RPKI.RefreshInterval = *options.RPKIRefreshInterval
 	}
 
-	if o.RPKIMaxAge != nil {
-		cfg.RPKI.MaxAge = *o.RPKIMaxAge
+	if options.RPKIMaxAge != nil {
+		cfg.RPKI.MaxAge = *options.RPKIMaxAge
 	}
 }
 
@@ -649,43 +649,43 @@ func splitCSV(raw string) []string {
 	return out
 }
 
-func validateServer(s *Server) error {
+func validateServer(server *Server) error {
 
-	if strings.TrimSpace(s.Listen) == "" {
+	if strings.TrimSpace(server.Listen) == "" {
 		return errors.New("server.listen must not be empty")
 	}
 
-	if _, _, err := net.SplitHostPort(strings.TrimSpace(s.Listen)); err != nil {
-		return fmt.Errorf("server.listen %q: %w", s.Listen, err)
+	if _, _, err := net.SplitHostPort(strings.TrimSpace(server.Listen)); err != nil {
+		return fmt.Errorf("server.listen %q: %w", server.Listen, err)
 	}
 
-	if mListen := strings.TrimSpace(s.MetricsListen); mListen != "" {
+	if mListen := strings.TrimSpace(server.MetricsListen); mListen != "" {
 		if _, _, err := net.SplitHostPort(mListen); err != nil {
-			return fmt.Errorf("server.metrics_listen %q: %w", s.MetricsListen, err)
+			return fmt.Errorf("server.metrics_listen %q: %w", server.MetricsListen, err)
 		}
-	} else if s.EnablePprof {
+	} else if server.EnablePprof {
 		return errors.New("server.enable_pprof requires server.metrics_listen to be set")
 	}
 
-	if s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.ShutdownTimeout <= 0 {
+	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.WriteTimeout <= 0 || server.IdleTimeout <= 0 || server.ShutdownTimeout <= 0 {
 		return errors.New("server timeouts must all be positive")
 	}
 
-	if s.ReadHeaderTimeout > s.ReadTimeout {
+	if server.ReadHeaderTimeout > server.ReadTimeout {
 		return errors.New("server.read_header_timeout must be <= server.read_timeout")
 	}
 
-	if s.HSTSMaxAge < 0 {
+	if server.HSTSMaxAge < 0 {
 		return errors.New("server.hsts_max_age must not be negative")
 	}
 
-	for _, origin := range s.CORSAllowedOrigins {
+	for _, origin := range server.CORSAllowedOrigins {
 		if err := validateCORSOrigin(origin); err != nil {
 			return err
 		}
 	}
 
-	for _, cidr := range s.TrustedProxies.CIDRs {
+	for _, cidr := range server.TrustedProxies.CIDRs {
 		if _, err := netip.ParsePrefix(cidr); err != nil {
 			return fmt.Errorf("server.trusted_proxies.cidrs: invalid CIDR %q: %w", cidr, err)
 		}
@@ -696,16 +696,16 @@ func validateServer(s *Server) error {
 
 func validateCORSOrigin(origin string) error {
 
-	o := strings.TrimSpace(origin)
-	if o == "" || o == "*" || strings.EqualFold(o, "null") {
+	options := strings.TrimSpace(origin)
+	if options == "" || options == "*" || strings.EqualFold(options, "null") {
 		return fmt.Errorf("server.cors_allowed_origins: invalid origin %q", origin)
 	}
 
-	if strings.HasSuffix(o, "/") {
+	if strings.HasSuffix(options, "/") {
 		return fmt.Errorf("server.cors_allowed_origins: origin %q must not have a trailing slash", origin)
 	}
 
-	u, err := url.Parse(o)
+	u, err := url.Parse(options)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
 		return fmt.Errorf("server.cors_allowed_origins: invalid origin URL %q", origin)
 	}
@@ -713,105 +713,105 @@ func validateCORSOrigin(origin string) error {
 	return nil
 }
 
-func validateLogging(l *Logging) error {
+func validateLogging(limit *Logging) error {
 
-	switch strings.ToLower(strings.TrimSpace(l.Level)) {
+	switch strings.ToLower(strings.TrimSpace(limit.Level)) {
 	case "debug", "info", "warn", "error":
-		l.Level = strings.ToLower(strings.TrimSpace(l.Level))
+		limit.Level = strings.ToLower(strings.TrimSpace(limit.Level))
 
 	default:
-		return fmt.Errorf("logging.level %q must be debug, info, warn, or error", l.Level)
+		return fmt.Errorf("logging.level %q must be debug, info, warn, or error", limit.Level)
 	}
 
-	switch strings.ToLower(strings.TrimSpace(l.Format)) {
+	switch strings.ToLower(strings.TrimSpace(limit.Format)) {
 	case "json", "gcp_json", "text":
-		l.Format = strings.ToLower(strings.TrimSpace(l.Format))
+		limit.Format = strings.ToLower(strings.TrimSpace(limit.Format))
 
 	default:
-		return fmt.Errorf("logging.format %q must be json, gcp_json, or text", l.Format)
+		return fmt.Errorf("logging.format %q must be json, gcp_json, or text", limit.Format)
 	}
 
 	return nil
 }
 
-func validateIRRd(ic *IRRd) error {
+func validateIRRd(icVal *IRRd) error {
 
-	if len(ic.Backends) == 0 {
+	if len(icVal.Backends) == 0 {
 		return errors.New("irrd.backends must define at least one allowlisted backend")
 	}
 
-	if strings.TrimSpace(ic.DefaultBackend) == "" {
+	if strings.TrimSpace(icVal.DefaultBackend) == "" {
 		return errors.New("irrd.default_backend must not be empty")
 	}
 
-	if _, ok := ic.Backends[ic.DefaultBackend]; !ok {
-		return fmt.Errorf("irrd.default_backend %q is not present in irrd.backends", ic.DefaultBackend)
+	if _, ok := icVal.Backends[icVal.DefaultBackend]; !ok {
+		return fmt.Errorf("irrd.default_backend %q is not present in irrd.backends", icVal.DefaultBackend)
 	}
 
-	for name, addr := range ic.Backends {
+	for name, addr := range icVal.Backends {
 		norm, err := irrd.NormalizeAddr(addr)
 		if err != nil {
 			return fmt.Errorf("irrd.backends[%q]=%q: %w", name, addr, err)
 		}
 
-		ic.Backends[name] = norm
+		icVal.Backends[name] = norm
 	}
 
-	if strings.ContainsAny(ic.Identify, "\r\n") {
+	if strings.ContainsAny(icVal.Identify, "\r\n") {
 		return errors.New("irrd.identify must not contain CR or LF characters")
 	}
 
-	if ic.UpstreamTimeout <= 0 {
+	if icVal.UpstreamTimeout <= 0 {
 		return errors.New("irrd.upstream_timeout must be positive")
 	}
 
-	if ic.Pool.MaxIdlePerKey <= 0 || ic.Pool.MaxTotalConns <= 0 || ic.Pool.DialTimeout <= 0 || ic.Pool.MaxConnLifetime <= 0 {
+	if icVal.Pool.MaxIdlePerKey <= 0 || icVal.Pool.MaxTotalConns <= 0 || icVal.Pool.DialTimeout <= 0 || icVal.Pool.MaxConnLifetime <= 0 {
 		return errors.New("irrd.pool settings must all be positive")
 	}
 
-	return validateIRRdPolite(&ic.Polite)
+	return validateIRRdPolite(&icVal.Polite)
 }
 
-func validateIRRdPolite(p *Polite) error {
+func validateIRRdPolite(prefix *Polite) error {
 
-	if !p.Enabled {
+	if !prefix.Enabled {
 		return nil
 	}
 
-	if p.RequestsPerSecond <= 0 || p.Burst <= 0 || p.MaxConcurrentPerBackend <= 0 ||
-		p.PipelineWindow <= 0 || p.CircuitFailureThreshold <= 0 || p.CircuitOpenDuration <= 0 {
+	if prefix.RequestsPerSecond <= 0 || prefix.Burst <= 0 || prefix.MaxConcurrentPerBackend <= 0 ||
+		prefix.PipelineWindow <= 0 || prefix.CircuitFailureThreshold <= 0 || prefix.CircuitOpenDuration <= 0 {
 		return errors.New("irrd.polite settings must all be positive when enabled")
 	}
 
 	return nil
 }
 
-func validateCache(cc *Cache) error {
+func validateCache(ccVal *Cache) error {
 
-	if cc.TTL < 0 || cc.StaleTTL < 0 {
+	if ccVal.TTL < 0 || ccVal.StaleTTL < 0 {
 		return errors.New("cache.ttl and cache.stale_ttl must be >= 0")
 	}
 
-	if cc.StaleTTL > 0 && cc.TTL > 0 && cc.StaleTTL < cc.TTL {
+	if ccVal.StaleTTL > 0 && ccVal.TTL > 0 && ccVal.StaleTTL < ccVal.TTL {
 		return errors.New("cache.stale_ttl must be >= cache.ttl")
 	}
 
-	if cc.MaxEntries < 0 {
+	if ccVal.MaxEntries < 0 {
 		return errors.New("cache.max_entries must be >= 0")
 	}
 
 	return nil
 }
 
-func validateLimits(lc *Limits) error {
+func validateLimits(lcVal *Limits) error {
 
-	if lc.RateLimitRPMPerIP < 0 || lc.NoCacheLimitRPMPerIP < 0 {
+	if lcVal.RateLimitRPMPerIP < 0 || lcVal.NoCacheLimitRPMPerIP < 0 {
 		return errors.New("limits rate limits must be >= 0")
 	}
 
-	if lc.MaxTrackedClientIPs <= 0 || lc.MaxObjectsPerRequest <= 0 || lc.MaxASNsUnauth <= 0 ||
-		lc.MaxBatchUnauth <= 0 || lc.MaxPrefixes <= 0 || lc.MaxExpandedRangePrefixes <= 0 || lc.MaxIRRdPayloadBytes <= 0 ||
-		lc.MaxConcurrentRequests <= 0 {
+	if lcVal.MaxTrackedClientIPs <= 0 || lcVal.MaxObjectsPerRequest <= 0 || lcVal.MaxASNsUnauth <= 0 ||
+		lcVal.MaxBatchUnauth <= 0 || lcVal.MaxPrefixes <= 0 || lcVal.MaxExpandedRangePrefixes <= 0 || lcVal.MaxIRRdPayloadBytes <= 0 ||
+		lcVal.MaxConcurrentRequests <= 0 {
 		return errors.New("limits resource ceilings must all be positive")
 	}
 
@@ -837,24 +837,24 @@ func validatePlugins(pc *Plugins) error {
 	return nil
 }
 
-func validateSecurity(sc *Security) error {
+func validateSecurity(spanCtx *Security) error {
 
-	if sc.AdminToken != "" && strings.TrimSpace(sc.AdminToken) == "" {
+	if spanCtx.AdminToken != "" && strings.TrimSpace(spanCtx.AdminToken) == "" {
 		return errors.New("security.admin_token must not be whitespace-only")
 	}
 
-	if strings.ContainsAny(sc.AdminToken, "\r\n") {
+	if strings.ContainsAny(spanCtx.AdminToken, "\r\n") {
 		return errors.New("security.admin_token must not contain CR or LF characters")
 	}
 
 	return nil
 }
 
-func validateRPKI(rc *RPKI) error {
+func validateRPKI(record *RPKI) error {
 
-	path := strings.TrimSpace(rc.VRPsPath)
-	rawURL := strings.TrimSpace(rc.VRPsURL)
-	slurm := strings.TrimSpace(rc.SLURMPath)
+	path := strings.TrimSpace(record.VRPsPath)
+	rawURL := strings.TrimSpace(record.VRPsURL)
+	slurm := strings.TrimSpace(record.SLURMPath)
 
 	if path != "" && rawURL != "" {
 		return errors.New("rpki.vrps_path and rpki.vrps_url are mutually exclusive")
@@ -867,23 +867,23 @@ func validateRPKI(rc *RPKI) error {
 	if rawURL != "" {
 		parsed, err := url.Parse(rawURL)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return fmt.Errorf("rpki.vrps_url %q must be a valid http or https URL", rc.VRPsURL)
+			return fmt.Errorf("rpki.vrps_url %q must be a valid http or https URL", record.VRPsURL)
 		}
 	}
 
-	if rc.RefreshInterval <= 0 {
+	if record.RefreshInterval <= 0 {
 		return errors.New("rpki.refresh_interval must be positive")
 	}
 
-	if rc.MaxAge <= 0 {
+	if record.MaxAge <= 0 {
 		return errors.New("rpki.max_age must be positive")
 	}
 
-	if rc.MaxBytes <= 0 {
+	if record.MaxBytes <= 0 {
 		return errors.New("rpki.max_bytes must be positive")
 	}
 
-	if rc.MaxVRPs <= 0 {
+	if record.MaxVRPs <= 0 {
 		return errors.New("rpki.max_vrps must be positive")
 	}
 

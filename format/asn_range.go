@@ -18,12 +18,13 @@ type ASNRange struct {
 
 // String formats r as "<First>" when First == Last, or "<First>-<Last>" for a
 // multi-ASN range.
-func (r ASNRange) String() string {
-	if r.First == r.Last {
-		return r.First.FormatAsplain()
+func (asnRange ASNRange) String() string {
+
+	if asnRange.First == asnRange.Last {
+		return asnRange.First.FormatAsplain()
 	}
 
-	return r.First.FormatAsplain() + "-" + r.Last.FormatAsplain()
+	return asnRange.First.FormatAsplain() + "-" + asnRange.Last.FormatAsplain()
 }
 
 // CollapseASNRanges collapses a strictly ascending sequence of ASNs (such as
@@ -35,14 +36,14 @@ func CollapseASNRanges(seq iter.Seq[asn.ASN]) []ASNRange {
 	}
 
 	var out []ASNRange
-	for a := range seq {
+	for first := range seq {
 		n := len(out)
-		if n > 0 && a == out[n-1].Last+1 {
-			out[n-1].Last = a
+		if n > 0 && first == out[n-1].Last+1 {
+			out[n-1].Last = first
 			continue
 		}
 
-		out = append(out, ASNRange{First: a, Last: a})
+		out = append(out, ASNRange{First: first, Last: first})
 	}
 
 	return out

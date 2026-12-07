@@ -19,33 +19,34 @@ type backendPolite struct {
 	epoch     uint64
 }
 
-func (b *backendPolite) do(ctx context.Context, req *BatchRequest, next Querier) ([]Response, error) {
+func (polite *backendPolite) do(ctx context.Context, req *BatchRequest, next Querier) ([]Response, error) {
 
-	isProbe, epoch, err := b.beforeCall(ctx)
+	isProbe, epoch, err := polite.beforeCall(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	completed := false
 	defer func() {
+
 		// If a half-open probe is canceled before finishing, release the probe
 		// slot so the next caller can retry without waiting a full OpenDuration.
 		if isProbe && !completed {
-			b.abortHalfOpen(ctx, epoch)
+			polite.abortHalfOpen(ctx, epoch)
 		}
 	}()
 
-	if waitErr := b.tb.wait(ctx, func(c context.Context, w time.Duration) {
-		if b.cfg.OnThrottle != nil {
-			b.cfg.OnThrottle(c, b.name, w)
+	if waitErr := polite.tb.wait(ctx, func(c context.Context, w time.Duration) {
+		if polite.cfg.OnThrottle != nil {
+			polite.cfg.OnThrottle(c, polite.name, w)
 		}
 	}); waitErr != nil {
 		return nil, waitErr
 	}
 
 	select {
-	case b.sem <- struct{}{}:
-		defer func() { <-b.sem }()
+	case polite.sem <- struct{}{}:
+		defer func() { <-polite.sem }()
 
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -53,139 +54,139 @@ func (b *backendPolite) do(ctx context.Context, req *BatchRequest, next Querier)
 
 	res, err := next.QueryBatch(ctx, req)
 	completed = true
-	b.afterCall(ctx, isProbe, epoch, err)
+	polite.afterCall(ctx, isProbe, epoch, err)
 	return res, err
 }
 
-func (b *backendPolite) beforeCall(ctx context.Context) (bool, uint64, error) {
+func (polite *backendPolite) beforeCall(ctx context.Context) (bool, uint64, error) {
 
-	b.mu.Lock()
+	polite.mu.Lock()
 	var (
 		isProbe bool
 		epoch   uint64
 		notify  *CircuitState
 	)
 
-	switch b.state {
+	switch polite.state {
 	case CircuitOpen:
-		if time.Now().Before(b.openUntil) {
-			b.mu.Unlock()
+		if time.Now().Before(polite.openUntil) {
+			polite.mu.Unlock()
 			return false, 0, ErrCircuitOpen
 		}
 
-		b.state = CircuitHalfOpen
-		b.epoch++
-		epoch = b.epoch
+		polite.state = CircuitHalfOpen
+		polite.epoch++
+		epoch = polite.epoch
 		isProbe = true
 		s := CircuitHalfOpen
 		notify = &s
 
 	case CircuitHalfOpen:
 		// Single-probe guard: reject concurrent callers while one probe runs.
-		b.mu.Unlock()
+		polite.mu.Unlock()
 		return false, 0, ErrCircuitOpen
 
 	case CircuitClosed:
-		epoch = b.epoch
+		epoch = polite.epoch
 	}
 
-	b.mu.Unlock()
+	polite.mu.Unlock()
 
-	if notify != nil && b.cfg.OnCircuitState != nil {
-		b.cfg.OnCircuitState(ctx, b.name, *notify)
+	if notify != nil && polite.cfg.OnCircuitState != nil {
+		polite.cfg.OnCircuitState(ctx, polite.name, *notify)
 	}
 
 	return isProbe, epoch, nil
 }
 
-func (b *backendPolite) afterCall(ctx context.Context, isProbe bool, epoch uint64, err error) {
+func (polite *backendPolite) afterCall(ctx context.Context, isProbe bool, epoch uint64, err error) {
 
-	b.mu.Lock()
+	polite.mu.Lock()
 	var notify *CircuitState
 
 	switch {
 	case err == nil:
-		notify = b.recordSuccessLocked(isProbe, epoch)
+		notify = polite.recordSuccessLocked(isProbe, epoch)
 
 	case errors.Is(err, context.Canceled) || isClientInputError(err):
-		notify = b.releaseHalfOpenLocked(isProbe, epoch)
+		notify = polite.releaseHalfOpenLocked(isProbe, epoch)
 
 	default:
-		notify = b.recordFailureLocked(isProbe, epoch)
+		notify = polite.recordFailureLocked(isProbe, epoch)
 	}
 
-	b.mu.Unlock()
+	polite.mu.Unlock()
 
-	if notify != nil && b.cfg.OnCircuitState != nil {
-		b.cfg.OnCircuitState(ctx, b.name, *notify)
+	if notify != nil && polite.cfg.OnCircuitState != nil {
+		polite.cfg.OnCircuitState(ctx, polite.name, *notify)
 	}
 }
 
-func (b *backendPolite) recordSuccessLocked(isProbe bool, epoch uint64) *CircuitState {
+func (polite *backendPolite) recordSuccessLocked(isProbe bool, epoch uint64) *CircuitState {
 
-	if !isProbe && epoch != b.epoch {
+	if !isProbe && epoch != polite.epoch {
 		return nil
 	}
 
-	b.failures = 0
-	if b.state == CircuitClosed {
+	polite.failures = 0
+	if polite.state == CircuitClosed {
 		return nil
 	}
 
-	b.state = CircuitClosed
-	b.epoch++
+	polite.state = CircuitClosed
+	polite.epoch++
 	s := CircuitClosed
 	return &s
 }
 
-func (b *backendPolite) releaseHalfOpenLocked(isProbe bool, epoch uint64) *CircuitState {
+func (polite *backendPolite) releaseHalfOpenLocked(isProbe bool, epoch uint64) *CircuitState {
 
-	if !isProbe || epoch != b.epoch || b.state != CircuitHalfOpen {
+	if !isProbe || epoch != polite.epoch || polite.state != CircuitHalfOpen {
 		return nil
 	}
 
-	b.state = CircuitOpen // openUntil already expired; next caller may probe
-	b.epoch++
+	polite.state = CircuitOpen // openUntil already expired; next caller may probe
+	polite.epoch++
 	s := CircuitOpen
 	return &s
 }
 
-func (b *backendPolite) recordFailureLocked(isProbe bool, epoch uint64) *CircuitState {
+func (polite *backendPolite) recordFailureLocked(isProbe bool, epoch uint64) *CircuitState {
 
-	if epoch != b.epoch {
+	if epoch != polite.epoch {
 		return nil
 	}
 
-	b.failures++
-	if !isProbe && (b.cfg.FailureThreshold <= 0 || b.failures < b.cfg.FailureThreshold) {
+	polite.failures++
+	if !isProbe && (polite.cfg.FailureThreshold <= 0 || polite.failures < polite.cfg.FailureThreshold) {
 		return nil
 	}
 
-	b.openUntil = time.Now().Add(b.cfg.OpenDuration)
-	if b.state == CircuitOpen {
+	polite.openUntil = time.Now().Add(polite.cfg.OpenDuration)
+	if polite.state == CircuitOpen {
 		return nil
 	}
 
-	b.state = CircuitOpen
-	b.epoch++
+	polite.state = CircuitOpen
+	polite.epoch++
 	s := CircuitOpen
 	return &s
 }
 
-func (b *backendPolite) abortHalfOpen(ctx context.Context, epoch uint64) {
+func (polite *backendPolite) abortHalfOpen(ctx context.Context, epoch uint64) {
 
-	b.mu.Lock()
+	polite.mu.Lock()
 	var notify *CircuitState
-	if b.state == CircuitHalfOpen && b.epoch == epoch {
-		b.state = CircuitOpen
-		b.epoch++
+	if polite.state == CircuitHalfOpen && polite.epoch == epoch {
+		polite.state = CircuitOpen
+		polite.epoch++
 		s := CircuitOpen
 		notify = &s
 	}
 
-	b.mu.Unlock()
+	polite.mu.Unlock()
 
-	if notify != nil && b.cfg.OnCircuitState != nil {
-		b.cfg.OnCircuitState(ctx, b.name, *notify)
+	if notify != nil && polite.cfg.OnCircuitState != nil {
+		polite.cfg.OnCircuitState(ctx, polite.name, *notify)
 	}
 }

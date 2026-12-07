@@ -14,11 +14,13 @@ import (
 func ExpanderMiddlewareLog(logger *slog.Logger) bgpsieve.ExpanderMiddleware {
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
+
 		if logger == nil {
 			return next
 		}
 
 		return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 			start := time.Now()
 			raw, err := next.Expand(ctx, req)
 			durMs := time.Since(start).Milliseconds()
@@ -71,11 +73,13 @@ func ExpanderMiddlewareLog(logger *slog.Logger) bgpsieve.ExpanderMiddleware {
 func QuerierMiddlewareLog(logger *slog.Logger) irrd.QuerierMiddleware {
 
 	return func(next irrd.Querier) irrd.Querier {
+
 		if logger == nil {
 			return next
 		}
 
 		return irrd.QuerierFunc(func(ctx context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
 			start := time.Now()
 			resps, err := next.QueryBatch(ctx, req)
 			durMs := time.Since(start).Milliseconds()
@@ -106,23 +110,23 @@ func QuerierMiddlewareLog(logger *slog.Logger) irrd.QuerierMiddleware {
 	}
 }
 
-func rawCounts(raw *bgpsieve.RawResult) (v4, v6, asns int) {
+func rawCounts(raw *bgpsieve.RawResult) (ipv4, ipv6, asns int) {
 
 	if raw == nil {
 		return 0, 0, 0
 	}
 
 	if raw.V4 != nil {
-		v4 = raw.V4.Len()
+		ipv4 = raw.V4.Len()
 	}
 
 	if raw.V6 != nil {
-		v6 = raw.V6.Len()
+		ipv6 = raw.V6.Len()
 	}
 
 	if raw.ASNs != nil {
 		asns = raw.ASNs.Len()
 	}
 
-	return v4, v6, asns
+	return ipv4, ipv6, asns
 }

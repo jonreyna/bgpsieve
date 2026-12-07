@@ -37,13 +37,14 @@ func FuzzCustomFormat(f *testing.F) {
 	res := &format.Result{V4: v4, V6: v6}
 
 	f.Fuzz(func(t *testing.T, pattern string) {
-		cf, err := format.CompileCustom(pattern)
+
+		custom, err := format.CompileCustom(pattern)
 		if err != nil {
 			return
 		}
 
 		var buf bytes.Buffer
-		if err := cf.Format(context.Background(), &buf, res, &format.Options{
+		if err := custom.Format(context.Background(), &buf, res, &format.Options{
 			Name:    "FUZZ",
 			MixedAF: true,
 		}); err != nil {

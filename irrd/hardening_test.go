@@ -30,11 +30,11 @@ func TestClientSourceChangeReconnectsWithoutBleed(t *testing.T) {
 	srv.SetFixture("RIPE", "!gas20597", "81.9.0.0/24")
 	srv.SetFixture("RADB", "!gas20597", "198.51.100.0/24")
 
-	c := NewClient(srv.Addr(), WithSources("RIPE"), WithDialTimeout(2*time.Second))
-	t.Cleanup(func() { _ = c.Close() })
+	client := NewClient(srv.Addr(), WithSources("RIPE"), WithDialTimeout(2*time.Second))
+	t.Cleanup(func() { _ = client.Close() })
 
 	ctx := context.Background()
-	res1, err := c.QueryBatch(ctx, &BatchRequest{
+	res1, err := client.QueryBatch(ctx, &BatchRequest{
 		Sources:  []string{"RIPE"},
 		Commands: []string{"!gas20597"},
 	})
@@ -49,7 +49,7 @@ func TestClientSourceChangeReconnectsWithoutBleed(t *testing.T) {
 
 	// Switching sources on the same Client must redial rather than silently
 	// reusing the !sRIPE session.
-	res2, err := c.QueryBatch(ctx, &BatchRequest{
+	res2, err := client.QueryBatch(ctx, &BatchRequest{
 		Sources:  []string{"RADB"},
 		Commands: []string{"!gas20597"},
 	})
@@ -125,13 +125,13 @@ type failClearDeadlineConn struct {
 	net.Conn
 }
 
-func (c *failClearDeadlineConn) SetDeadline(t time.Time) error {
+func (conn *failClearDeadlineConn) SetDeadline(target time.Time) error {
 
-	if t.IsZero() {
+	if target.IsZero() {
 		return errors.New("injected clear deadline failure")
 	}
 
-	return c.Conn.SetDeadline(t)
+	return conn.Conn.SetDeadline(target)
 }
 
 func TestPoolReturnsResponsesWhenBrokenAfterSuccess(t *testing.T) {
@@ -194,18 +194,19 @@ func TestClientCloseDoesNotBlockOnInFlightQuery(t *testing.T) {
 
 	t.Parallel()
 
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 
-	t.Cleanup(func() { _ = ln.Close() })
+	t.Cleanup(func() { _ = listener.Close() })
 
 	queryEntered := make(chan struct{})
 	srvDone := make(chan struct{})
 	go func() {
+
 		defer close(srvDone)
-		conn, acceptErr := ln.Accept()
+		conn, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			return
 		}
@@ -234,11 +235,11 @@ func TestClientCloseDoesNotBlockOnInFlightQuery(t *testing.T) {
 		}
 	}()
 
-	c := NewClient(ln.Addr().String(), WithDialTimeout(2*time.Second), WithIOTimeout(5*time.Second))
-	var wg sync.WaitGroup
+	client := NewClient(listener.Addr().String(), WithDialTimeout(2*time.Second), WithIOTimeout(5*time.Second))
+	var group sync.WaitGroup
 	queryErrCh := make(chan error, 1)
-	wg.Go(func() {
-		_, qErr := c.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas20597"}})
+	group.Go(func() {
+		_, qErr := client.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas20597"}})
 		queryErrCh <- qErr
 	})
 
@@ -247,7 +248,7 @@ func TestClientCloseDoesNotBlockOnInFlightQuery(t *testing.T) {
 	start := time.Now()
 	closeDone := make(chan error, 1)
 	go func() {
-		closeDone <- c.Close()
+		closeDone <- client.Close()
 	}()
 
 	select {
@@ -268,7 +269,7 @@ func TestClientCloseDoesNotBlockOnInFlightQuery(t *testing.T) {
 		t.Fatal("expected in-flight QueryBatch to fail after Close")
 	}
 
-	wg.Wait()
+	group.Wait()
 	<-srvDone
 }
 
@@ -282,7 +283,7 @@ func TestPipelineSequentialModeStrictlyLimitsInFlightToOne(t *testing.T) {
 		_ = serverConn.Close()
 	})
 
-	p := NewPipeline(clientConn, bufio.NewReader(clientConn), bufio.NewWriter(clientConn), 1, DefaultMaxPayloadBytes, 2*time.Second)
+	pipeline := NewPipeline(clientConn, bufio.NewReader(clientConn), bufio.NewWriter(clientConn), 1, DefaultMaxPayloadBytes, 2*time.Second)
 
 	cmd1Seen := make(chan struct{})
 	releaseResp1 := make(chan struct{})
@@ -290,9 +291,10 @@ func TestPipelineSequentialModeStrictlyLimitsInFlightToOne(t *testing.T) {
 
 	srvDone := make(chan struct{})
 	go func() {
+
 		defer close(srvDone)
-		br := bufio.NewReader(serverConn)
-		line1, err := br.ReadString('\n')
+		reader := bufio.NewReader(serverConn)
+		line1, err := reader.ReadString('\n')
 		if err != nil {
 			return
 		}
@@ -303,7 +305,8 @@ func TestPipelineSequentialModeStrictlyLimitsInFlightToOne(t *testing.T) {
 		// While response 1 has not yet been written, the sequential client MUST NOT write command 2.
 		line2Ch := make(chan string, 1)
 		go func() {
-			l2, rErr := br.ReadString('\n')
+
+			l2, rErr := reader.ReadString('\n')
 			if rErr == nil {
 				line2Ch <- l2
 			}
@@ -327,7 +330,7 @@ func TestPipelineSequentialModeStrictlyLimitsInFlightToOne(t *testing.T) {
 		_, _ = fmt.Fprintf(serverConn, "A%d\n%s\nC\n", len(tok2)+1, tok2)
 	}()
 
-	res, err := p.ExecuteWithWindow(context.Background(), []string{"!gas1", "!gas2"}, 1)
+	res, err := pipeline.ExecuteWithWindow(context.Background(), []string{"!gas1", "!gas2"}, 1)
 	<-srvDone
 
 	select {
@@ -360,7 +363,7 @@ func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testin
 
 	for _, cErr := range clientErrors {
 		var tripped atomic.Int32
-		q := QuerierMiddlewarePolite(PoliteConfig{
+		query := QuerierMiddlewarePolite(PoliteConfig{
 			FailureThreshold: 2,
 			OpenDuration:     time.Minute,
 			MaxConcurrent:    4,
@@ -374,7 +377,7 @@ func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testin
 		}))
 
 		for range 4 {
-			_, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}})
+			_, err := query.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}})
 			if !errors.Is(err, cErr) {
 				t.Fatalf("err = %v, want %v", err, cErr)
 			}
@@ -387,11 +390,12 @@ func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testin
 
 	// Verify a half-open probe hitting ErrPayloadTooLarge releases cleanly so the next probe can recover.
 	var callNum atomic.Int32
-	q := QuerierMiddlewarePolite(PoliteConfig{
+	request := QuerierMiddlewarePolite(PoliteConfig{
 		FailureThreshold: 1,
 		OpenDuration:     20 * time.Millisecond,
 		MaxConcurrent:    4,
 	})(QuerierFunc(func(_ context.Context, _ *BatchRequest) ([]Response, error) {
+
 		switch callNum.Add(1) {
 		case 1:
 			return nil, errors.New("transient tcp reset")
@@ -404,17 +408,17 @@ func TestMiddlewareQuerierPoliteExemptsClientErrorsAndReleasesHalfOpen(t *testin
 		}
 	}))
 
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); err == nil {
+	if _, err := request.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); err == nil {
 		t.Fatal("expected initial failure")
 	}
 
 	time.Sleep(30 * time.Millisecond)
 
-	if _, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); !errors.Is(err, ErrPayloadTooLarge) {
+	if _, err := request.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("probe err = %v, want ErrPayloadTooLarge", err)
 	}
 
-	if res, err := q.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); err != nil || len(res) != 1 {
+	if res, err := request.QueryBatch(context.Background(), &BatchRequest{Backend: "ntt", Commands: []string{"!gas1"}}); err != nil || len(res) != 1 {
 		t.Fatalf("immediate follow-up probe after half-open client error release failed: res=%v err=%v", res, err)
 	}
 }

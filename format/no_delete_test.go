@@ -18,14 +18,14 @@ func TestNoDeleteOptionAcrossVendors(t *testing.T) {
 
 	reg := format.DefaultRegistry()
 
-	v4 := radix.NewTree(false)
-	v4.Insert(netip.MustParsePrefix("192.0.2.0/24"))
+	ipv4 := radix.NewTree(false)
+	ipv4.Insert(netip.MustParsePrefix("192.0.2.0/24"))
 
 	asns := asn.NewSet()
 	asns.Add(100)
 	asns.Add(200)
 
-	res := &format.Result{V4: v4, ASNs: asns}
+	res := &format.Result{V4: ipv4, ASNs: asns}
 
 	cases := []struct {
 		name           string
@@ -152,28 +152,29 @@ func TestNoDeleteOptionAcrossVendors(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			spec, ok := reg.Lookup(tc.vendor)
+			spec, ok := reg.Lookup(test.vendor)
 			if !ok {
-				t.Fatalf("vendor %q not registered", tc.vendor)
+				t.Fatalf("vendor %q not registered", test.vendor)
 			}
 
 			var withDel, withoutDel bytes.Buffer
 			baseOpts := format.Options{
-				Generation: tc.gen,
+				Generation: test.gen,
 				Name:       "DEMO",
-				ASNumber:   tc.asNum,
+				ASNumber:   test.asNum,
 			}
 
 			if err := spec.Formatter.Format(context.Background(), &withDel, res, &baseOpts); err != nil {
 				t.Fatalf("Format(default) error: %v", err)
 			}
 
-			if !strings.Contains(withDel.String(), tc.forbiddenToken) {
-				t.Fatalf("default output missing expected delete token %q:\n%s", tc.forbiddenToken, withDel.String())
+			if !strings.Contains(withDel.String(), test.forbiddenToken) {
+				t.Fatalf("default output missing expected delete token %q:\n%s", test.forbiddenToken, withDel.String())
 			}
 
 			noDelOpts := baseOpts
@@ -182,12 +183,12 @@ func TestNoDeleteOptionAcrossVendors(t *testing.T) {
 				t.Fatalf("Format(NoDelete) error: %v", err)
 			}
 
-			if strings.Contains(withoutDel.String(), tc.forbiddenToken) {
-				t.Errorf("NoDelete output still contains %q:\n%s", tc.forbiddenToken, withoutDel.String())
+			if strings.Contains(withoutDel.String(), test.forbiddenToken) {
+				t.Errorf("NoDelete output still contains %q:\n%s", test.forbiddenToken, withoutDel.String())
 			}
 
-			if !strings.Contains(withoutDel.String(), tc.requiredToken) {
-				t.Errorf("NoDelete output missing %q:\n%s", tc.requiredToken, withoutDel.String())
+			if !strings.Contains(withoutDel.String(), test.requiredToken) {
+				t.Errorf("NoDelete output missing %q:\n%s", test.requiredToken, withoutDel.String())
 			}
 		})
 	}

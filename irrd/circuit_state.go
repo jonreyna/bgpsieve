@@ -17,9 +17,9 @@ const (
 )
 
 // String returns the canonical lowercase name of s.
-func (s CircuitState) String() string {
+func (state CircuitState) String() string {
 
-	switch s {
+	switch state {
 	case CircuitClosed:
 		return "closed"
 

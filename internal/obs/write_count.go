@@ -7,8 +7,8 @@ type writeCount struct {
 	n int64
 }
 
-func (cw *writeCount) Write(p []byte) (int, error) {
-	n, err := cw.w.Write(p)
-	cw.n += int64(n)
+func (counter *writeCount) Write(p []byte) (int, error) {
+	n, err := counter.w.Write(p)
+	counter.n += int64(n)
 	return n, err
 }

@@ -17,6 +17,7 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 	t.Parallel()
 
 	t.Run("version_attribution", func(t *testing.T) {
+
 		t.Parallel()
 
 		var out, errBuf bytes.Buffer
@@ -30,6 +31,7 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 	})
 
 	t.Run("validate_and_print_config_redaction", func(t *testing.T) {
+
 		t.Parallel()
 
 		dir := t.TempDir()
@@ -59,12 +61,14 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 	})
 
 	t.Run("serve_ephemeral_ports_and_cancel_shutdown", func(t *testing.T) {
+
 		t.Parallel()
 
 		ctx, cancel := context.WithCancel(context.Background())
 		var out, errBuf bytes.Buffer
 		done := make(chan error, 1)
 		go func() {
+
 			done <- run(ctx, []string{
 				"--listen", "127.0.0.1:0",
 				"--metrics-listen", "127.0.0.1:0",
@@ -91,6 +95,7 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 	})
 
 	t.Run("error_cases_exit_1", func(t *testing.T) {
+
 		t.Parallel()
 
 		for _, args := range [][]string{

@@ -27,46 +27,46 @@ func NewEngine(q irrd.Querier) *Engine {
 // Static prefix-only queries and direct-ASN queries that require neither prefix
 // expansion nor ASN validation complete without invoking the underlying
 // [irrd.Querier].
-func (e *Engine) Expand(ctx context.Context, q *Query) (*RawResult, error) {
+func (engine *Engine) Expand(ctx context.Context, query *Query) (*RawResult, error) {
 
-	if q == nil {
+	if query == nil {
 		return nil, fmt.Errorf("%w: nil query", ErrInvalidQuery)
 	}
 
-	if q.MaxDepth < 0 {
-		return nil, fmt.Errorf("%w: negative max depth %d", ErrInvalidQuery, q.MaxDepth)
+	if query.MaxDepth < 0 {
+		return nil, fmt.Errorf("%w: negative max depth %d", ErrInvalidQuery, query.MaxDepth)
 	}
 
-	if q.MaxASNs < 0 {
-		return nil, fmt.Errorf("%w: negative max ASNs %d", ErrInvalidQuery, q.MaxASNs)
+	if query.MaxASNs < 0 {
+		return nil, fmt.Errorf("%w: negative max ASNs %d", ErrInvalidQuery, query.MaxASNs)
 	}
 
-	st := newExpandState(e, q)
-	if err := st.initStoplist(); err != nil {
+	state := newExpandState(engine, query)
+	if err := state.initStoplist(); err != nil {
 		return nil, err
 	}
 
-	if err := st.classifyInputs(); err != nil {
+	if err := state.classifyInputs(); err != nil {
 		return nil, err
 	}
 
-	if err := st.expandASSets(ctx); err != nil {
+	if err := state.expandASSets(ctx); err != nil {
 		return nil, err
 	}
 
-	if err := st.expandRouteSets(ctx); err != nil {
+	if err := state.expandRouteSets(ctx); err != nil {
 		return nil, err
 	}
 
-	if err := st.expandASNRoutes(ctx); err != nil {
+	if err := state.expandASNRoutes(ctx); err != nil {
 		return nil, err
 	}
 
-	if st.q.ResolveUnknownOrigins {
-		if err := st.resolveUnknownOrigins(ctx); err != nil {
+	if state.q.ResolveUnknownOrigins {
+		if err := state.resolveUnknownOrigins(ctx); err != nil {
 			return nil, err
 		}
 	}
 
-	return st.res, nil
+	return state.res, nil
 }

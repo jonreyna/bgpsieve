@@ -35,27 +35,27 @@ func NewClientIPPolicy(header string, rawCIDRs []string) *ClientIPPolicy {
 }
 
 // Extract returns the canonical client IP string for r.
-func (e *ClientIPPolicy) Extract(r *http.Request) string {
+func (policy *ClientIPPolicy) Extract(request *http.Request) string {
 
-	peer := parseRemoteIP(r.RemoteAddr)
-	if e == nil || len(e.cidrs) == 0 || !peer.IsValid() || !e.isTrusted(peer) {
+	peer := parseRemoteIP(request.RemoteAddr)
+	if policy == nil || len(policy.cidrs) == 0 || !peer.IsValid() || !policy.isTrusted(peer) {
 		if peer.IsValid() {
 			return peer.String()
 		}
 
-		return r.RemoteAddr
+		return request.RemoteAddr
 	}
 
-	if e.header != "" && !strings.EqualFold(e.header, "X-Forwarded-For") {
-		if addr, ok := extractDedicatedHeader(r, e.header); ok {
+	if policy.header != "" && !strings.EqualFold(policy.header, "X-Forwarded-For") {
+		if addr, ok := extractDedicatedHeader(request, policy.header); ok {
 			return addr.String()
 		}
 
 		return peer.String()
 	}
 
-	if vals := r.Header.Values("X-Forwarded-For"); len(vals) > 0 {
-		if ip := e.rightmostUntrusted(strings.Join(vals, ",")); ip.IsValid() {
+	if vals := request.Header.Values("X-Forwarded-For"); len(vals) > 0 {
+		if ip := policy.rightmostUntrusted(strings.Join(vals, ",")); ip.IsValid() {
 			return ip.String()
 		}
 	}
@@ -85,9 +85,9 @@ func extractDedicatedHeader(r *http.Request, header string) (netip.Addr, bool) {
 
 // ContextBefore returns a Go kit RequestFunc storing the extracted client IP
 // and Cache-Control: no-cache bypass flag onto ctx.
-func (e *ClientIPPolicy) ContextBefore(ctx context.Context, r *http.Request) context.Context {
+func (policy *ClientIPPolicy) ContextBefore(ctx context.Context, r *http.Request) context.Context {
 
-	ctx = WithClientIP(ctx, e.Extract(r))
+	ctx = WithClientIP(ctx, policy.Extract(r))
 	if hasNoCacheDirective(r.Header.Get("Cache-Control")) {
 		ctx = WithCacheBypass(ctx, true)
 	}
@@ -111,10 +111,10 @@ func ClientIPFromContext(ctx context.Context) string {
 	return v
 }
 
-func (e *ClientIPPolicy) isTrusted(addr netip.Addr) bool {
+func (policy *ClientIPPolicy) isTrusted(addr netip.Addr) bool {
 
 	addr = addr.Unmap()
-	for _, cidr := range e.cidrs {
+	for _, cidr := range policy.cidrs {
 		if cidr.Contains(addr) {
 			return true
 		}
@@ -123,7 +123,7 @@ func (e *ClientIPPolicy) isTrusted(addr netip.Addr) bool {
 	return false
 }
 
-func (e *ClientIPPolicy) rightmostUntrusted(xff string) netip.Addr {
+func (policy *ClientIPPolicy) rightmostUntrusted(xff string) netip.Addr {
 
 	parts := strings.Split(xff, ",")
 	for _, part := range slices.Backward(parts) {
@@ -135,7 +135,7 @@ func (e *ClientIPPolicy) rightmostUntrusted(xff string) netip.Addr {
 			return netip.Addr{}
 		}
 
-		if !e.isTrusted(addr) {
+		if !policy.isTrusted(addr) {
 			return addr
 		}
 	}

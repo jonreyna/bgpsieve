@@ -99,38 +99,38 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, runMode, error) {
 
-	fs := flag.NewFlagSet("bgpsieved", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fsVal := flag.NewFlagSet("bgpsieved", flag.ContinueOnError)
+	fsVal.SetOutput(stderr)
 
 	var (
-		configPath     = fs.String("config", "", "path to YAML/JSON configuration file")
-		validateConfig = fs.Bool("validate-config", false, "validate merged configuration and exit")
-		printConfig    = fs.Bool("print-config", false, "print redacted effective YAML configuration and exit")
-		showVersion    = fs.Bool("version", false, "print version and attribution and exit")
-		listen         = fs.String("listen", "", "primary HTTP listen address (e.g. :8080)")
-		metricsListen  = fs.String("metrics-listen", "", "optional internal listen address for /metrics and pprof")
-		logLevel       = fs.String("log-level", "", "log severity (debug, info, warn, error)")
-		logFormat      = fs.String("log-format", "", "log format (json, gcp_json, text)")
-		enableUI       = fs.Bool("enable-ui", true, "mount embedded Web UI and /docs routes")
-		templateDir    = fs.String("template-dir", "", "startup directory of *.tmpl vendor plugins")
-		defaultBackend = fs.String("default-backend", "", "default allowlisted IRRd backend name")
-		politeMode     = fs.Bool("public-polite-mode", true, "enable public IRRd politeness throttling")
-		rpkiVRPsPath   = fs.String("rpki-vrps-path", "", "local file path to validator VRP JSON")
-		rpkiVRPsURL    = fs.String("rpki-vrps-url", "", "allowlisted HTTP(S) URL for validator VRP JSON")
-		rpkiSLURMPath  = fs.String("rpki-slurm-path", "", "optional RFC 8416 SLURM JSON file path")
-		rpkiRefresh    = fs.Duration("rpki-refresh-interval", 0, "background RPKI VRP refresh interval (e.g. 15m)")
-		rpkiMaxAge     = fs.Duration("rpki-max-age", 0, "maximum accepted RPKI VRP dataset age (e.g. 24h)")
+		configPath     = fsVal.String("config", "", "path to YAML/JSON configuration file")
+		validateConfig = fsVal.Bool("validate-config", false, "validate merged configuration and exit")
+		printConfig    = fsVal.Bool("print-config", false, "print redacted effective YAML configuration and exit")
+		showVersion    = fsVal.Bool("version", false, "print version and attribution and exit")
+		listen         = fsVal.String("listen", "", "primary HTTP listen address (e.g. :8080)")
+		metricsListen  = fsVal.String("metrics-listen", "", "optional internal listen address for /metrics and pprof")
+		logLevel       = fsVal.String("log-level", "", "log severity (debug, info, warn, error)")
+		logFormat      = fsVal.String("log-format", "", "log format (json, gcp_json, text)")
+		enableUI       = fsVal.Bool("enable-ui", true, "mount embedded Web UI and /docs routes")
+		templateDir    = fsVal.String("template-dir", "", "startup directory of *.tmpl vendor plugins")
+		defaultBackend = fsVal.String("default-backend", "", "default allowlisted IRRd backend name")
+		politeMode     = fsVal.Bool("public-polite-mode", true, "enable public IRRd politeness throttling")
+		rpkiVRPsPath   = fsVal.String("rpki-vrps-path", "", "local file path to validator VRP JSON")
+		rpkiVRPsURL    = fsVal.String("rpki-vrps-url", "", "allowlisted HTTP(S) URL for validator VRP JSON")
+		rpkiSLURMPath  = fsVal.String("rpki-slurm-path", "", "optional RFC 8416 SLURM JSON file path")
+		rpkiRefresh    = fsVal.Duration("rpki-refresh-interval", 0, "background RPKI VRP refresh interval (e.g. 15m)")
+		rpkiMaxAge     = fsVal.Duration("rpki-max-age", 0, "maximum accepted RPKI VRP dataset age (e.g. 24h)")
 		backends       backendFlag
 	)
 
-	fs.Var(&backends, "backend", "allowlisted IRRd backend as name=host[:port] (repeatable)")
+	fsVal.Var(&backends, "backend", "allowlisted IRRd backend as name=host[:port] (repeatable)")
 
-	if err := fs.Parse(args); err != nil {
+	if err := fsVal.Parse(args); err != nil {
 		return nil, modeServe, err
 	}
 
-	if fs.NArg() > 0 {
-		return nil, modeServe, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	if fsVal.NArg() > 0 {
+		return nil, modeServe, fmt.Errorf("unexpected positional arguments: %v", fsVal.Args())
 	}
 
 	opts := &config.LoadOptions{
@@ -154,7 +154,7 @@ func parseDaemonFlags(args []string, stderr io.Writer) (*config.LoadOptions, run
 		"rpki-max-age":          func() { opts.RPKIMaxAge = rpkiMaxAge },
 	}
 
-	fs.Visit(func(f *flag.Flag) {
+	fsVal.Visit(func(f *flag.Flag) {
 		if apply, ok := flagSet[f.Name]; ok {
 			apply()
 		}
@@ -208,6 +208,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 
 	baseCtx := context.WithoutCancel(ctx)
 	defer func() {
+
 		sdCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 		defer cancel()
 		if sdErr := tracing.Shutdown(sdCtx); sdErr != nil {
@@ -302,7 +303,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	})
 
 	mainSrv := newHTTPServer(cfg, mainHandler)
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.Listen)
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.Listen)
 	if err != nil {
 		return fmt.Errorf("listen %q: %w", cfg.Server.Listen, err)
 	}
@@ -312,12 +313,12 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 
 	errCh := make(chan error, 2)
 	serveWG.Go(func() {
-		if srvErr := mainSrv.Serve(ln); srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
+		if srvErr := mainSrv.Serve(listener); srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", srvErr)
 		}
 	})
 
-	logger.InfoContext(ctx, "server started", slog.String("addr", ln.Addr().String()))
+	logger.InfoContext(ctx, "server started", slog.String("addr", listener.Addr().String()))
 
 	metricsSrv, err := startMetricsServer(ctx, cfg, promReg, levelVar, logger, errCh, &serveWG)
 	if err != nil {
@@ -404,7 +405,7 @@ func waitForShutdown(
 	}
 }
 
-func newIRRdPool(cfg *config.Config, m *obs.IRRdMetrics) *irrd.Pool {
+func newIRRdPool(cfg *config.Config, metrics *obs.IRRdMetrics) *irrd.Pool {
 
 	pipelineWindow := irrd.DefaultPipelineWindow
 	if cfg.IRRd.Polite.Enabled && cfg.IRRd.Polite.PipelineWindow > 0 {
@@ -421,11 +422,11 @@ func newIRRdPool(cfg *config.Config, m *obs.IRRdMetrics) *irrd.Pool {
 		MaxPayloadBytes: cfg.Limits.MaxIRRdPayloadBytes,
 		Identify:        cfg.IRRd.Identify,
 		OnConnectionsChange: func(backend string, active, idle int) {
-			m.PoolConnections.With("backend", backend, "state", "active").Set(float64(active))
-			m.PoolConnections.With("backend", backend, "state", "idle").Set(float64(idle))
+			metrics.PoolConnections.With("backend", backend, "state", "active").Set(float64(active))
+			metrics.PoolConnections.With("backend", backend, "state", "idle").Set(float64(idle))
 		},
 		OnEvict: func(backend, reason string) {
-			m.PoolEvictions.With("backend", backend, "reason", reason).Add(1)
+			metrics.PoolEvictions.With("backend", backend, "reason", reason).Add(1)
 		},
 	})
 }
@@ -433,7 +434,7 @@ func newIRRdPool(cfg *config.Config, m *obs.IRRdMetrics) *irrd.Pool {
 func buildQuerier(
 	cfg *config.Config,
 	pool *irrd.Pool,
-	m *obs.IRRdMetrics,
+	metrics *obs.IRRdMetrics,
 	tracker *httpapi.BackendStatus,
 	tracer trace.Tracer,
 	logger *slog.Logger,
@@ -442,7 +443,7 @@ func buildQuerier(
 	var chain []irrd.QuerierMiddleware
 	chain = append(chain,
 		obs.QuerierMiddlewareLog(logger),
-		obs.QuerierMiddlewareMetrics(m),
+		obs.QuerierMiddlewareMetrics(metrics),
 		obs.QuerierMiddlewareTrace(tracer),
 	)
 
@@ -454,14 +455,16 @@ func buildQuerier(
 			FailureThreshold:  cfg.IRRd.Polite.CircuitFailureThreshold,
 			OpenDuration:      cfg.IRRd.Polite.CircuitOpenDuration,
 			OnThrottle: func(ctx context.Context, backend string, wait time.Duration) {
-				m.PoliteThrottled.With("backend", backend, "reason", "rate_limit").Add(1)
+
+				metrics.PoliteThrottled.With("backend", backend, "reason", "rate_limit").Add(1)
 				trace.SpanFromContext(ctx).AddEvent("irrd.polite.throttled", trace.WithAttributes(
 					attribute.String("irrd.backend", backend),
 					attribute.Int64("irrd.wait_ms", wait.Milliseconds()),
 				))
 			},
 			OnCircuitState: func(ctx context.Context, backend string, state irrd.CircuitState) {
-				m.CircuitBreakerState.With("backend", backend).Set(float64(state))
+
+				metrics.CircuitBreakerState.With("backend", backend).Set(float64(state))
 				tracker.SetState(backend, state)
 				logger.WarnContext(ctx, "irrd circuit breaker transitioned",
 					slog.String("backend", backend),
@@ -490,22 +493,22 @@ func shutdownServers(baseCtx context.Context, timeout time.Duration, mainSrv, me
 	sdCtx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 
-	var wg sync.WaitGroup
-	wg.Go(func() {
+	var group sync.WaitGroup
+	group.Go(func() {
 		if err := mainSrv.Shutdown(sdCtx); err != nil {
 			logger.WarnContext(sdCtx, "http server shutdown failed", slog.Any("error", err))
 		}
 	})
 
 	if metricsSrv != nil {
-		wg.Go(func() {
+		group.Go(func() {
 			if err := metricsSrv.Shutdown(sdCtx); err != nil {
 				logger.WarnContext(sdCtx, "metrics server shutdown failed", slog.Any("error", err))
 			}
 		})
 	}
 
-	wg.Wait()
+	group.Wait()
 }
 
 func reloadLogLevel(ctx context.Context, loadOpts *config.LoadOptions, levelVar *slog.LevelVar, logger *slog.Logger) {

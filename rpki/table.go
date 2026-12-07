@@ -22,48 +22,48 @@ type Table struct {
 // deduplicated and stored in deterministic canonical order.
 func NewTable(vrps []VRP, meta *Metadata) *Table {
 
-	var m Metadata
+	var match Metadata
 	if meta != nil {
-		m = *meta
+		match = *meta
 	}
 
 	normalized := make([]VRP, 0, len(vrps))
 	for _, raw := range vrps {
-		v, ok := raw.Normalize()
+		value, ok := raw.Normalize()
 		if !ok {
-			m.Malformed++
+			match.Malformed++
 			continue
 		}
 
-		normalized = append(normalized, v)
+		normalized = append(normalized, value)
 	}
 
 	slices.SortFunc(normalized, compareVRP)
 	normalized = slices.Compact(normalized)
 
-	t := &Table{
+	table := &Table{
 		all:   normalized,
 		byASN: make(map[uint32][]VRP),
-		meta:  m,
+		meta:  match,
 	}
 
 	for _, v := range normalized {
-		t.insert(v)
+		table.insert(v)
 		if v.ASN != 0 {
-			t.byASN[v.ASN] = append(t.byASN[v.ASN], v)
+			table.byASN[v.ASN] = append(table.byASN[v.ASN], v)
 		}
 	}
 
-	return t
+	return table
 }
 
-func (t *Table) insert(v VRP) {
+func (table *Table) insert(value VRP) {
 
 	var root **trieNode
-	if v.Prefix.Addr().Is6() {
-		root = &t.v6
+	if value.Prefix.Addr().Is6() {
+		root = &table.v6
 	} else {
-		root = &t.v4
+		root = &table.v4
 	}
 
 	if *root == nil {
@@ -71,8 +71,8 @@ func (t *Table) insert(v VRP) {
 	}
 
 	cur := *root
-	addrBytes := v.Prefix.Addr().AsSlice()
-	bits := v.Prefix.Bits()
+	addrBytes := value.Prefix.Addr().AsSlice()
+	bits := value.Prefix.Bits()
 	for i := range bits {
 		bit := (addrBytes[i/8] >> (7 - uint(i%8))) & 1
 		if cur.child[bit] == nil {
@@ -82,22 +82,22 @@ func (t *Table) insert(v VRP) {
 		cur = cur.child[bit]
 	}
 
-	cur.vrps = append(cur.vrps, v)
+	cur.vrps = append(cur.vrps, value)
 }
 
 // Validate evaluates the (prefix, origin) pair under RFC 6811.
 // AS0 VRPs (ASN == 0) cover prefixes and never validate any route.
 // A nil Table returns [NotFound].
-func (t *Table) Validate(prefix netip.Prefix, origin uint32) State {
+func (table *Table) Validate(prefix netip.Prefix, origin uint32) State {
 
-	if t == nil || !prefix.IsValid() {
+	if table == nil || !prefix.IsValid() {
 		return NotFound
 	}
 
 	prefix = prefix.Masked()
-	cur := t.v4
+	cur := table.v4
 	if prefix.Addr().Is6() {
-		cur = t.v6
+		cur = table.v6
 	}
 
 	if cur == nil {
@@ -134,16 +134,16 @@ func (t *Table) Validate(prefix netip.Prefix, origin uint32) State {
 
 // ValidateDetail evaluates (prefix, origin) under RFC 6811 and returns all
 // covering VRPs along with a matching VRP when the result is [Valid].
-func (t *Table) ValidateDetail(prefix netip.Prefix, origin uint32) ValidationResult {
+func (table *Table) ValidateDetail(prefix netip.Prefix, origin uint32) ValidationResult {
 
-	if t == nil || !prefix.IsValid() {
+	if table == nil || !prefix.IsValid() {
 		return ValidationResult{State: NotFound}
 	}
 
 	prefix = prefix.Masked()
-	cur := t.v4
+	cur := table.v4
 	if prefix.Addr().Is6() {
-		cur = t.v6
+		cur = table.v6
 	}
 
 	if cur == nil {
@@ -204,20 +204,20 @@ const maxClockSkew = 5 * time.Minute
 // [ErrStaleData] when the dataset is older, when its timestamp is more than
 // five minutes in the future, or when it has no timestamp, since its age is
 // then unknown. A non-positive maxAge disables the check.
-func (t *Table) CheckFreshness(now time.Time, maxAge time.Duration) error {
+func (table *Table) CheckFreshness(now time.Time, maxAge time.Duration) error {
 
-	if t == nil || maxAge <= 0 {
+	if table == nil || maxAge <= 0 {
 		return nil
 	}
 
-	ts := t.meta.EffectiveTimestamp()
-	age := now.Sub(ts)
+	timestamp := table.meta.EffectiveTimestamp()
+	age := now.Sub(timestamp)
 	switch {
-	case ts.IsZero():
+	case timestamp.IsZero():
 		return fmt.Errorf("%w: VRP dataset has no export or modification time, so its age is unknown", ErrStaleData)
 
 	case age < -maxClockSkew:
-		return fmt.Errorf("%w: VRP dataset time %s is %s in the future", ErrStaleData, ts.Format(time.RFC3339), (-age).Round(time.Second))
+		return fmt.Errorf("%w: VRP dataset time %s is %s in the future", ErrStaleData, timestamp.Format(time.RFC3339), (-age).Round(time.Second))
 
 	case age > maxAge:
 		return fmt.Errorf("%w: VRP dataset age %s exceeds max-age %s", ErrStaleData, age.Round(time.Second), maxAge)
@@ -227,39 +227,43 @@ func (t *Table) CheckFreshness(now time.Time, maxAge time.Duration) error {
 }
 
 // Len returns the number of unique valid VRPs stored in t.
-func (t *Table) Len() int {
-	if t == nil {
+func (table *Table) Len() int {
+
+	if table == nil {
 		return 0
 	}
 
-	return len(t.all)
+	return len(table.all)
 }
 
 // Metadata returns a copy of t's provenance and loader diagnostics.
-func (t *Table) Metadata() Metadata {
-	if t == nil {
+func (table *Table) Metadata() Metadata {
+
+	if table == nil {
 		return Metadata{}
 	}
 
-	return t.meta
+	return table.meta
 }
 
 // All returns a cloned slice of all unique VRPs in canonical order.
-func (t *Table) All() []VRP {
-	if t == nil {
+func (table *Table) All() []VRP {
+
+	if table == nil {
 		return nil
 	}
 
-	return slices.Clone(t.all)
+	return slices.Clone(table.all)
 }
 
 // VRPsForASN returns a cloned slice of all non-AS0 VRPs authorizing asn.
-func (t *Table) VRPsForASN(asn uint32) []VRP {
-	if t == nil || asn == 0 {
+func (table *Table) VRPsForASN(asn uint32) []VRP {
+
+	if table == nil || asn == 0 {
 		return nil
 	}
 
-	return slices.Clone(t.byASN[asn])
+	return slices.Clone(table.byASN[asn])
 }
 
 // MaxSafeLength returns the longest prefix length to which prefix can be
@@ -272,7 +276,7 @@ func (t *Table) VRPsForASN(asn uint32) []VRP {
 // than the length of the shortest VRP inside prefix, whatever its ASN, or the
 // address family's maximum length when no VRP lies inside prefix. A nil Table
 // returns the address family's maximum length.
-func (t *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
+func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 
 	if !prefix.IsValid() {
 		return 0
@@ -283,11 +287,11 @@ func (t *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 	var cur *trieNode
 	if prefix.Addr().Is6() {
 		familyMax = 128
-		if t != nil {
-			cur = t.v6
+		if table != nil {
+			cur = table.v6
 		}
-	} else if t != nil {
-		cur = t.v4
+	} else if table != nil {
+		cur = table.v4
 	}
 
 	addrBytes := prefix.Addr().AsSlice()
@@ -329,19 +333,19 @@ func (t *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 func shortestVRPDepth(n *trieNode, depth, familyMax uint8) uint8 {
 
 	level := []*trieNode{n}
-	for d := depth + 1; d <= familyMax && len(level) > 0; d++ {
+	for data := depth + 1; data <= familyMax && len(level) > 0; data++ {
 		var next []*trieNode
 		for _, x := range level {
-			for _, c := range x.child {
-				if c == nil {
+			for _, char := range x.child {
+				if char == nil {
 					continue
 				}
 
-				if len(c.vrps) > 0 {
-					return d
+				if len(char.vrps) > 0 {
+					return data
 				}
 
-				next = append(next, c)
+				next = append(next, char)
 			}
 		}
 

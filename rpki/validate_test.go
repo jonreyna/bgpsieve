@@ -60,43 +60,45 @@ func TestRFC6811TruthTable(t *testing.T) {
 		{name: "ipv6_uncovered_notfound", prefix: "2001:db9::/32", origin: 64500, want: rpki.NotFound},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			p := netip.MustParsePrefix(tc.prefix)
-			if got := table.Validate(p, tc.origin); got != tc.want {
-				t.Errorf("Validate(%s, AS%d) = %s, want %s", tc.prefix, tc.origin, got, tc.want)
+			p := netip.MustParsePrefix(test.prefix)
+			if got := table.Validate(p, test.origin); got != test.want {
+				t.Errorf("Validate(%s, AS%d) = %s, want %s", test.prefix, test.origin, got, test.want)
 			}
 
-			detail := table.ValidateDetail(p, tc.origin)
-			if detail.State != tc.want {
-				t.Errorf("ValidateDetail(%s, AS%d).State = %s, want %s", tc.prefix, tc.origin, detail.State, tc.want)
+			detail := table.ValidateDetail(p, test.origin)
+			if detail.State != test.want {
+				t.Errorf("ValidateDetail(%s, AS%d).State = %s, want %s", test.prefix, test.origin, detail.State, test.want)
 			}
 
-			if tc.want == rpki.Valid && detail.Matched == nil {
-				t.Errorf("ValidateDetail(%s, AS%d) returned Valid with nil Matched VRP", tc.prefix, tc.origin)
+			if test.want == rpki.Valid && detail.Matched == nil {
+				t.Errorf("ValidateDetail(%s, AS%d) returned Valid with nil Matched VRP", test.prefix, test.origin)
 			}
 
-			if tc.want == rpki.NotFound && len(detail.Covering) != 0 {
-				t.Errorf("ValidateDetail(%s, AS%d) returned NotFound with %d covering VRPs", tc.prefix, tc.origin, len(detail.Covering))
+			if test.want == rpki.NotFound && len(detail.Covering) != 0 {
+				t.Errorf("ValidateDetail(%s, AS%d) returned NotFound with %d covering VRPs", test.prefix, test.origin, len(detail.Covering))
 			}
 		})
 	}
 
 	// Default /0 VRP edge case.
 	t.Run("slash_zero_vrp", func(t *testing.T) {
+
 		t.Parallel()
 
-		t0 := rpki.NewTable([]rpki.VRP{
+		t0Val := rpki.NewTable([]rpki.VRP{
 			{Prefix: netip.MustParsePrefix("0.0.0.0/0"), MaxLength: 0, ASN: 65000},
 		}, nil)
 
-		if got := t0.Validate(netip.MustParsePrefix("0.0.0.0/0"), 65000); got != rpki.Valid {
+		if got := t0Val.Validate(netip.MustParsePrefix("0.0.0.0/0"), 65000); got != rpki.Valid {
 			t.Errorf("/0 valid = %s, want Valid", got)
 		}
 
-		if got := t0.Validate(netip.MustParsePrefix("192.0.2.0/24"), 65000); got != rpki.Invalid {
+		if got := t0Val.Validate(netip.MustParsePrefix("192.0.2.0/24"), 65000); got != rpki.Invalid {
 			t.Errorf("/24 under /0 maxLength=0 = %s, want Invalid", got)
 		}
 	})
@@ -109,13 +111,13 @@ func linearValidate(vrps []rpki.VRP, prefix netip.Prefix, origin uint32) rpki.St
 	prefix = prefix.Masked()
 	covered := false
 	for _, raw := range vrps {
-		v, ok := raw.Normalize()
-		if !ok || !v.Covers(prefix) {
+		value, ok := raw.Normalize()
+		if !ok || !value.Covers(prefix) {
 			continue
 		}
 
 		covered = true
-		if origin != 0 && v.ASN == origin && prefix.Bits() <= int(v.MaxLength) {
+		if origin != 0 && value.ASN == origin && prefix.Bits() <= int(value.MaxLength) {
 			return rpki.Valid
 		}
 	}
@@ -148,13 +150,13 @@ func TestPropertyValidateMatchesLinearOracle(t *testing.T) {
 					ASN:       uint32(rng.IntN(5)), // includes AS0!
 				})
 			} else {
-				var b [16]byte
-				b[0], b[1], b[2], b[3] = 0x20, 0x01, 0x0d, 0xb8
-				b[4] = byte(rng.IntN(8))
+				var data [16]byte
+				data[0], data[1], data[2], data[3] = 0x20, 0x01, 0x0d, 0xb8
+				data[4] = byte(rng.IntN(8))
 				bits := 32 + rng.IntN(17)
 				ml := bits + rng.IntN(49-bits)
 				vrps = append(vrps, rpki.VRP{
-					Prefix:    netip.PrefixFrom(netip.AddrFrom16(b), bits).Masked(),
+					Prefix:    netip.PrefixFrom(netip.AddrFrom16(data), bits).Masked(),
 					MaxLength: uint8(ml),
 					ASN:       uint32(rng.IntN(5)),
 				})
@@ -169,24 +171,24 @@ func TestPropertyValidateMatchesLinearOracle(t *testing.T) {
 		tableShuffled := rpki.NewTable(shuffled, nil)
 
 		for range 50 {
-			var p netip.Prefix
+			var prefix netip.Prefix
 			if rng.IntN(2) == 0 {
 				var b [4]byte
 				binary.BigEndian.PutUint32(b[:], (uint32(198)<<24|uint32(51)<<16|uint32(100)<<8)+uint32(rng.IntN(256)))
-				p = netip.PrefixFrom(netip.AddrFrom4(b), 22+rng.IntN(11)).Masked()
+				prefix = netip.PrefixFrom(netip.AddrFrom4(b), 22+rng.IntN(11)).Masked()
 			} else {
 				var b [16]byte
 				b[0], b[1], b[2], b[3] = 0x20, 0x01, 0x0d, 0xb8
 				b[4] = byte(rng.IntN(8))
-				p = netip.PrefixFrom(netip.AddrFrom16(b), 32+rng.IntN(17)).Masked()
+				prefix = netip.PrefixFrom(netip.AddrFrom16(b), 32+rng.IntN(17)).Masked()
 			}
 
 			origin := uint32(rng.IntN(6))
-			want := linearValidate(vrps, p, origin)
-			got := table.Validate(p, origin)
-			gotShuffled := tableShuffled.Validate(p, origin)
+			want := linearValidate(vrps, prefix, origin)
+			got := table.Validate(prefix, origin)
+			gotShuffled := tableShuffled.Validate(prefix, origin)
 			if got != want || gotShuffled != want {
-				t.Fatalf("trial %d (%s, AS%d): got=%s shuffled=%s want=%s", trial, p, origin, got, gotShuffled, want)
+				t.Fatalf("trial %d (%s, AS%d): got=%s shuffled=%s want=%s", trial, prefix, origin, got, gotShuffled, want)
 			}
 		}
 	}

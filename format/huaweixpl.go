@@ -34,7 +34,7 @@ func huaweiXPLSpec() VendorSpec {
 	}
 }
 
-func formatHuaweiXPL(ctx context.Context, w io.Writer, res *Result, opts *Options) error {
+func formatHuaweiXPL(ctx context.Context, writer io.Writer, res *Result, opts *Options) error {
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -44,168 +44,168 @@ func formatHuaweiXPL(ctx context.Context, w io.Writer, res *Result, opts *Option
 		return ErrNilResult
 	}
 
-	o, err := normalizeOptions(opts)
+	options, err := normalizeOptions(opts)
 	if err != nil {
 		return err
 	}
 
-	ew := newWriteState(w)
+	writeBuf := newWriteState(writer)
 
-	switch o.Generation {
+	switch options.Generation {
 	case GenPrefixList:
-		writeHuaweiXPLPrefixList(ew, res, &o)
+		writeHuaweiXPLPrefixList(writeBuf, res, &options)
 
 	case GenASPath:
-		writeHuaweiXPLASPath(ew, res, &o)
+		writeHuaweiXPLASPath(writeBuf, res, &options)
 
 	case GenOASPath:
-		writeHuaweiXPLOASPath(ew, res, &o)
+		writeHuaweiXPLOASPath(writeBuf, res, &options)
 
 	case GenEACL, GenRouteFilterList, GenASSet, GenASList:
-		return fmt.Errorf("%w: Huawei XPL does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Huawei XPL does not support %q", ErrUnsupportedGeneration, options.Generation)
 
 	default:
-		return fmt.Errorf("%w: Huawei XPL does not support %q", ErrUnsupportedGeneration, o.Generation)
+		return fmt.Errorf("%w: Huawei XPL does not support %q", ErrUnsupportedGeneration, options.Generation)
 	}
 
-	return ew.flush()
+	return writeBuf.flush()
 }
 
-func writeHuaweiXPLPrefixList(ew *writeState, res *Result, o *Options) {
+func writeHuaweiXPLPrefixList(writer *writeState, res *Result, options *Options) {
 
 	afProto := "ip"
-	if o.IPv6 {
+	if options.IPv6 {
 		afProto = "ipv6"
 	}
 
-	if !o.NoDelete {
-		ew.printf("no xpl %s-prefix-list %s\n", afProto, o.Name)
+	if !options.NoDelete {
+		writer.printf("no xpl %s-prefix-list %s\n", afProto, options.Name)
 	}
 
-	ew.printf("xpl %s-prefix-list %s\n", afProto, o.Name)
+	writer.printf("xpl %s-prefix-list %s\n", afProto, options.Name)
 
-	tree := res.primaryTree(o.IPv6)
+	tree := res.primaryTree(options.IPv6)
 	if !isTreeEmpty(tree) {
 		needsComma := false
 		for e := range tree.Entries() {
-			writeHuaweiXPLPrefixEntry(ew, e, needsComma)
+			writeHuaweiXPLPrefixEntry(writer, e, needsComma)
 			needsComma = true
 		}
 	}
 
-	ew.writeString("\nend-list\n")
+	writer.writeString("\nend-list\n")
 }
 
-func writeHuaweiXPLPrefixEntry(ew *writeState, e radix.Entry, needsComma bool) {
+func writeHuaweiXPLPrefixEntry(writer *writeState, entry radix.Entry, needsComma bool) {
 
 	sep := " "
 	if needsComma {
 		sep = ",\n "
 	}
 
-	if !e.IsAggregate {
-		ew.printf("%s %s %d", sep, e.Prefix.Addr(), e.Prefix.Bits())
+	if !entry.IsAggregate {
+		writer.printf("%s %s %d", sep, entry.Prefix.Addr(), entry.Prefix.Bits())
 		return
 	}
 
-	if int(e.AggregateLow) > e.Prefix.Bits() {
-		ew.printf("%s %s %d ge %d le %d", sep, e.Prefix.Addr(), e.Prefix.Bits(), e.AggregateLow, e.AggregateHi)
+	if int(entry.AggregateLow) > entry.Prefix.Bits() {
+		writer.printf("%s %s %d ge %d le %d", sep, entry.Prefix.Addr(), entry.Prefix.Bits(), entry.AggregateLow, entry.AggregateHi)
 		return
 	}
 
-	ew.printf("%s %s %d le %d", sep, e.Prefix.Addr(), e.Prefix.Bits(), e.AggregateHi)
+	writer.printf("%s %s %d le %d", sep, entry.Prefix.Addr(), entry.Prefix.Bits(), entry.AggregateHi)
 }
 
-func writeHuaweiXPLASPath(ew *writeState, res *Result, o *Options) {
+func writeHuaweiXPLASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("xpl as-path-list %s", o.Name)
-	width := effectiveASWidth(o, huaweiXPLDefaultASPathWidth)
+	writer.printf("xpl as-path-list %s", options.Name)
+	width := effectiveASWidth(options, huaweiXPLDefaultASPathWidth)
 	// bgpq4 1.17 starts with comma set (bgpq4_print_huawei_xpl_aspath), which
 	// leaves a stray comma after the list name when the peer ASN isn't in the
 	// set. Only bgpq4 mode keeps it.
-	comma := o.Bgpq4Format
+	comma := options.Bgpq4Format
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("\n  regular ^%d(_%d)*$", o.ASNumber, o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("\n  regular ^%d(_%d)*$", options.ASNumber, options.ASNumber)
 		comma = true
 	}
 
 	// With -f 0 there is no peer, so a line matches any path whose origin is
 	// in the set, as Huawei VRP's -f 0 does.
-	linePrefix := fmt.Sprintf("\n  regular ^%d(_[0-9]+)*_(", o.ASNumber)
-	if o.ASNumber == 0 {
+	linePrefix := fmt.Sprintf("\n  regular ^%d(_[0-9]+)*_(", options.ASNumber)
+	if options.ASNumber == 0 {
 		linePrefix = "\n  regular ^.*_("
 	}
 
-	nc := 0
-	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if first == options.ASNumber {
 			continue
 		}
 
-		if nc == 0 {
+		if lineCount == 0 {
 			if comma {
-				ew.writeByte(',')
+				writer.writeByte(',')
 			}
 
-			ew.printf("%s%d", linePrefix, a)
+			writer.printf("%s%d", linePrefix, first)
 			comma = true
 		} else {
-			ew.printf("|%d", a)
+			writer.printf("|%d", first)
 		}
 
-		nc++
-		if width > 0 && nc == width {
-			ew.writeString(")$")
-			nc = 0
+		lineCount++
+		if width > 0 && lineCount == width {
+			writer.writeString(")$")
+			lineCount = 0
 		}
 	}
 
-	if nc > 0 {
-		ew.writeString(")$")
+	if lineCount > 0 {
+		writer.writeString(")$")
 	}
 
-	ew.writeString("\nend-list\n")
+	writer.writeString("\nend-list\n")
 }
 
-func writeHuaweiXPLOASPath(ew *writeState, res *Result, o *Options) {
+func writeHuaweiXPLOASPath(writer *writeState, res *Result, options *Options) {
 
-	ew.printf("xpl as-path-list %s", o.Name)
-	width := effectiveASWidth(o, huaweiXPLDefaultOASPathWidth)
+	writer.printf("xpl as-path-list %s", options.Name)
+	width := effectiveASWidth(options, huaweiXPLDefaultOASPathWidth)
 	comma := false
 
-	if o.ASNumber != 0 && res.ASNs.Contains(o.ASNumber) {
-		ew.printf("\n  regular ^(_%d)*$", o.ASNumber)
+	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
+		writer.printf("\n  regular ^(_%d)*$", options.ASNumber)
 		comma = true
 	}
 
-	nc := 0
-	for a := range res.ASNs.All() {
-		if a == o.ASNumber {
+	lineCount := 0
+	for first := range res.ASNs.All() {
+		if first == options.ASNumber {
 			continue
 		}
 
-		if nc == 0 {
+		if lineCount == 0 {
 			if comma {
-				ew.writeByte(',')
+				writer.writeByte(',')
 			}
 
-			ew.printf("\n  regular ^(_[0-9]+)*_(%d", a)
+			writer.printf("\n  regular ^(_[0-9]+)*_(%d", first)
 			comma = true
 		} else {
-			ew.printf("|%d", a)
+			writer.printf("|%d", first)
 		}
 
-		nc++
-		if width > 0 && nc == width {
-			ew.writeString(")$")
-			nc = 0
+		lineCount++
+		if width > 0 && lineCount == width {
+			writer.writeString(")$")
+			lineCount = 0
 		}
 	}
 
-	if nc > 0 {
-		ew.writeString(")$")
+	if lineCount > 0 {
+		writer.writeString(")$")
 	}
 
-	ew.writeString("\nend-list\n")
+	writer.writeString("\nend-list\n")
 }

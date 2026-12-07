@@ -84,12 +84,12 @@ func UnescapeMatch(raw string) (string, error) {
 		return raw, nil
 	}
 
-	var b strings.Builder
-	b.Grow(len(raw))
+	var second strings.Builder
+	second.Grow(len(raw))
 
 	for i := 0; i < len(raw); i++ {
 		if raw[i] != '\\' {
-			b.WriteByte(raw[i])
+			second.WriteByte(raw[i])
 			continue
 		}
 
@@ -100,51 +100,51 @@ func UnescapeMatch(raw string) (string, error) {
 		i++
 		switch raw[i] {
 		case 'n':
-			b.WriteByte('\n')
+			second.WriteByte('\n')
 
 		case 'r':
-			b.WriteByte('\r')
+			second.WriteByte('\r')
 
 		case 't':
-			b.WriteByte('\t')
+			second.WriteByte('\t')
 
 		case '\\':
-			b.WriteByte('\\')
+			second.WriteByte('\\')
 
 		default:
 			return "", fmt.Errorf("%w: unsupported escape \\%c in %q", ErrInvalidMatchEscape, raw[i], raw)
 		}
 	}
 
-	return b.String(), nil
+	return second.String(), nil
 }
 
 // normalizeOptions fills in defaults and checks Name and Match, which every
 // renderer writes into config verbatim.
 func normalizeOptions(opts *Options) (Options, error) {
 
-	var o Options
+	var options Options
 	if opts != nil {
-		o = *opts
+		options = *opts
 	}
 
-	if o.Generation == "" {
-		o.Generation = GenPrefixList
+	if options.Generation == "" {
+		options.Generation = GenPrefixList
 	}
 
-	if o.Name == "" {
-		o.Name = DefaultName
+	if options.Name == "" {
+		options.Name = DefaultName
 	}
 
-	if err := ValidateName(o.Name); err != nil {
+	if err := ValidateName(options.Name); err != nil {
 		return Options{}, err
 	}
 
-	if err := ValidateMatch(o.Match, o.AllowMatchDelimiters); err != nil {
+	if err := ValidateMatch(options.Match, options.AllowMatchDelimiters); err != nil {
 		return Options{}, err
 	}
 
-	return o, nil
+	return options, nil
 }
 
 func effectiveASWidth(opts *Options, defaultWidth int) int {

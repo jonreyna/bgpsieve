@@ -159,7 +159,7 @@ func TestPoolConcurrentChurnAndTTLEviction(t *testing.T) {
 	srv.SetFixture("", "!gas1", "192.0.2.0/24")
 
 	var (
-		mu       sync.Mutex
+		lock     sync.Mutex
 		ttlCount int
 	)
 
@@ -170,23 +170,25 @@ func TestPoolConcurrentChurnAndTTLEviction(t *testing.T) {
 		MaxIdleTime:     30 * time.Millisecond,
 		DisableIdentify: true,
 		OnEvict: func(_, reason string) {
+
 			if reason == "ttl" {
-				mu.Lock()
+				lock.Lock()
 				ttlCount++
-				mu.Unlock()
+				lock.Unlock()
 			}
 		},
 	})
 
 	defer func() { _ = pool.Close() }()
 
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	errCh := make(chan error, 40)
 
-	for g := range 20 {
-		wg.Add(1)
+	for gen := range 20 {
+		group.Add(1)
 		go func(id int) {
-			defer wg.Done()
+
+			defer group.Done()
 			for step := range 4 {
 				src := fmt.Sprintf("S%d", (id+step)%8)
 				_, qErr := pool.QueryBatch(context.Background(), &BatchRequest{
@@ -200,10 +202,10 @@ func TestPoolConcurrentChurnAndTTLEviction(t *testing.T) {
 					return
 				}
 			}
-		}(g)
+		}(gen)
 	}
 
-	wg.Wait()
+	group.Wait()
 	close(errCh)
 
 	for qErr := range errCh {
@@ -229,9 +231,9 @@ func TestPoolConcurrentChurnAndTTLEviction(t *testing.T) {
 		t.Fatalf("post-TTL query: %v", err)
 	}
 
-	mu.Lock()
+	lock.Lock()
 	gotTTL := ttlCount
-	mu.Unlock()
+	lock.Unlock()
 	if gotTTL == 0 {
 		t.Fatal("expected at least one ttl eviction")
 	}
@@ -267,6 +269,7 @@ func TestPoolWaitCancelAndBrokenDiscard(t *testing.T) {
 	// Occupy the single pool slot in a goroutine.
 	done := make(chan error, 1)
 	go func() {
+
 		_, qErr := pool.QueryBatch(context.Background(), &BatchRequest{
 			Addr:     srv.Addr(),
 			Commands: []string{"!gas1"},
@@ -373,7 +376,7 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 	srv.SetFaults(irrdtest.FaultConfig{PipelineDelay: 40 * time.Millisecond})
 
 	var (
-		mu      sync.Mutex
+		lock    sync.Mutex
 		reasons = make(map[string]int)
 	)
 
@@ -382,17 +385,18 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 		MaxTotalConns:   2,
 		MaxConnLifetime: 500 * time.Millisecond,
 		OnEvict: func(_, reason string) {
-			mu.Lock()
+			lock.Lock()
 			reasons[reason]++
-			mu.Unlock()
+			lock.Unlock()
 		},
 	})
 
 	defer func() { _ = pMaxIdle.Close() }()
 
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 	for range 2 {
-		wg.Go(func() {
+		group.Go(func() {
+
 			_, _ = pMaxIdle.QueryBatch(context.Background(), &BatchRequest{
 				Backend:  "test",
 				Addr:     srv.Addr(),
@@ -401,11 +405,11 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 		})
 	}
 
-	wg.Wait()
+	group.Wait()
 
-	mu.Lock()
+	lock.Lock()
 	maxIdleEvicts := reasons["max_idle"]
-	mu.Unlock()
+	lock.Unlock()
 	if maxIdleEvicts == 0 {
 		t.Fatal("expected max_idle eviction when 2 concurrent queries return to MaxIdlePerKey=1 bucket")
 	}
@@ -416,9 +420,9 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 		MaxTotalConns:   2,
 		MaxConnLifetime: 20 * time.Millisecond,
 		OnEvict: func(_, reason string) {
-			mu.Lock()
+			lock.Lock()
 			reasons[reason]++
-			mu.Unlock()
+			lock.Unlock()
 		},
 	})
 
@@ -431,9 +435,9 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 		t.Fatalf("lifetime query: %v", err)
 	}
 
-	mu.Lock()
+	lock.Lock()
 	ttlEvicts := reasons["ttl"]
-	mu.Unlock()
+	lock.Unlock()
 	if ttlEvicts == 0 {
 		t.Fatal("expected ttl eviction on release when MaxConnLifetime elapsed during query")
 	}
@@ -442,6 +446,7 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 	pCloseRace := NewPool(&PoolConfig{MaxIdlePerKey: 1, MaxTotalConns: 1})
 	done := make(chan error, 1)
 	go func() {
+
 		_, qErr := pCloseRace.QueryBatch(context.Background(), &BatchRequest{
 			Addr:     srv.Addr(),
 			Commands: []string{"!gas1"},

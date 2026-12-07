@@ -11,9 +11,9 @@ type Security struct {
 
 // LogValue implements [slog.LogValuer] so accidental logging of [Security]
 // never emits [Security.AdminToken] in cleartext.
-func (s Security) LogValue() slog.Value {
+func (security Security) LogValue() slog.Value {
 
-	if s.AdminToken == "" {
+	if security.AdminToken == "" {
 		return slog.GroupValue(slog.String("admin_token", ""))
 	}
 

@@ -47,7 +47,9 @@ func ExpanderMiddlewareCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsi
 	var sfGroup singleflight.Group
 
 	return func(next bgpsieve.Expander) bgpsieve.Expander {
+
 		return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+
 			if req == nil {
 				return next.Expand(ctx, req)
 			}
@@ -101,6 +103,7 @@ func expandWithCache(
 	}
 
 	res, shared, err := runDetachedSingleflight(ctx, sfGroup, key, cfg.UpstreamTimeout, func(detachedCtx context.Context) (*singleflightOutcome, error) {
+
 		hit, stale := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn)
 		if hit != nil {
 			return hit, nil
@@ -245,20 +248,20 @@ func runDetachedSingleflight(
 	group *singleflight.Group,
 	key string,
 	timeout time.Duration,
-	fn func(detachedCtx context.Context) (*singleflightOutcome, error),
+	handler func(detachedCtx context.Context) (*singleflightOutcome, error),
 ) (*singleflightOutcome, bool, error) {
 
-	ch := group.DoChan(key, func() (any, error) {
+	char := group.DoChan(key, func() (any, error) {
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
-		return fn(detachedCtx)
+		return handler(detachedCtx)
 	})
 
 	select {
 	case <-ctx.Done():
 		return nil, false, ctx.Err()
 
-	case res := <-ch:
+	case res := <-char:
 		if res.Err != nil {
 			return nil, res.Shared, res.Err
 		}
@@ -292,44 +295,47 @@ func buildCachedExpansion(req *bgpsieve.ExpandRequest, raw *bgpsieve.RawResult, 
 
 func computeRawRevision(raw *bgpsieve.RawResult) string {
 
-	h := sha256.New()
+	handler := sha256.New()
 	if raw != nil {
-		writeTreeRevision(h, "4", raw.V4)
-		writeTreeRevision(h, "6", raw.V6)
-		writeASNRevision(h, raw.ASNs)
-		writeOriginRevision(h, raw.Origins)
+		writeTreeRevision(handler, "4", raw.V4)
+		writeTreeRevision(handler, "6", raw.V6)
+		writeASNRevision(handler, raw.ASNs)
+		writeOriginRevision(handler, raw.Origins)
 	}
 
-	return hex.EncodeToString(h.Sum(nil)[:12])
+	return hex.EncodeToString(handler.Sum(nil)[:12])
 }
 
-func writeTreeRevision(w io.Writer, tag string, tree *radix.Tree) {
+func writeTreeRevision(writer io.Writer, tag string, tree *radix.Tree) {
+
 	if tree == nil {
 		return
 	}
 
 	for e := range tree.Entries() {
-		_, _ = fmt.Fprintf(w, "%s:%s\n", tag, e.Prefix)
+		_, _ = fmt.Fprintf(writer, "%s:%s\n", tag, e.Prefix)
 	}
 }
 
-func writeASNRevision(w io.Writer, set *asn.Set) {
+func writeASNRevision(writer io.Writer, set *asn.Set) {
+
 	if set == nil {
 		return
 	}
 
 	for a := range set.All() {
-		_, _ = fmt.Fprintf(w, "a:%d\n", a)
+		_, _ = fmt.Fprintf(writer, "a:%d\n", a)
 	}
 }
 
-func writeOriginRevision(w io.Writer, origins *expand.OriginIndex) {
+func writeOriginRevision(writer io.Writer, origins *expand.OriginIndex) {
+
 	if origins == nil {
 		return
 	}
 
 	for p, info := range origins.All() {
-		_, _ = fmt.Fprintf(w, "o:%s:%t:%v\n", p, info.Unknown, info.ASNs)
+		_, _ = fmt.Fprintf(writer, "o:%s:%t:%v\n", p, info.Unknown, info.ASNs)
 	}
 }
 

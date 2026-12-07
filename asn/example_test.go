@@ -20,15 +20,16 @@ func ExampleParse() {
 
 func ExampleSet() {
 
-	s := asn.NewSet()
-	s.Add(201499)
-	s.Add(20597)
-	s.Add(112)
-	s.Add(20597) // duplicate ignored
+	set := asn.NewSet()
+	set.Add(201499)
+	set.Add(20597)
+	set.Add(112)
+	set.Add(20597) // duplicate ignored
 
-	for a := range s.All() {
+	for a := range set.All() {
 		fmt.Println(a)
 	}
+
 	// Output:
 	// 112
 	// 20597

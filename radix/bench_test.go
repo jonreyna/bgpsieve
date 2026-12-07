@@ -10,7 +10,7 @@ import (
 func syntheticIPv4Prefixes(n int) []netip.Prefix {
 
 	out := make([]netip.Prefix, n)
-	var b [4]byte
+	var data [4]byte
 	for i := range n {
 		// Deterministically generate realistic /16../24 prefixes across unicast space
 		// with frequent adjacent sibling pairs to exercise aggregation heavily.
@@ -27,8 +27,8 @@ func syntheticIPv4Prefixes(n int) []netip.Prefix {
 		// Spread across 1.0.0.0 .. 223.255.255.0
 		space := (idx / 4) * 4
 		v := ((1 + ((space >> 16) % 220)) << 24) | ((space & 0xFFFF) << 8) | ((idx % 4) << 8)
-		binary.BigEndian.PutUint32(b[:], v)
-		out[i] = netip.PrefixFrom(netip.AddrFrom4(b), prefixLen).Masked()
+		binary.BigEndian.PutUint32(data[:], v)
+		out[i] = netip.PrefixFrom(netip.AddrFrom4(data), prefixLen).Masked()
 	}
 
 	return out
@@ -51,6 +51,7 @@ func syntheticIPv6Prefixes(n int) []netip.Prefix {
 func BenchmarkParsePrefix(b *testing.B) {
 
 	b.Run("IPv4_CIDR", func(b *testing.B) {
+
 		b.ReportAllocs()
 		for b.Loop() {
 			_, _ = ParsePrefix("192.0.2.0/24", ParseOptions{})
@@ -58,6 +59,7 @@ func BenchmarkParsePrefix(b *testing.B) {
 	})
 
 	b.Run("IPv6_CIDR", func(b *testing.B) {
+
 		b.ReportAllocs()
 		for b.Loop() {
 			_, _ = ParsePrefix("2001:db8:abcd::/48", ParseOptions{})
@@ -65,6 +67,7 @@ func BenchmarkParsePrefix(b *testing.B) {
 	})
 
 	b.Run("IPv4_LeadingZero", func(b *testing.B) {
+
 		b.ReportAllocs()
 		for b.Loop() {
 			_, _ = ParsePrefix("02.51.252.0/22", ParseOptions{})
@@ -72,6 +75,7 @@ func BenchmarkParsePrefix(b *testing.B) {
 	})
 
 	b.Run("RPSL_Range", func(b *testing.B) {
+
 		b.ReportAllocs()
 		for b.Loop() {
 			_, _ = ExpandRange("10.0.0.0/22^23-24", ParseOptions{}, 0, 100)
@@ -81,24 +85,26 @@ func BenchmarkParsePrefix(b *testing.B) {
 
 func BenchmarkRadixInsert(b *testing.B) {
 
-	for _, n := range []int{100, 10_000, 250_000} {
-		v4 := syntheticIPv4Prefixes(n)
-		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
+	for _, count := range []int{100, 10_000, 250_000} {
+		ipv4 := syntheticIPv4Prefixes(count)
+		b.Run(fmt.Sprintf("IPv4_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
 				tr := IPv4Tree()
-				for _, p := range v4 {
+				for _, p := range ipv4 {
 					tr.Insert(p)
 				}
 			}
 		})
 
-		v6 := syntheticIPv6Prefixes(n)
-		b.Run(fmt.Sprintf("IPv6_%d", n), func(b *testing.B) {
+		ipv6 := syntheticIPv6Prefixes(count)
+		b.Run(fmt.Sprintf("IPv6_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
 				tr := IPv6Tree()
-				for _, p := range v6 {
+				for _, p := range ipv6 {
 					tr.Insert(p)
 				}
 			}
@@ -108,16 +114,17 @@ func BenchmarkRadixInsert(b *testing.B) {
 
 func BenchmarkRadixClone(b *testing.B) {
 
-	for _, n := range []int{1_000, 50_000, 250_000} {
-		tr := IPv4Tree()
-		for _, p := range syntheticIPv4Prefixes(n) {
-			tr.Insert(p)
+	for _, count := range []int{1_000, 50_000, 250_000} {
+		tree := IPv4Tree()
+		for _, p := range syntheticIPv4Prefixes(count) {
+			tree.Insert(p)
 		}
 
-		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
+		b.Run(fmt.Sprintf("IPv4_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
-				cp := tr.Clone()
+				cp := tree.Clone()
 				if cp == nil {
 					b.Fatal("nil clone")
 				}
@@ -128,13 +135,14 @@ func BenchmarkRadixClone(b *testing.B) {
 
 func BenchmarkRadixAggregate(b *testing.B) {
 
-	for _, n := range []int{1_000, 50_000, 250_000} {
+	for _, count := range []int{1_000, 50_000, 250_000} {
 		base := IPv4Tree()
-		for _, p := range syntheticIPv4Prefixes(n) {
+		for _, p := range syntheticIPv4Prefixes(count) {
 			base.Insert(p)
 		}
 
-		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
+		b.Run(fmt.Sprintf("IPv4_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
 				b.StopTimer()
@@ -148,14 +156,15 @@ func BenchmarkRadixAggregate(b *testing.B) {
 
 func BenchmarkRadixHyperAggregate(b *testing.B) {
 
-	for _, n := range []int{1_000, 50_000, 250_000} {
+	for _, count := range []int{1_000, 50_000, 250_000} {
 		base := IPv4Tree()
-		for _, p := range syntheticIPv4Prefixes(n) {
+		for _, p := range syntheticIPv4Prefixes(count) {
 			base.Insert(p)
 		}
 
 		base.Aggregate()
-		b.Run(fmt.Sprintf("IPv4_%d", n), func(b *testing.B) {
+		b.Run(fmt.Sprintf("IPv4_%d", count), func(b *testing.B) {
+
 			b.ReportAllocs()
 			for b.Loop() {
 				b.StopTimer()

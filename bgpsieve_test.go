@@ -100,6 +100,7 @@ func TestRequestValidateMatrix(t *testing.T) {
 
 	for _, tc := range validCases {
 		t.Run("valid_"+tc.name, func(t *testing.T) {
+
 			t.Parallel()
 			if err := tc.req.Validate(nil); err != nil {
 				t.Fatalf("unexpected Validate error: %v", err)
@@ -342,13 +343,14 @@ func TestRequestValidateMatrix(t *testing.T) {
 		t.Fatalf("expected valid Juniper Policy/Term name pol/t1, got %v", err)
 	}
 
-	for _, tc := range invalidCases {
-		t.Run("invalid_"+tc.name, func(t *testing.T) {
+	for _, test := range invalidCases {
+		t.Run("invalid_"+test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			err := tc.req.Validate(nil)
+			err := test.req.Validate(nil)
 			if err == nil {
-				t.Fatalf("expected validation error on %s, got nil", tc.wantField)
+				t.Fatalf("expected validation error on %s, got nil", test.wantField)
 			}
 
 			var valErr *bgpsieve.ErrorValidation
@@ -356,12 +358,12 @@ func TestRequestValidateMatrix(t *testing.T) {
 				t.Fatalf("err type = %T, want *ErrorValidation", err)
 			}
 
-			if valErr.Field != tc.wantField {
-				t.Errorf("Field = %q, want %q (err: %v)", valErr.Field, tc.wantField, err)
+			if valErr.Field != test.wantField {
+				t.Errorf("Field = %q, want %q (err: %v)", valErr.Field, test.wantField, err)
 			}
 
-			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-				t.Errorf("err = %v, want Is(%v)", err, tc.wantErr)
+			if test.wantErr != nil && !errors.Is(err, test.wantErr) {
+				t.Errorf("err = %v, want Is(%v)", err, test.wantErr)
 			}
 
 			if valErr.Error() == "" {
@@ -381,15 +383,15 @@ func TestTransformerImmutabilityAndLimits(t *testing.T) {
 
 	t.Parallel()
 
-	v4 := radix.NewTree(false)
-	v4.Insert(netip.MustParsePrefix("10.0.0.0/24"))     // RFC 1918 bogon
-	v4.Insert(netip.MustParsePrefix("198.51.100.0/24")) // RFC 5737 doc bogon
-	v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
-	v4.Insert(netip.MustParsePrefix("81.9.1.0/24"))
-	v4.Insert(netip.MustParsePrefix("81.9.0.0/22"))
+	ipv4 := radix.NewTree(false)
+	ipv4.Insert(netip.MustParsePrefix("10.0.0.0/24"))     // RFC 1918 bogon
+	ipv4.Insert(netip.MustParsePrefix("198.51.100.0/24")) // RFC 5737 doc bogon
+	ipv4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
+	ipv4.Insert(netip.MustParsePrefix("81.9.1.0/24"))
+	ipv4.Insert(netip.MustParsePrefix("81.9.0.0/22"))
 
 	raw := &bgpsieve.RawResult{
-		V4:          v4,
+		V4:          ipv4,
 		ASNs:        asn.NewSet(),
 		IRRdQueries: 3,
 	}
@@ -592,6 +594,7 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 		bgpsieve.ExpanderMiddlewareLog(nil),
 		bgpsieve.ExpanderMiddlewareLog(logger),
 		func(next bgpsieve.Expander) bgpsieve.Expander {
+
 			return bgpsieve.ExpanderFunc(func(ctx context.Context, req *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
 				order = append(order, "expand")
 				return next.Expand(ctx, req)
@@ -601,6 +604,7 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 
 	xform := bgpsieve.TransformerChain(
 		func(next bgpsieve.Transformer) bgpsieve.Transformer {
+
 			return bgpsieve.TransformerFunc(func(ctx context.Context, raw *bgpsieve.RawResult, opts *bgpsieve.TransformOptions) (*bgpsieve.Result, error) {
 				order = append(order, "transform")
 				return next.Transform(ctx, raw, opts)
@@ -610,6 +614,7 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 
 	rend := bgpsieve.RendererChain(
 		func(next bgpsieve.Renderer) bgpsieve.Renderer {
+
 			return bgpsieve.RendererFunc(func(ctx context.Context, w io.Writer, res *bgpsieve.Result, vendor bgpsieve.Vendor, opts *format.Options) error {
 				order = append(order, "render")
 				return next.Render(ctx, w, res, vendor, opts)
@@ -676,7 +681,7 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 
 	// A 32-bit peer ASN maps to AS23456 only in bgpq3 mode without ASN32, and
 	// never for OpenBGPD.
-	for _, tc := range []struct {
+	for _, test := range []struct {
 		name string
 		req  bgpsieve.Request
 		want asn.ASN
@@ -687,15 +692,15 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 		{"bgpq3_cisco_asn32", bgpsieve.Request{Compat: bgpsieve.CompatBgpq3, Vendor: bgpsieve.VendorCisco, ASN32: true}, 196618},
 		{"bgpq3_openbgpd", bgpsieve.Request{Compat: bgpsieve.CompatBgpq3, Vendor: bgpsieve.VendorOpenBGPD}, 196618},
 	} {
-		req := tc.req
+		req := test.req
 		req.Generation = bgpsieve.GenASPath
 		req.ASNumber = 196618
-		if got := req.FormatOptions().ASNumber; got != tc.want {
-			t.Errorf("%s: FormatOptions ASNumber = %d, want %d", tc.name, got, tc.want)
+		if got := req.FormatOptions().ASNumber; got != test.want {
+			t.Errorf("%s: FormatOptions ASNumber = %d, want %d", test.name, got, test.want)
 		}
 
-		if got, want := req.ExpandRequest().ASN32, tc.want != asn.TransitionASN; got != want {
-			t.Errorf("%s: ExpandRequest ASN32 = %v, want %v", tc.name, got, want)
+		if got, want := req.ExpandRequest().ASN32, test.want != asn.TransitionASN; got != want {
+			t.Errorf("%s: ExpandRequest ASN32 = %v, want %v", test.name, got, want)
 		}
 	}
 }

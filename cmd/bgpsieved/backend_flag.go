@@ -12,31 +12,31 @@ type backendFlag struct {
 	values map[string]string
 }
 
-func (b *backendFlag) String() string {
+func (backends *backendFlag) String() string {
 
-	if len(b.values) == 0 {
+	if len(backends.values) == 0 {
 		return ""
 	}
 
-	parts := make([]string, 0, len(b.values))
-	for k, v := range b.values {
+	parts := make([]string, 0, len(backends.values))
+	for k, v := range backends.values {
 		parts = append(parts, k+"="+v)
 	}
 
 	return strings.Join(parts, ",")
 }
 
-func (b *backendFlag) Set(raw string) error {
+func (backends *backendFlag) Set(raw string) error {
 
 	parsed, err := config.ParseBackendsSpec(raw)
 	if err != nil {
 		return fmt.Errorf("backend flag: %w", err)
 	}
 
-	if b.values == nil {
-		b.values = make(map[string]string, len(parsed))
+	if backends.values == nil {
+		backends.values = make(map[string]string, len(parsed))
 	}
 
-	maps.Copy(b.values, parsed)
+	maps.Copy(backends.values, parsed)
 	return nil
 }

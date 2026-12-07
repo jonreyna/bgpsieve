@@ -55,6 +55,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 	}`, nowUnix)
 
 	t.Run("vrps_file_prunes_invalid_in_native_and_bgpq4_modes_with_debug_stats", func(t *testing.T) {
+
 		t.Parallel()
 
 		vrpPath := writeTempRPKIFile(t, "vrps.json", freshVRPJSON)
@@ -86,6 +87,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("vrps_url_and_slurm_override", func(t *testing.T) {
+
 		t.Parallel()
 
 		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -125,6 +127,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("stale_vrps_returns_exit_6_native_and_1_compat", func(t *testing.T) {
+
 		t.Parallel()
 
 		staleUnix := time.Now().UTC().Add(-48 * time.Hour).Unix()
@@ -154,6 +157,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("unknown_origin_policies_cli", func(t *testing.T) {
+
 		t.Parallel()
 
 		vrpPath := writeTempRPKIFile(t, "vrps.json", freshVRPJSON)
@@ -185,6 +189,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("rpki_irr_source_and_irrd_rpki_aware_crosscheck", func(t *testing.T) {
+
 		t.Parallel()
 
 		// Plain IRR server that also exposes source RPKI pseudo-objects with max-length.
@@ -248,6 +253,7 @@ func TestCLIRPKIPruning(t *testing.T) {
 	})
 
 	t.Run("flag_validation_errors", func(t *testing.T) {
+
 		t.Parallel()
 
 		cases := []struct {
@@ -271,13 +277,14 @@ func TestCLIRPKIPruning(t *testing.T) {
 			{name: "invalid_unknown_origin", args: []string{"bgpsieve", "--unknown-origin", "maybe", "AS100"}},
 		}
 
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+
 				t.Parallel()
 
 				var out, errBuf bytes.Buffer
-				if code := runWithExitCode(context.Background(), tc.args, emptyEnv, &out, &errBuf); code != exitCodeError {
-					t.Fatalf("args=%v: code=%d stderr=%q, want %d", tc.args, code, errBuf.String(), exitCodeError)
+				if code := runWithExitCode(context.Background(), test.args, emptyEnv, &out, &errBuf); code != exitCodeError {
+					t.Fatalf("args=%v: code=%d stderr=%q, want %d", test.args, code, errBuf.String(), exitCodeError)
 				}
 			})
 		}
@@ -390,37 +397,37 @@ func TestCLIRPKIVRPURLLoading(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			httpSrv := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 
-				if !tc.lastModified.IsZero() {
-					w.Header().Set("Last-Modified", tc.lastModified.Format(http.TimeFormat))
+				if !test.lastModified.IsZero() {
+					writer.Header().Set("Last-Modified", test.lastModified.Format(http.TimeFormat))
 				}
 
-				if tc.status != 0 {
-					w.WriteHeader(tc.status)
+				if test.status != 0 {
+					writer.WriteHeader(test.status)
 				}
 
-				_, _ = w.Write([]byte(tc.body))
+				_, _ = writer.Write([]byte(test.body))
 			}))
 			t.Cleanup(httpSrv.Close)
-			if tc.closed {
+			if test.closed {
 				httpSrv.Close()
 			}
 
-			args := append([]string{"bgpsieve", "-h", srv.Addr(), "--rpki-vrps", httpSrv.URL, "--rpki-drop-invalid"}, tc.extraArgs...)
+			args := append([]string{"bgpsieve", "-h", srv.Addr(), "--rpki-vrps", httpSrv.URL, "--rpki-drop-invalid"}, test.extraArgs...)
 			var out, errBuf bytes.Buffer
 			code := runWithExitCode(context.Background(), append(args, "AS-CUST"), emptyEnv, &out, &errBuf)
-			if code != tc.wantCode {
-				t.Fatalf("code = %d, want %d; stderr=%q", code, tc.wantCode, errBuf.String())
+			if code != test.wantCode {
+				t.Fatalf("code = %d, want %d; stderr=%q", code, test.wantCode, errBuf.String())
 			}
 
-			if !strings.Contains(errBuf.String(), tc.wantStderr) {
-				t.Errorf("stderr = %q, want it to contain %q", errBuf.String(), tc.wantStderr)
+			if !strings.Contains(errBuf.String(), test.wantStderr) {
+				t.Errorf("stderr = %q, want it to contain %q", errBuf.String(), test.wantStderr)
 			}
 		})
 	}

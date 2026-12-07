@@ -25,6 +25,7 @@ func ExampleTree_Aggregate() {
 			fmt.Printf("%s exact\n", e.Prefix)
 		}
 	}
+
 	// Output:
 	// 10.0.0.0/22 exact
 	// 10.0.0.0/23 ge 24 le 24
@@ -40,6 +41,7 @@ func ExampleExpandRange() {
 	for _, p := range prefixes {
 		fmt.Println(p)
 	}
+
 	// Output:
 	// 198.51.100.0/25
 	// 198.51.100.0/26

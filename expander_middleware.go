@@ -16,11 +16,13 @@ type ExpanderMiddleware func(Expander) Expander
 func ExpanderMiddlewareLog(logger *slog.Logger) ExpanderMiddleware {
 
 	return func(next Expander) Expander {
+
 		if logger == nil {
 			return next
 		}
 
 		return ExpanderFunc(func(ctx context.Context, req *ExpandRequest) (*RawResult, error) {
+
 			start := time.Now()
 			raw, err := next.Expand(ctx, req)
 			elapsedMs := time.Since(start).Milliseconds()

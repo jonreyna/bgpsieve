@@ -31,16 +31,16 @@ func BenchmarkIRRdPipelineVsSequential(b *testing.B) {
 
 	b.Run("Pipelined_Window64", func(b *testing.B) {
 
-		c, dialErr := Dial(context.Background(), srv.Addr(), WithPipelineWindow(64))
+		char, dialErr := Dial(context.Background(), srv.Addr(), WithPipelineWindow(64))
 		if dialErr != nil {
 			b.Fatal(dialErr)
 		}
 
-		defer func() { _ = c.Close() }()
+		defer func() { _ = char.Close() }()
 
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, qErr := c.QueryBatch(context.Background(), &BatchRequest{Commands: commands}); qErr != nil {
+			if _, qErr := char.QueryBatch(context.Background(), &BatchRequest{Commands: commands}); qErr != nil {
 				b.Fatal(qErr)
 			}
 		}
@@ -48,16 +48,16 @@ func BenchmarkIRRdPipelineVsSequential(b *testing.B) {
 
 	b.Run("Sequential_Window1", func(b *testing.B) {
 
-		c, dialErr := Dial(context.Background(), srv.Addr(), WithSequential(true))
+		chVal, dialErr := Dial(context.Background(), srv.Addr(), WithSequential(true))
 		if dialErr != nil {
 			b.Fatal(dialErr)
 		}
 
-		defer func() { _ = c.Close() }()
+		defer func() { _ = chVal.Close() }()
 
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, qErr := c.QueryBatch(context.Background(), &BatchRequest{Commands: commands}); qErr != nil {
+			if _, qErr := chVal.QueryBatch(context.Background(), &BatchRequest{Commands: commands}); qErr != nil {
 				b.Fatal(qErr)
 			}
 		}

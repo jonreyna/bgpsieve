@@ -11,7 +11,7 @@ import (
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
-func buildTestPrefixResult(v4, v6 []string, aggregate bool) *format.Result {
+func buildTestPrefixResult(ipv4, ipv6 []string, aggregate bool) *format.Result {
 
 	res := &format.Result{
 		V4:   radix.IPv4Tree(),
@@ -19,11 +19,11 @@ func buildTestPrefixResult(v4, v6 []string, aggregate bool) *format.Result {
 		ASNs: asn.NewSet(),
 	}
 
-	for _, s := range v4 {
+	for _, s := range ipv4 {
 		res.V4.Insert(netip.MustParsePrefix(s))
 	}
 
-	for _, s := range v6 {
+	for _, s := range ipv6 {
 		res.V6.Insert(netip.MustParsePrefix(s))
 	}
 
@@ -222,22 +222,23 @@ func TestBgpq4Renderers(t *testing.T) {
 		},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+
 			t.Parallel()
 
-			spec, ok := reg.Lookup(tc.vendor)
+			spec, ok := reg.Lookup(test.vendor)
 			if !ok {
-				t.Fatalf("vendor %q not registered", tc.vendor)
+				t.Fatalf("vendor %q not registered", test.vendor)
 			}
 
 			var buf bytes.Buffer
-			if err := spec.Formatter.Format(context.Background(), &buf, tc.res, tc.opts); err != nil {
-				t.Fatalf("Format(%s) error: %v", tc.vendor, err)
+			if err := spec.Formatter.Format(context.Background(), &buf, test.res, test.opts); err != nil {
+				t.Fatalf("Format(%s) error: %v", test.vendor, err)
 			}
 
-			if buf.String() != tc.want {
-				t.Fatalf("output mismatch:\n--- got ---\n%q\n--- want ---\n%q", buf.String(), tc.want)
+			if buf.String() != test.want {
+				t.Fatalf("output mismatch:\n--- got ---\n%q\n--- want ---\n%q", buf.String(), test.want)
 			}
 		})
 	}
