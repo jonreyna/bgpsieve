@@ -22,3 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Default IRRd server in native `bgpsieve` mode changed to `rr.ntt.net:43` (matching `bgpq4` and `bgpsieved`). `bgpq3` compatibility mode retains `whois.radb.net:43`.
 - Security reporting policy published in [SECURITY.md](SECURITY.md).
+- `bgpsieved` caps the prefixes one request emits, and the prefixes a batch's items emit together, at `limits.max_prefixes` (`BGPSIEVE_MAX_PREFIXES`, default 500000). A request's `max_prefixes` can lower the cap but not raise it; going past it is a `422 limit_exceeded`.
+
+### Fixed
+- `bgpsieved` resets the connection when a streamed response fails after its `200` status line is sent, instead of ending the body early, so a complete `200` always carries the whole filter. This covers render errors and the size caps for `text/plain`, JSON, and batch responses.
+- Batch items honor `fail_on_missing`: a missing or empty object fails that item with a `404 not_found` problem instead of returning an empty filter.
+- JSON responses stream their prefix entries instead of building the whole body in memory, and stop at 64 MiB.

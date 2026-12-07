@@ -17,7 +17,7 @@
 
 ## limit_exceeded
 
-**422 Unprocessable Content.** The request is valid, but answering it would go past a configured limit: too many ASNs, too many prefixes, an RPSL range that expands too far, an IRRd response over the payload cap, or output over the size cap. Narrow the request, for example by asking for a smaller AS-SET.
+**422 Unprocessable Content.** The request is valid, but answering it would go past a configured limit: too many ASNs, too many prefixes (`max_prefixes`, or the server's `limits.max_prefixes` for one request or a batch's items together), an RPSL range that expands too far, an IRRd response over the payload cap, or output over the size cap. Narrow the request, for example by asking for a smaller AS-SET.
 
 ## rate_limited
 
@@ -29,7 +29,7 @@
 
 ## not_found
 
-**404 Not Found.** An administrative endpoint was called on a server that has no admin token configured, so those endpoints are turned off.
+**404 Not Found.** A request with `fail_on_missing` named an IRR object that doesn't exist, or its objects expanded to nothing; in a batch, only that item fails. It also means an administrative endpoint was called on a server that has no admin token configured, so those endpoints are turned off.
 
 ## not_implemented
 

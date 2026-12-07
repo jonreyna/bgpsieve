@@ -13,6 +13,7 @@ type requestTelemetry struct {
 	irrdQueries int
 	cacheStatus string
 	err         error
+	aborted     bool
 }
 
 func withRequestTelemetry(ctx context.Context) (context.Context, *requestTelemetry) {

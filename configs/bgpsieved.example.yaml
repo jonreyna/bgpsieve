@@ -54,6 +54,7 @@ limits:
   max_objects_per_request: 100
   max_asns_unauth: 15000
   max_batch_unauth: 10
+  max_prefixes: 500000           # per request, and per batch across its items; also bounds JSON body size
   max_expanded_range_prefixes: 65536
   max_irrd_payload_bytes: 33554432
   max_concurrent_requests: 64

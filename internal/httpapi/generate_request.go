@@ -59,6 +59,7 @@ type GenerateRequest struct {
 	// StripBogons drops RFC 1918/6598/documentation/default routes.
 	StripBogons bool `json:"strip_bogons,omitempty"`
 	// MaxPrefixes fails with 422 if emitted prefix count exceeds this ceiling.
+	// Zero, or a value above the server's limits.max_prefixes, uses that limit.
 	MaxPrefixes int `json:"max_prefixes,omitempty"`
 	// RefineLow sets the minimum allowed mask length (-r).
 	RefineLow uint8 `json:"refine_low,omitempty"`
@@ -379,7 +380,7 @@ func buildEndpointRequest(deps *ServerDeps, dto *GenerateRequest, r *http.Reques
 		Aggregate:                dto.Aggregate,
 		HyperAggregate:           dto.HyperAggregate,
 		StripBogons:              dto.StripBogons,
-		MaxPrefixes:              dto.MaxPrefixes,
+		MaxPrefixes:              effectiveMaxPrefixes(dto.MaxPrefixes, deps.Config.Limits.MaxPrefixes),
 		RefineLow:                dto.RefineLow,
 		RefineHigh:               dto.RefineHigh,
 		MaxLen:                   dto.MaxLength,
@@ -545,6 +546,18 @@ func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.R
 	return `"` + hex.EncodeToString(h.Sum(nil)[:12]) + `"`
 }
 
+// effectiveMaxPrefixes caps a request's max_prefixes at the server's limit:
+// zero, or a value above the limit, becomes the limit. A negative value is
+// kept so validation rejects it.
+func effectiveMaxPrefixes(requested, limit int) int {
+
+	if limit > 0 && (requested == 0 || requested > limit) {
+		return limit
+	}
+
+	return requested
+}
+
 func etagMatches(ifNoneMatch, etag string) bool {
 
 	if strings.TrimSpace(ifNoneMatch) == "" || etag == "" {
@@ -598,9 +611,8 @@ func toGenerateEnvelope(resp *endpointGenerateResponse, rendered string) Generat
 			RPKIDroppedInvalid: st.RPKIDroppedInvalid,
 		}
 
-		if gen.IsPrefixMode() {
-			env.Entries = collectEntries(resp.result)
-		} else if resp.result.ASNs != nil {
+		// Prefix entries are streamed by generateJSON, not collected here.
+		if !gen.IsPrefixMode() && resp.result.ASNs != nil {
 			env.ASNs = make([]uint32, 0, resp.result.ASNs.Len())
 			for a := range resp.result.ASNs.All() {
 				env.ASNs = append(env.ASNs, uint32(a))
@@ -609,24 +621,6 @@ func toGenerateEnvelope(resp *endpointGenerateResponse, rendered string) Generat
 	}
 
 	return env
-}
-
-func collectEntries(res *bgpsieve.Result) []GenerateEntryDTO {
-
-	var entries []GenerateEntryDTO
-	if res.V4 != nil {
-		for e := range res.V4.Entries() {
-			entries = append(entries, toEntryDTO(e.Prefix.String(), e.IsAggregate, e.AggregateLow, e.AggregateHi))
-		}
-	}
-
-	if res.V6 != nil {
-		for e := range res.V6.Entries() {
-			entries = append(entries, toEntryDTO(e.Prefix.String(), e.IsAggregate, e.AggregateLow, e.AggregateHi))
-		}
-	}
-
-	return entries
 }
 
 func toEntryDTO(prefix string, isAgg bool, low, hi uint8) GenerateEntryDTO {

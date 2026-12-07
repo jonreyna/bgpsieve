@@ -705,12 +705,16 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			t.Fatalf("expected at least 1 batch item to hit aggregate 16 MiB byte budget, got 0 errors")
 		}
 
-		// 3. text/plain stream stops at 64 MiB instead of writing 65 MiB.
+		// 3. text/plain stream stops at 64 MiB instead of writing 65 MiB, and
+		// aborts rather than ending the 200 body early.
 		renderMiB.Store(65)
 		reqText := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(`{"objects":["81.9.0.0/24"]}`))
 		reqText.Header.Set("Accept", "text/plain")
 		recText := httptest.NewRecorder()
-		h.ServeHTTP(recText, reqText)
+		if !serveAllowingAbort(h, recText, reqText) {
+			t.Fatal("text/plain over the 64 MiB limit finished the response, want it aborted")
+		}
+
 		if recText.Body.Len() > 64<<20 {
 			t.Fatalf("text/plain streamed %d bytes, exceeds 64 MiB limit", recText.Body.Len())
 		}

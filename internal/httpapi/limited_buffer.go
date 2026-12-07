@@ -10,6 +10,7 @@ const (
 	maxJSONRenderBytes       = 16 << 20 // 16 MiB cap on buffered JSON config rendering
 	maxBatchTotalRenderBytes = 16 << 20 // 16 MiB aggregate cap across all items in one batch
 	maxPlainTextRenderBytes  = 64 << 20 // 64 MiB cap on streamed text/plain output
+	maxJSONResponseBytes     = 64 << 20 // 64 MiB cap on a streamed JSON body, single or batch
 )
 
 // limitedBuffer wraps a [bytes.Buffer] and rejects writes exceeding maxBytes

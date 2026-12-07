@@ -326,6 +326,7 @@ func TestValidationAndParseErrors(t *testing.T) {
 		{"negative_cache_entries", func(c *config.Config) { c.Cache.MaxEntries = -1 }},
 		{"negative_rate_limit", func(c *config.Config) { c.Limits.RateLimitRPMPerIP = -1 }},
 		{"zero_max_objects", func(c *config.Config) { c.Limits.MaxObjectsPerRequest = 0 }},
+		{"zero_max_prefixes", func(c *config.Config) { c.Limits.MaxPrefixes = 0 }},
 		{"missing_template_dir", func(c *config.Config) { c.Plugins.TemplateDir = "/nonexistent-bgpsieve-tpl" }},
 		{"rpki_both_path_and_url", func(c *config.Config) {
 			c.RPKI.VRPsPath = "/tmp/vrps.json"
@@ -417,5 +418,53 @@ func TestRPKIConfigEnvAndCLI(t *testing.T) {
 	if !cfg.RPKI.Enabled() || cfg.RPKI.VRPsURL != "https://rpki.example.net/vrps.json" ||
 		cfg.RPKI.SLURMPath != cliSLURM || cfg.RPKI.RefreshInterval != cliRefresh || cfg.RPKI.MaxAge != cliMaxAge {
 		t.Fatalf("unexpected RPKI config: %+v", cfg.RPKI)
+	}
+}
+
+func TestMaxPrefixesDefaultAndEnv(t *testing.T) {
+
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		env     map[string]string
+		want    int
+		wantErr bool
+	}{
+		{name: "default", want: 500000},
+		{name: "env_override", env: map[string]string{"BGPSIEVE_MAX_PREFIXES": "120000"}, want: 120000},
+		{name: "env_zero_rejected", env: map[string]string{"BGPSIEVE_MAX_PREFIXES": "0"}, wantErr: true},
+		{name: "env_not_a_number", env: map[string]string{"BGPSIEVE_MAX_PREFIXES": "lots"}, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+
+			t.Parallel()
+
+			dir := t.TempDir()
+			cfg, err := config.Load(&config.LoadOptions{
+				Getenv:          mapEnv(tc.env),
+				Getwd:           func() (string, error) { return dir, nil },
+				UserHomeDir:     func() (string, error) { return dir, nil },
+				SystemConfigDir: filepath.Join(dir, "etc"),
+			})
+
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load succeeded with max_prefixes %d, want an error", cfg.Limits.MaxPrefixes)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+
+			if cfg.Limits.MaxPrefixes != tc.want {
+				t.Errorf("Limits.MaxPrefixes = %d, want %d", cfg.Limits.MaxPrefixes, tc.want)
+			}
+		})
 	}
 }
