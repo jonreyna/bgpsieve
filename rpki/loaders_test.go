@@ -242,12 +242,12 @@ func TestLoadJSONRejectsTablesWithoutVRPs(t *testing.T) {
 		{name: "every_entry_malformed", payload: `{"roas": [{"prefix": "nope", "asn": 1}, {"prefix": "192.0.2.0/24", "asn": "x"}]}`},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
 
 			t.Parallel()
 
-			_, err := rpki.LoadJSON(strings.NewReader(tc.payload), &rpki.LoadOptions{MaxAge: -1})
+			_, err := rpki.LoadJSON(strings.NewReader(test.payload), &rpki.LoadOptions{MaxAge: -1})
 			if !errors.Is(err, rpki.ErrInvalidVRP) {
 				t.Errorf("LoadJSON error = %v, want ErrInvalidVRP", err)
 			}

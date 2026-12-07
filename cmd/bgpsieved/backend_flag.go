@@ -12,6 +12,7 @@ type backendFlag struct {
 	values map[string]string
 }
 
+// String returns the configured backend mappings as a comma-separated list.
 func (backends *backendFlag) String() string {
 
 	if len(backends.values) == 0 {
@@ -26,6 +27,7 @@ func (backends *backendFlag) String() string {
 	return strings.Join(parts, ",")
 }
 
+// Set parses and merges one or more name=host[:port] backend entries.
 func (backends *backendFlag) Set(raw string) error {
 
 	parsed, err := config.ParseBackendsSpec(raw)

@@ -899,11 +899,11 @@ func TestProtocolErrorsAndFaults(t *testing.T) {
 			},
 		}
 
-		for _, tc := range cases {
-			_, err := eng.Expand(context.Background(), tc.q)
+		for _, test := range cases {
+			_, err := eng.Expand(context.Background(), test.q)
 			var protoErr *irrd.ErrorProtocol
-			if !errors.As(err, &protoErr) || protoErr.Code != tc.code {
-				t.Errorf("%s: err = %v, want *irrd.ErrorProtocol code %q", tc.name, err, tc.code)
+			if !errors.As(err, &protoErr) || protoErr.Code != test.code {
+				t.Errorf("%s: err = %v, want *irrd.ErrorProtocol code %q", test.name, err, test.code)
 			}
 		}
 	})

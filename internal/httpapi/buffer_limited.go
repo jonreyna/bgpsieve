@@ -38,6 +38,7 @@ func newBufferLimitedShared(maxBytes int, sharedRemaining *atomic.Int64) *buffer
 	}
 }
 
+// Write appends data to the buffer while enforcing per-buffer and shared byte caps.
 func (buffer *bufferLimited) Write(data []byte) (int, error) {
 
 	if buffer.buf.Len()+len(data) > buffer.maxBytes {
@@ -54,6 +55,7 @@ func (buffer *bufferLimited) Write(data []byte) (int, error) {
 	return buffer.buf.Write(data)
 }
 
+// String returns the accumulated buffer contents.
 func (buffer *bufferLimited) String() string {
 	return buffer.buf.String()
 }

@@ -7,8 +7,9 @@ type writeCount struct {
 	n int64
 }
 
-func (counter *writeCount) Write(p []byte) (int, error) {
-	n, err := counter.w.Write(p)
-	counter.n += int64(n)
-	return n, err
+// Write forwards data to the underlying writer and adds the written byte count.
+func (counter *writeCount) Write(data []byte) (int, error) {
+	written, err := counter.w.Write(data)
+	counter.n += int64(written)
+	return written, err
 }

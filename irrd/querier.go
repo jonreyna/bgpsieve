@@ -11,6 +11,8 @@ import (
 // Implementations (such as [*Client] and [*Pool]) own connection lifecycle via
 // [io.Closer] separately from this 1-method request interface.
 type Querier interface {
+	// QueryBatch executes req's ordered IRRd commands and returns one [Response]
+	// per command in FIFO order.
 	QueryBatch(ctx context.Context, req *BatchRequest) ([]Response, error)
 }
 
