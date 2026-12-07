@@ -259,16 +259,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	}()
 
 	querier := buildQuerier(cfg, pool, irrdMetrics, statusTracker, tracer, logger)
-	memCache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
-	var cache httpapi.RawCache = memCache
-	if cfg.Cache.GCSBucket != "" {
-		gcsCache := httpapi.NewGCSCache(&httpapi.GCSCacheOptions{
-			Bucket: cfg.Cache.GCSBucket,
-			Logger: logger,
-		})
-
-		cache = httpapi.NewLayeredCache(memCache, gcsCache)
-	}
+	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
 
 	exp := bgpsieve.ExpanderChain(
 		obs.MiddlewareExpanderLog(logger),

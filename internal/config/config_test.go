@@ -244,7 +244,6 @@ func TestKnownFieldsEnvPrecedenceCLIOverridesAndRedaction(t *testing.T) {
 			"BGPSIEVE_PUBLIC_POLITE_MODE":   "true",
 			"BGPSIEVE_CACHE_TTL":            "5m",
 			"BGPSIEVE_CACHE_STALE_TTL":      "30m",
-			"BGPSIEVE_CACHE_GCS_BUCKET":     "my-bucket",
 			"BGPSIEVE_ADMIN_TOKEN":          "super-secret-token",
 			"BGPSIEVE_TRUSTED_PROXY_HEADER": "CF-Connecting-IP",
 			"BGPSIEVE_TRUSTED_PROXY_CIDRS":  "10.42.0.0/16, 172.16.0.0/12",
@@ -271,7 +270,7 @@ func TestKnownFieldsEnvPrecedenceCLIOverridesAndRedaction(t *testing.T) {
 		t.Fatalf("unexpected irrd config: %+v", cfg.IRRd)
 	}
 
-	if cfg.Cache.TTL != 5*time.Minute || cfg.Cache.StaleTTL != 30*time.Minute || cfg.Cache.GCSBucket != "my-bucket" {
+	if cfg.Cache.TTL != 5*time.Minute || cfg.Cache.StaleTTL != 30*time.Minute {
 		t.Fatalf("unexpected cache config: %+v", cfg.Cache)
 	}
 

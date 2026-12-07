@@ -318,7 +318,7 @@ func TestCacheKeyAndMemoryCacheByteBudget(t *testing.T) {
 	}
 }
 
-func TestCacheMiddlewareCancellationStaleFilterAndL2Coalescing(t *testing.T) {
+func TestCacheMiddlewareCancellationAndStaleFilter(t *testing.T) {
 
 	t.Parallel()
 
@@ -753,14 +753,21 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			t.Fatalf("MemoryCache cached %d zero-IRRd static entries, want 0", mc.Stats().Entries)
 		}
 
-		// Leader-cancel during L2 stale lookup must have zero data races under -race.
-		l1 := httpapi.NewMemoryCache(32, 10*time.Millisecond, 10*time.Minute)
-		l2Entered := make(chan struct{})
-		l2Release := make(chan struct{})
-		slowL2 := &mockRawCache{
+		// Leader-cancel during a slow stale lookup inside the singleflight must
+		// have zero data races under -race. The first Get is the fast path
+		// before the singleflight, which misses; the second blocks.
+		slowEntered := make(chan struct{})
+		slowRelease := make(chan struct{})
+		var slowGets atomic.Int32
+		slowCache := &mockRawCache{
 			getFn: func(context.Context, string) (*httpapi.CachedExpansion, bool) {
-				close(l2Entered)
-				<-l2Release
+
+				if slowGets.Add(1) == 1 {
+					return nil, false
+				}
+
+				close(slowEntered)
+				<-slowRelease
 				return &httpapi.CachedExpansion{
 					Raw:        &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), IRRdQueries: 1},
 					ExpiresAt:  time.Now().Add(-time.Minute),
@@ -769,8 +776,7 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			},
 		}
 
-		lc := httpapi.NewLayeredCache(l1, slowL2)
-		expRace := httpapi.MiddlewareExpanderCache(lc, &httpapi.CacheMiddlewareOptions{
+		expRace := httpapi.MiddlewareExpanderCache(slowCache, &httpapi.CacheMiddlewareOptions{
 			TTL:      10 * time.Minute,
 			StaleTTL: 20 * time.Minute,
 		})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
@@ -784,13 +790,13 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			errCh <- err
 		}()
 
-		<-l2Entered
+		<-slowEntered
 		cancelLeader()
 		if err := <-errCh; !errors.Is(err, context.Canceled) {
 			t.Fatalf("leader err = %v, want context.Canceled", err)
 		}
 
-		close(l2Release)
+		close(slowRelease)
 		time.Sleep(20 * time.Millisecond)
 
 		// Additional deterministic errors must not be swallowed by stale fallback.
@@ -820,92 +826,6 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 			if _, err := eMW.Expand(context.Background(), reqKey); !errors.Is(err, detErr) {
 				t.Fatalf("err = %v, want %v (must not serve stale)", err, detErr)
 			}
-		}
-	})
-
-	t.Run("l2_singleflight_coalescing_and_async_set", func(t *testing.T) {
-		t.Parallel()
-
-		l1 := httpapi.NewMemoryCache(32, 10*time.Minute, 20*time.Minute)
-		var l2Gets atomic.Int32
-		var l2Sets atomic.Int32
-		l2GetEntered := make(chan struct{})
-		l2GetRelease := make(chan struct{})
-		var getOnce sync.Once
-		l2SetStarted := make(chan struct{})
-		l2SetRelease := make(chan struct{})
-
-		mockL2 := &mockRawCache{
-			getFn: func(context.Context, string) (*httpapi.CachedExpansion, bool) {
-				l2Gets.Add(1)
-				getOnce.Do(func() {
-					close(l2GetEntered)
-				})
-
-				<-l2GetRelease
-				v4 := radix.NewIPv4Tree()
-				v4.Insert(netip.MustParsePrefix("81.9.0.0/24"))
-				return &httpapi.CachedExpansion{
-					Raw:        &bgpsieve.RawResult{V4: v4, ASNs: asn.NewSet(), IRRdQueries: 1},
-					Revision:   "rev-l2",
-					ExpiresAt:  time.Now().Add(10 * time.Minute),
-					StaleUntil: time.Now().Add(20 * time.Minute),
-				}, true
-			},
-			setFn: func(context.Context, string, *httpapi.CachedExpansion) {
-				l2Sets.Add(1)
-				close(l2SetStarted)
-				<-l2SetRelease
-			},
-		}
-
-		lc := httpapi.NewLayeredCache(l1, mockL2)
-		exp := httpapi.MiddlewareExpanderCache(lc, &httpapi.CacheMiddlewareOptions{
-			TTL:      10 * time.Minute,
-			StaleTTL: 20 * time.Minute,
-		})(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
-			t.Fatal("upstream must not be called when L2 hits")
-			return nil, errors.New("unexpected upstream call")
-		}))
-
-		req := &bgpsieve.ExpandRequest{Backend: "ntt", Objects: []string{"AS20597"}}
-		const callers = 8
-		var wg sync.WaitGroup
-		for range callers {
-			wg.Go(func() {
-				if _, err := exp.Expand(context.Background(), req); err != nil {
-					t.Errorf("L2 coalesced Expand failed: %v", err)
-				}
-			})
-		}
-
-		<-l2GetEntered
-		time.Sleep(25 * time.Millisecond)
-		close(l2GetRelease)
-		wg.Wait()
-
-		if got := l2Gets.Load(); got != 1 {
-			t.Fatalf("L2 Get calls = %d, want 1 (must coalesce behind singleflight)", got)
-		}
-
-		// Verify LayeredCache.Set returns immediately without blocking on slow L2 upload.
-		done := make(chan struct{})
-		go func() {
-			lc.Set(context.Background(), "async-key", &httpapi.CachedExpansion{Raw: &bgpsieve.RawResult{V4: radix.NewIPv4Tree(), IRRdQueries: 1}})
-			close(done)
-		}()
-
-		select {
-		case <-done:
-		case <-time.After(200 * time.Millisecond):
-			t.Fatal("LayeredCache.Set blocked on slow L2 backend")
-		}
-
-		<-l2SetStarted
-		close(l2SetRelease)
-		lc.WaitL2()
-		if l2Sets.Load() != 1 {
-			t.Fatalf("L2 Set calls = %d, want 1", l2Sets.Load())
 		}
 	})
 
@@ -949,7 +869,6 @@ func TestHardeningCoverageAdditions(t *testing.T) {
 
 type mockRawCache struct {
 	getFn func(context.Context, string) (*httpapi.CachedExpansion, bool)
-	setFn func(context.Context, string, *httpapi.CachedExpansion)
 }
 
 func (m *mockRawCache) Get(ctx context.Context, key string) (*httpapi.CachedExpansion, bool) {
@@ -961,9 +880,4 @@ func (m *mockRawCache) Get(ctx context.Context, key string) (*httpapi.CachedExpa
 	return nil, false
 }
 
-func (m *mockRawCache) Set(ctx context.Context, key string, val *httpapi.CachedExpansion) {
-
-	if m.setFn != nil {
-		m.setFn(ctx, key, val)
-	}
-}
+func (*mockRawCache) Set(context.Context, string, *httpapi.CachedExpansion) {}

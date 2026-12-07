@@ -1,7 +1,7 @@
 package config
 
 // TrustedProxiesConfig controls how client IP addresses are extracted behind
-// reverse proxies such as Cloudflare or Google Cloud Run.
+// reverse proxies such as Cloudflare or a Kubernetes ingress controller.
 type TrustedProxiesConfig struct {
 	// Header names the forwarded client IP header (for example, CF-Connecting-IP
 	// or X-Forwarded-For).

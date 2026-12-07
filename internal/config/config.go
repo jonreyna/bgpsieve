@@ -436,10 +436,6 @@ func applyIRRdAndCacheEnv(cfg *Config, getenv func(string) string) error {
 		return err
 	}
 
-	if v := strings.TrimSpace(getenv("BGPSIEVE_CACHE_GCS_BUCKET")); v != "" {
-		cfg.Cache.GCSBucket = v
-	}
-
 	if v := strings.TrimSpace(getenv("BGPSIEVE_TEMPLATE_DIR")); v != "" {
 		cfg.Plugins.TemplateDir = v
 	}

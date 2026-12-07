@@ -5,7 +5,7 @@ server:
   cors_allowed_origins: []       # optional allowlist (e.g. ["https://netbox.example.net"]); empty = same-origin
   trusted_proxies:               # proxy headers trusted for per-IP rate limiting
     header: "X-Forwarded-For"    # rightmost untrusted hop; set "CF-Connecting-IP" ONLY with Cloudflare CIDRs
-    cidrs: []                    # e.g. Cloud Run / GCLB / Cloudflare reverse-proxy CIDRs
+    cidrs: []                    # e.g. ingress controller, load balancer, or Cloudflare reverse-proxy CIDRs
   read_header_timeout: 5s
   read_timeout: 15s
   write_timeout: 60s
@@ -45,7 +45,6 @@ cache:
   ttl: 20m                       # 5m recommended for private IRRd mirrors; 20m for public polite mode
   stale_ttl: 2h
   max_entries: 2048
-  gcs_bucket: ""                 # optional Always-Free GCS bucket for Cloud Run cold-start persistence
 
 limits:
   rate_limit_rpm_per_ip: 10
