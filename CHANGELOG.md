@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed package `expander` to `expand`, `format.CustomFormatter` to `format.Custom`, `format.TemplateFormatter` to `format.Template` (with `format.NewTemplate`), `bgpsieve.ValidationError` to `bgpsieve.ErrorValidation`, `irrd.ProtocolError` to `irrd.ErrorProtocol`, `radix.NewIPv4Tree`/`NewIPv6Tree` to `radix.IPv4Tree`/`IPv6Tree`, and the `Middleware*` types/constructors to `*Middleware` (`ExpanderMiddleware`, `GeneratorMiddleware`, `RendererMiddleware`, `TransformerMiddleware`, `irrd.QuerierMiddleware`).
 - `bgpsieve.NewExpander`, `NewGenerator`, `NewRenderer`, and `DefaultTransformer` return concrete `*Func` types instead of interfaces.
 - Sentinel error messages now match their variable names word for word without package prefixes.
-- Pinned Go `1.27.4` uniformly across `go.mod`, Dockerfiles, and GitHub workflows, pinned `golangci-lint` `v2.15.0` and `govulncheck` `v1.10.0` in `.githooks/pre-commit`, and enabled strict `golangci-lint` `default: all` configuration.
+- Pinned Go `1.27.5` uniformly across `go.mod`, Dockerfiles, and GitHub workflows, pinned `golangci-lint` `v2.15.0` and `govulncheck` `v1.10.0` in `.githooks/pre-commit`, and enabled strict `golangci-lint` `default: all` configuration.
 
 ### Removed
 - The optional Google Cloud Storage second-level cache in `bgpsieved` (`cache.gcs_bucket`, `BGPSIEVE_CACHE_GCS_BUCKET`) and the Cloud Run deploy workflow. The in-memory cache is the only cache. A config file that still sets `cache.gcs_bucket` fails to load, since unknown keys are rejected, so remove the key before upgrading.
