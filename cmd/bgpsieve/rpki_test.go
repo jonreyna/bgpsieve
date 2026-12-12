@@ -442,3 +442,20 @@ func TestCLIRPKIVRPURLLoading(t *testing.T) {
 		})
 	}
 }
+
+func TestIRRRefineRejected(t *testing.T) {
+
+	t.Parallel()
+	for _, flag := range []string{"-r", "-R"} {
+		t.Run(flag, func(t *testing.T) {
+
+			t.Parallel()
+			var out, stderr bytes.Buffer
+			args := []string{"bgpsieve", "-h", "127.0.0.1:1", "--rpki-irr-source", "--rpki-drop-invalid", flag, "26", "AS101"}
+			code := runWithExitCode(t.Context(), args, emptyEnv, &out, &stderr)
+			if code != exitCodeError || out.Len() != 0 || !strings.Contains(stderr.String(), "--rpki-vrps") {
+				t.Fatalf("code %d, %s", code, stderr.String())
+			}
+		})
+	}
+}

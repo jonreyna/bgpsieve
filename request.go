@@ -152,7 +152,9 @@ func (request *Request) Validate(reg *format.Registry) error {
 	}
 
 	if request.RPKIDropInvalid {
-		if err := validatePruning(request.RPKITable, request.HyperAggregate); err != nil {
+		if err := validatePruning(
+			request.RPKITable, request.HyperAggregate, request.RefineLow > 0 || request.RefineHigh > 0,
+		); err != nil {
 			return err
 		}
 	}

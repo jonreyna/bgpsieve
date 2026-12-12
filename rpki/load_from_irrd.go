@@ -97,11 +97,20 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
-		if !strings.HasSuffix(tok, ":") || i+1 >= len(tokens) {
+		if !strings.HasSuffix(tok, ":") {
 			continue
 		}
 
 		key := strings.ToLower(strings.TrimSuffix(tok, ":"))
+		if i+1 == len(tokens) {
+			switch key {
+			case rpslKeyRoute, rpslKeyRoute6, "origin", "max-length":
+				malformed++
+			}
+
+			break
+		}
+
 		v := tokens[i+1]
 		if (key == rpslKeyRoute || key == rpslKeyRoute6) && cur.started {
 			flush()
@@ -132,10 +141,14 @@ func LoadFromIRRd(
 	now := time.Now().UTC()
 	meta := Metadata{
 		LoadedAt: now,
-		Source:   "IRRd:RPKI",
+		Source:   "IRRd:RPKI", CoveringOnly: true,
 	}
 
-	if querier == nil || len(prefixes) == 0 {
+	if querier == nil && len(prefixes) > 0 {
+		return nil, fmt.Errorf("load RPKI without a querier: %w", irrd.ErrMalformedReply)
+	}
+
+	if len(prefixes) == 0 {
 		return NewTable(nil, &meta), nil
 	}
 
@@ -165,9 +178,12 @@ func LoadFromIRRd(
 	for i, resp := range resps {
 		switch resp.Code {
 		case 'A':
-			parsed, bad := ParsePseudoObjectTokens(resp.Tokens)
+			parsed, parseErr := parseCoveringRecords(resp.Tokens, uniqueInputs[i])
+			if parseErr != nil {
+				return nil, parseErr
+			}
+
 			vrps = append(vrps, parsed...)
-			meta.Malformed += bad
 
 		case 'C', 'D':
 			// No ROA covers this prefix.
@@ -207,4 +223,20 @@ func deduplicatePrefixes(in []netip.Prefix) []netip.Prefix {
 	})
 
 	return slices.Compact(out)
+}
+
+func parseCoveringRecords(tokens []string, prefix netip.Prefix) ([]VRP, error) {
+
+	parsed, bad := ParsePseudoObjectTokens(tokens)
+	if bad != 0 || len(parsed) == 0 {
+		return nil, fmt.Errorf("load RPKI from IRRd for %s: %w", prefix, irrd.ErrMalformedReply)
+	}
+
+	for _, record := range parsed {
+		if record.Prefix.Bits() > prefix.Bits() || !record.Prefix.Contains(prefix.Addr()) {
+			return nil, fmt.Errorf("non-covering RPKI object for %s: %w", prefix, irrd.ErrMalformedReply)
+		}
+	}
+
+	return parsed, nil
 }

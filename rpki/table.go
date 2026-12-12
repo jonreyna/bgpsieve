@@ -257,7 +257,8 @@ func (table *Table) VRPsForASN(asn uint32) []VRP {
 // length when none does. When no VRP covers prefix, the result is one less
 // than the length of the shortest VRP inside prefix, whatever its ASN, or the
 // address family's maximum length when no VRP lies inside prefix. A nil Table
-// returns the address family's maximum length.
+// returns the address family's maximum length. Covering-only sources always
+// return the input length because they cannot exclude invalid descendants.
 func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 
 	if !prefix.IsValid() {
@@ -279,6 +280,10 @@ func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
 	addrBytes := prefix.Addr().AsSlice()
 	bits := prefix.Bits()
 	pLen := uint8(bits) //nolint:gosec // Masked prefix Bits is 0..128.
+	if table != nil && table.meta.CoveringOnly {
+		return pLen
+	}
+
 	covered := false
 	longest := pLen
 

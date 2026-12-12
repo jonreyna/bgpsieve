@@ -15,6 +15,9 @@ type Metadata struct {
 	LoadedAt time.Time
 	// Source identifies where the dataset was loaded from (file path, URL, or "IRRd:RPKI").
 	Source string
+	// CoveringOnly means the source supplied only records covering the
+	// queried prefixes. Descendant coverage is insufficient for refinement.
+	CoveringOnly bool
 	// Malformed is the number of malformed VRP entries skipped during loading.
 	Malformed int
 	// SLURMFiltered is the number of VRPs removed by RFC 8416 prefixFilters.
