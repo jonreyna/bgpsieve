@@ -5,11 +5,11 @@ import (
 )
 
 type endpointGenerateResponse struct {
-	request         bgpsieve.Request
-	result          *bgpsieve.Result
-	accept          string
-	etag            string
-	cacheStatus     CacheStatus
-	notModified     bool
-	publicCacheable bool
+	request           bgpsieve.Request
+	result            *bgpsieve.Result
+	accept            string
+	etag              string
+	cacheStatus       CacheStatus
+	conditionalStatus int
+	publicCacheable   bool
 }

@@ -191,13 +191,6 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 		}
 
 		span := trace.SpanFromContext(ctx)
-		if resp.notModified {
-			setCacheResponseHeaders(writer, resp.etag, resp.cacheStatus, resp.publicCacheable)
-			span.AddEvent("http.etag_not_modified")
-			writer.WriteHeader(http.StatusNotModified)
-			return nil
-		}
-
 		fmtOpts := resp.request.FormatOptions()
 		vendor := resolvedVendor(&resp.request)
 
@@ -216,20 +209,20 @@ func encodeStreamingGenerateResponse(rend bgpsieve.Renderer) kithttp.EncodeRespo
 			return err
 		}
 
+		if resp.conditionalStatus != 0 {
+			if checkErr := writeEnvelope(io.Discard, body); checkErr != nil {
+				return checkErr
+			}
+
+			writeConditional(writer, resp)
+			return nil
+		}
+
 		setCacheResponseHeaders(writer, resp.etag, resp.cacheStatus, resp.publicCacheable)
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 		writer.WriteHeader(http.StatusOK)
-		buffered := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), streamBufSize)
-		err = body.writeTo(buffered)
-		if err == nil {
-			err = buffered.WriteByte('\n')
-		}
+		if err = writeEnvelope(writer, body); err != nil {
 
-		if err == nil {
-			err = buffered.Flush()
-		}
-
-		if err != nil {
 			abortResponse(ctx, fmt.Errorf("JSON body after headers were sent: %w", err))
 		}
 
@@ -357,6 +350,17 @@ func streamPlainText(
 	opts *format.Options,
 	span trace.Span,
 ) error {
+
+	if resp.conditionalStatus != 0 {
+		// Enforce render limits even for wildcard conditions, without committing a body.
+		sink := newWriteLimit(io.Discard, maxPlainTextRenderBytes)
+		if err := rend.Render(ctx, sink, resp.result, vendor, opts); err != nil {
+			return err
+		}
+
+		writeConditional(writer, resp)
+		return nil
+	}
 
 	lazy := &lazyPlainText{
 		w:               writer,
@@ -712,4 +716,32 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		return
 	}
+}
+
+func writeConditional(writer http.ResponseWriter, resp *endpointGenerateResponse) {
+
+	setCacheResponseHeaders(writer, resp.etag, resp.cacheStatus, resp.publicCacheable)
+	if resp.conditionalStatus == http.StatusPreconditionFailed {
+		writer.Header().Set("Cache-Control", "no-store")
+	}
+
+	writer.WriteHeader(resp.conditionalStatus)
+}
+
+func writeEnvelope(writer io.Writer, body *generateJSON) error {
+
+	buffered := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), streamBufSize)
+	if err := body.writeTo(buffered); err != nil {
+		return err
+	}
+
+	if err := buffered.WriteByte('\n'); err != nil {
+		return fmt.Errorf("write response terminator: %w", err)
+	}
+
+	if err := buffered.Flush(); err != nil {
+		return fmt.Errorf("flush response: %w", err)
+	}
+
+	return nil
 }

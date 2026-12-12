@@ -217,19 +217,19 @@ func TestGenerateStreamingETagCrossVendorCacheAndConvenienceRoutes(t *testing.T)
 		t.Fatalf("expected 1 upstream expansion + juniper text output, calls=%d out=%s", state.expandCalls.Load(), rec2.Body.String())
 	}
 
-	// 3. Matching If-None-Match short-circuits with 304 BEFORE Transform runs!
+	// 3. Matching POST conditions apply after transformation.
 	beforeTransform := state.transformCall.Load()
 	req3 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/generate", strings.NewReader(body))
 	req3.Header.Set("If-None-Match", etag)
 	rec3 := httptest.NewRecorder()
 	state.handler.ServeHTTP(rec3, req3)
 
-	if rec3.Code != http.StatusNotModified || rec3.Body.Len() != 0 {
-		t.Fatalf("304 check: code=%d body=%q", rec3.Code, rec3.Body.String())
+	if rec3.Code != http.StatusPreconditionFailed || rec3.Body.Len() != 0 {
+		t.Fatalf("412 check: code=%d body=%q", rec3.Code, rec3.Body.String())
 	}
 
-	if state.transformCall.Load() != beforeTransform {
-		t.Fatal("expected 304 Not Modified to short-circuit before Transform")
+	if state.transformCall.Load() != beforeTransform+1 {
+		t.Fatal("expected transformation before checking the condition")
 	}
 
 	// 4. Cache-Control: no-cache forces a fresh upstream expansion.
@@ -1044,3 +1044,83 @@ func TestSafetyOptionsNoDeleteAndFailOnMissing(t *testing.T) {
 
 // Keep io import referenced cleanly across test helpers.
 var _ = io.Discard
+
+func TestConditionalGeneration(t *testing.T) {
+
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, method string
+		status       int
+	}{
+		{"read", http.MethodGet, http.StatusNotModified},
+		{"headers", http.MethodHead, http.StatusNotModified},
+		{"post", http.MethodPost, http.StatusPreconditionFailed},
+		{"missing", http.MethodPost, http.StatusNotFound},
+		{"disappeared", http.MethodPost, http.StatusNotFound},
+		{"limit", http.MethodPost, http.StatusUnprocessableEntity},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			state := newTestStack(t, nil)
+			if test.name == "disappeared" {
+				state.server.SetFixture("", "!iAS-OTHER,1", "AS20597")
+			}
+
+			send := func(condition string, check bool) *httptest.ResponseRecorder {
+
+				path := "/v1/prefix-lists/cisco/AS-ELTEL"
+				body := ""
+				if test.method == http.MethodPost {
+					path = "/v1/generate"
+					objects := `"AS-ELTEL"`
+					extra := ""
+					if test.status == http.StatusNotFound {
+						objects += `,"AS-OTHER"`
+						if check || test.name == "disappeared" {
+							extra = `,"fail_on_missing":true`
+						}
+					}
+
+					if check && test.name == "limit" {
+						extra = `,"max_prefixes":1`
+					}
+
+					body = `{"objects":[` + objects + `]` + extra + `}`
+				}
+
+				req := httptest.NewRequestWithContext(t.Context(), test.method, path, strings.NewReader(body))
+				req.Header.Set("If-None-Match", condition)
+				if test.name == "disappeared" && check {
+					req.Header.Set("Cache-Control", "no-cache")
+				}
+
+				rec := httptest.NewRecorder()
+				state.handler.ServeHTTP(rec, req)
+				return rec
+			}
+			first := send("", false)
+			tag := first.Header().Get("ETag")
+			if first.Code != http.StatusOK || tag == "" {
+				t.Fatalf("warmup %d %s", first.Code, first.Body.String())
+			}
+
+			if test.name == "disappeared" {
+				state.server.SetFaults(irrdtest.FaultConfig{ErrorReplies: map[string]string{"!iAS-OTHER,1": "D"}})
+			}
+
+			for _, condition := range []string{tag, "*", ""} {
+				want := test.status
+				if condition == "" && (want == 304 || want == 412) {
+					want = http.StatusOK
+				}
+
+				rec := send(condition, true)
+				if rec.Code != want || ((want == 304 || want == 412) && rec.Body.Len() != 0) {
+					t.Errorf("condition %q: status %d want %d, body %s", condition, rec.Code, want, rec.Body.String())
+				}
+			}
+		})
+	}
+}
