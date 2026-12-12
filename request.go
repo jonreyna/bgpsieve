@@ -13,6 +13,7 @@ const (
 	fieldAddressFamily   = "address_family"
 	fieldASNumber        = "as_number"
 	fieldMaxPrefixes     = "max_prefixes"
+	fieldHyperAggregate  = "hyperaggregate"
 	fieldRefine          = "refine"
 	fieldRefineLow       = "refine_low"
 	fieldRPKIDropInvalid = "rpki_drop_invalid"
@@ -150,8 +151,10 @@ func (request *Request) Validate(reg *format.Registry) error {
 		}
 	}
 
-	if request.RPKIDropInvalid && request.RPKITable == nil {
-		return &ErrorValidation{Field: fieldRPKIDropInvalid, Reason: "RPKI pruning requires a loaded VRP table"}
+	if request.RPKIDropInvalid {
+		if err := validatePruning(request.RPKITable, request.HyperAggregate); err != nil {
+			return err
+		}
 	}
 
 	vendor := request.effectiveVendor()
@@ -343,11 +346,17 @@ func (request *Request) validatePrefixOptions(
 
 	if request.HyperAggregate {
 		if !gen.IsPrefixMode() {
-			return &ErrorValidation{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is supported only for prefix modes"}
+			return &ErrorValidation{
+				Field:  fieldHyperAggregate,
+				Reason: "hyperaggregation (-H) is supported only for prefix modes",
+			}
 		}
 
 		if request.RefineLow > 0 || request.RefineHigh > 0 {
-			return &ErrorValidation{Field: "hyperaggregate", Reason: "hyperaggregation (-H) is incompatible with refine (-r/-R)"}
+			return &ErrorValidation{
+				Field:  fieldHyperAggregate,
+				Reason: "hyperaggregation (-H) is incompatible with refine (-r/-R)",
+			}
 		}
 	}
 
