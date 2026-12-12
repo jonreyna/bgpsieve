@@ -275,7 +275,7 @@ func writeCiscoASPath(writer *writeState, res *Result, options *Options) {
 // bgpq3's "^.*(" form, which does match it.
 func ciscoAnyOriginLinePrefix(options *Options) string {
 
-	if options.Bgpq3Format {
+	if options.Compat == CompatBgpq3 {
 		return fmt.Sprintf("ip as-path access-list %s permit ^.*(", options.Name)
 	}
 

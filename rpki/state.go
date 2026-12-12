@@ -5,8 +5,10 @@ package rpki
 type State uint8
 
 const (
+	// NotEvaluated is the zero value before validation.
+	NotEvaluated State = iota
 	// NotFound indicates that no covering VRP exists for the prefix.
-	NotFound State = iota
+	NotFound
 	// Valid indicates that at least one covering VRP matches the origin ASN
 	// and permits the prefix length (prefixLen <= maxLength).
 	Valid
@@ -19,6 +21,8 @@ const (
 func (state State) String() string {
 
 	switch state {
+	case NotEvaluated:
+		return "NotEvaluated"
 	case NotFound:
 		return "NotFound"
 

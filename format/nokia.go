@@ -217,7 +217,7 @@ func writeNokiaOASPath(writer *writeState, res *Result, options *Options) {
 		writer.writeString("]\"\n")
 	}
 
-	if !options.NokiaOASPathOmitCommit {
+	if options.Compat != CompatLegacy {
 		writer.writeString("exit\ncommit\n")
 	}
 }

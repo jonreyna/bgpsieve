@@ -3,6 +3,8 @@ package rpki
 import (
 	"cmp"
 	"net/netip"
+
+	"github.com/jonreyna/bgpsieve/asn"
 )
 
 // VRP represents a single Validated ROA Payload entry (RFC 6811).
@@ -14,7 +16,7 @@ type VRP struct {
 	// MaxLength is the maximum permitted route prefix length (>= Prefix.Bits()).
 	MaxLength uint8
 	// ASN is the authorized origin Autonomous System Number (0 for AS0 VRPs).
-	ASN uint32
+	ASN asn.ASN
 	// TA is the optional Trust Anchor label (for example, "arin" or "ripe").
 	TA string
 }

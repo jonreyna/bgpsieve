@@ -2,6 +2,8 @@ package rpki
 
 import (
 	"net/netip"
+
+	"github.com/jonreyna/bgpsieve/asn"
 )
 
 // SLURMPrefixFilter represents a single RFC 8416 prefixFilter rule.
@@ -13,7 +15,7 @@ type SLURMPrefixFilter struct {
 	// HasPrefix reports whether Prefix was specified in the filter.
 	HasPrefix bool
 	// ASN filters VRPs matching ASN when HasASN is true.
-	ASN uint32
+	ASN asn.ASN
 	// HasASN reports whether ASN was specified in the filter.
 	HasASN bool
 	// Comment is the optional human-readable RFC 8416 comment field.

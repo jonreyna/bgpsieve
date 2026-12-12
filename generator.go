@@ -59,6 +59,10 @@ func NewGenerator(exp Expander, xform Transformer, rend Renderer, reg *format.Re
 			return nil, ErrNilWriter
 		}
 
+		if exp == nil {
+			return nil, ErrNilExpander
+		}
+
 		if err := req.Validate(reg); err != nil {
 			return nil, err
 		}

@@ -44,7 +44,7 @@ func NewExpander(q irrd.Querier) ExpanderFunc {
 			family = IPv4
 		}
 
-		return eng.Expand(ctx, &expand.Query{TrackRoots: req.TrackRoots,
+		raw, err := eng.Expand(ctx, &expand.Query{TrackRoots: req.TrackRoots,
 			Backend:                  req.Backend,
 			Addr:                     req.Addr,
 			Sources:                  req.Sources,
@@ -68,5 +68,6 @@ func NewExpander(q irrd.Querier) ExpanderFunc {
 			RequireOrigins:           req.RequireOrigins,
 			ResolveUnknownOrigins:    req.ResolveUnknownOrigins,
 		})
+		return (*RawResult)(raw), err
 	})
 }

@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/jonreyna/bgpsieve/asn"
+
 	"github.com/jonreyna/bgpsieve/internal/ctxfile"
 )
 
@@ -198,7 +200,7 @@ func ApplySLURM(table *Table, raw *SLURM) *Table {
 	type vrpKey struct {
 		prefix    netip.Prefix
 		maxLength uint8
-		asn       uint32
+		asn       asn.ASN
 	}
 
 	held := make(map[vrpKey]struct{}, len(base)+len(raw.PrefixAssertions))

@@ -35,6 +35,10 @@ func GeneratorMiddlewareLog(logger *slog.Logger) GeneratorMiddleware {
 				gen = req.effectiveGeneration()
 			}
 
+			if err == nil && res == nil {
+				err = ErrNilResult
+			}
+
 			if err != nil {
 				logger.ErrorContext(ctx, "generation failed",
 					slog.String("vendor", string(vendor)),

@@ -16,7 +16,7 @@ a reference C binary is listed below and verified by a dedicated test in
 | `BGPQ3-7` | Cisco and Huawei `-f 0` with a single ASN | C `bgpq3` emits a spurious `deny .*` line after a valid single-ASN `-f 0` list. `bgpsieve` omits the spurious deny. | `TestIntentionalCBugFixes/bug7_cisco_and_huawei_f0_single_asn` |
 | `BGPQ3-8` | Cisco IOS extended ACL `/32` host mask | C `bgpq3` prints `host 0.0.0.0` for `/32` prefixes in `-E`. `bgpsieve` emits the correct `host 255.255.255.255`. | `TestIntentionalCBugFixes/bug8_cisco_eacl_host32_netmask` |
 | `BGPQ3-9` | Leading-zero IPv4 octets in RADB (for example `010.0.0.0/24`) | C `bgpq3` parses leading-zero octets as octal (`8.0.0.0/24`). `bgpsieve` parses them as decimal (`10.0.0.0/24`). | `TestIntentionalCBugFixes/bug9_leading_zero_ipv4_decimal` |
-| `BGPQ3-15` | Nokia SR OS classic `-NG` trailing `exit`/`commit` | C `bgpq3` omits the closing `exit` and `commit` lines in `-NG`. `bgpsieve` closes the transaction cleanly by default (configurable via `NokiaOASPathOmitCommit`). | `TestIntentionalCBugFixes/bug15_nokia_classic_oaspath_commit` |
+| `BGPQ3-15` | Nokia SR OS classic `-NG` trailing `exit`/`commit` | C `bgpq3` omits the closing `exit` and `commit` lines in `-NG`. `bgpsieve` closes the transaction cleanly by default (configurable via `format.CompatLegacy`). | `TestIntentionalCBugFixes/bug15_nokia_classic_oaspath_commit` |
 | `BGPQ3-16` | Mixed-AF (`-x`) IPv6 RPSL prefix ranges | C `bgpq3` passes `maxlen=0` to `sx_prefix_range_parse` for IPv6 ranges under `-x`, silently dropping them. `bgpsieve` expands and renders them. | `TestIntentionalCBugFixes/mixed_af_ipv6_prefix_range_not_dropped` |
 
 ## Deviations from C `bgpq4` 1.17

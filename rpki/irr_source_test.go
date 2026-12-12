@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jonreyna/bgpsieve/asn"
+
 	"github.com/jonreyna/bgpsieve/irrd"
 	"github.com/jonreyna/bgpsieve/irrd/irrdtest"
 	"github.com/jonreyna/bgpsieve/rpki"
@@ -29,8 +31,8 @@ source:         RPKI  # Trust Anchor: apnic
 `, class, prefix, prefix, origin, origin, maxLength, origin)
 }
 
-func newIRRVRP(prefix string, maxLength uint8, asn uint32) rpki.VRP {
-	return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: asn, TA: "RPKI"}
+func newIRRVRP(prefix string, maxLength uint8, originNumber asn.ASN) rpki.VRP {
+	return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: originNumber, TA: "RPKI"}
 }
 
 func TestLoadFromIRRd(t *testing.T) {
@@ -128,7 +130,9 @@ func TestLoadFromIRRd(t *testing.T) {
 				prefixes[i] = netip.MustParsePrefix(p)
 			}
 
-			tbl, err := rpki.LoadFromIRRd(context.Background(), pool, "local", srv.Addr(), prefixes)
+			tbl, err := rpki.LoadFromIRRd(context.Background(), pool, rpki.IRRdOptions{
+				Backend: "local", Addr: srv.Addr(), Prefixes: prefixes,
+			})
 			if test.wantErr {
 				if test.wantMalformed > 0 {
 					if !errors.Is(err, irrd.ErrMalformedReply) {

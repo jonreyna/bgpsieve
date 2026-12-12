@@ -104,7 +104,7 @@ func writeBIRDPrefixEntry(writer *writeState, entry radix.Entry, needsComma bool
 
 func writeBIRDASList(writer *writeState, res *Result, options *Options) {
 
-	if options.Bgpq4Format {
+	if options.Compat == CompatBgpq4 {
 		writeBIRDASListBgpq4(writer, res, options)
 		return
 	}

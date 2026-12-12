@@ -172,7 +172,7 @@ func TestBgpq4Renderers(t *testing.T) {
 			name:   "huawei_xpl_aspath_peer_absent_bgpq4",
 			vendor: format.VendorHuaweiXPL,
 			res:    asnRes,
-			opts:   &format.Options{Generation: format.GenASPath, Name: "ASP", ASNumber: 999, ASWidth: 2, Bgpq4Format: true},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "ASP", ASNumber: 999, ASWidth: 2, Compat: format.CompatBgpq4},
 			want: "xpl as-path-list ASP,\n  regular ^999(_[0-9]+)*_(100|200)$,\n" +
 				"  regular ^999(_[0-9]+)*_(300|400)$\nend-list\n",
 		},

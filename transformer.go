@@ -107,7 +107,7 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	totalEntries := stats.IPv4Prefixes + stats.IPv6Prefixes
 
 	if options.MaxPrefixes > 0 && totalEntries > options.MaxPrefixes {
-		return nil, fmt.Errorf("%w: %d prefixes exceeds limit %d", ErrPrefixLimitExceeded, totalEntries, options.MaxPrefixes)
+		return nil, &ErrorPrefixLimit{Count: totalEntries, Limit: options.MaxPrefixes}
 	}
 
 	// Derive session maximum-prefix guidance from retained routes prior to
@@ -153,12 +153,12 @@ func applyAggregation(ipv4, ipv6 *radix.Tree, aggregate, hyper bool) {
 func validateTransformOptions(ipv4, ipv6 *radix.Tree, options *TransformOptions) error {
 
 	if options.MaxPrefixes < 0 {
-		return &ErrorValidation{Field: fieldMaxPrefixes, Reason: reasonNonNegative}
+		return &ErrorValidation{Field: FieldMaxPrefixes, Reason: reasonNonNegative}
 	}
 
 	if !options.UnknownOriginPolicy.IsValid() {
 		return &ErrorValidation{
-			Field:  "unknown_origin_policy",
+			Field:  FieldUnknownOriginPolicy,
 			Reason: fmt.Sprintf("unknown policy %q", options.UnknownOriginPolicy),
 		}
 	}
@@ -189,7 +189,7 @@ func validateTransformOptions(ipv4, ipv6 *radix.Tree, options *TransformOptions)
 
 	if ipv4 == nil && ipv6 == nil && options.RefineHigh > 0 && options.RefineLow > options.RefineHigh {
 		return &ErrorValidation{
-			Field:  fieldRefineLow,
+			Field:  FieldRefineLow,
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", options.RefineLow, options.RefineHigh),
 		}
 	}
@@ -206,14 +206,14 @@ func validateRefineBoundsForAF(family string, maxBits, refineLow, refineHigh uin
 
 	if refineLow > maxBits || high > maxBits {
 		return &ErrorValidation{
-			Field:  fieldRefine,
+			Field:  FieldRefine,
 			Reason: fmt.Sprintf("refine bounds %d..%d exceed maximum %d for %s", refineLow, high, maxBits, family),
 		}
 	}
 
 	if refineLow > high {
 		return &ErrorValidation{
-			Field:  fieldRefineLow,
+			Field:  FieldRefineLow,
 			Reason: fmt.Sprintf("refine_low (%d) cannot exceed refine_high (%d)", refineLow, high),
 		}
 	}
@@ -297,7 +297,7 @@ func evaluatePrefixForPruning(
 	hasValid := false
 	hasNotFound := false
 	for _, origin := range info.ASNs {
-		switch table.Validate(prefix, uint32(origin)) {
+		switch table.Validate(prefix, origin) {
 		case rpki.Valid:
 			hasValid = true
 			surviving = append(surviving, origin)
@@ -306,7 +306,7 @@ func evaluatePrefixForPruning(
 			hasNotFound = true
 			surviving = append(surviving, origin)
 
-		case rpki.Invalid:
+		case rpki.Invalid, rpki.NotEvaluated:
 			// Drop this (prefix, origin) pair.
 		}
 	}
@@ -353,12 +353,7 @@ func rpkiRefineLimit(origins *expand.OriginIndex, table *rpki.Table) func(netip.
 			return table.MaxSafeLength(prefix, nil)
 		}
 
-		asns := make([]uint32, len(info.ASNs))
-		for i, a := range info.ASNs {
-			asns[i] = uint32(a)
-		}
-
-		return table.MaxSafeLength(prefix, asns)
+		return table.MaxSafeLength(prefix, info.ASNs)
 	}
 }
 
@@ -416,17 +411,17 @@ func validatePruning(table *rpki.Table, hyper, refine bool) error {
 
 	if hyper {
 		return &ErrorValidation{
-			Field:  fieldHyperAggregate,
+			Field:  FieldHyperAggregate,
 			Reason: "hyper-aggregation is incompatible with RPKI pruning, use ordinary aggregation (-A)",
 		}
 	}
 
 	if table == nil {
-		return &ErrorValidation{Field: fieldRPKIDropInvalid, Reason: "RPKI pruning requires a loaded VRP table"}
+		return &ErrorValidation{Field: FieldRPKIDropInvalid, Reason: "RPKI pruning requires a loaded VRP table"}
 	}
 
 	if refine && table.Metadata().CoveringOnly {
-		return &ErrorValidation{Field: fieldRefine, Reason: "refinement requires a full validator export (--rpki-vrps)"}
+		return &ErrorValidation{Field: FieldRefine, Reason: "refinement requires a full validator export (--rpki-vrps)"}
 	}
 
 	return nil

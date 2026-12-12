@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/jonreyna/bgpsieve/asn"
+
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
@@ -36,7 +38,7 @@ func TestRFC6811TruthTable(t *testing.T) {
 	cases := []struct {
 		name   string
 		prefix string
-		origin uint32
+		origin asn.ASN
 		want   rpki.State
 	}{
 		{name: "exact_match_default_maxlen", prefix: "192.0.2.0/24", origin: 100, want: rpki.Valid},
@@ -106,7 +108,7 @@ func TestRFC6811TruthTable(t *testing.T) {
 
 // linearValidate is a slow, obviously correct reference implementation of
 // RFC 6811 Route Origin Validation used for property-based cross-checks.
-func linearValidate(vrps []rpki.VRP, prefix netip.Prefix, origin uint32) rpki.State {
+func linearValidate(vrps []rpki.VRP, prefix netip.Prefix, origin asn.ASN) rpki.State {
 
 	prefix = prefix.Masked()
 	covered := false
@@ -147,7 +149,7 @@ func TestPropertyValidateMatchesLinearOracle(t *testing.T) {
 				vrps = append(vrps, rpki.VRP{
 					Prefix:    netip.PrefixFrom(netip.AddrFrom4(b), bits).Masked(),
 					MaxLength: uint8(ml),
-					ASN:       uint32(rng.IntN(5)), // includes AS0!
+					ASN:       asn.ASN(rng.IntN(5)), // includes AS0!
 				})
 			} else {
 				var data [16]byte
@@ -158,7 +160,7 @@ func TestPropertyValidateMatchesLinearOracle(t *testing.T) {
 				vrps = append(vrps, rpki.VRP{
 					Prefix:    netip.PrefixFrom(netip.AddrFrom16(data), bits).Masked(),
 					MaxLength: uint8(ml),
-					ASN:       uint32(rng.IntN(5)),
+					ASN:       asn.ASN(rng.IntN(5)),
 				})
 			}
 		}
@@ -183,7 +185,7 @@ func TestPropertyValidateMatchesLinearOracle(t *testing.T) {
 				prefix = netip.PrefixFrom(netip.AddrFrom16(b), 32+rng.IntN(17)).Masked()
 			}
 
-			origin := uint32(rng.IntN(6))
+			origin := asn.ASN(rng.IntN(6))
 			want := linearValidate(vrps, prefix, origin)
 			got := table.Validate(prefix, origin)
 			gotShuffled := tableShuffled.Validate(prefix, origin)

@@ -29,11 +29,9 @@ type Metadata struct {
 // EffectiveTimestamp returns the time the dataset's data dates from:
 // GeneratedAt when non-zero, otherwise ModifiedAt. It is zero when the
 // dataset declares neither.
-func (metadata *Metadata) EffectiveTimestamp() time.Time {
-
-	if metadata == nil {
-		return time.Time{}
-	}
+//
+//nolint:gocritic // A value receiver works on temporary metadata snapshots.
+func (metadata Metadata) EffectiveTimestamp() time.Time {
 
 	if !metadata.GeneratedAt.IsZero() {
 		return metadata.GeneratedAt
