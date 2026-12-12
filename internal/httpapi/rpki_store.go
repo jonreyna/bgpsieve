@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -141,26 +142,55 @@ func (store *RPKIStore) Start(ctx context.Context) <-chan struct{} {
 
 		defer close(done)
 
-		ticker := time.NewTicker(store.cfg.RefreshInterval)
-		defer ticker.Stop()
+		interval := store.cfg.RefreshInterval
+		retry := time.Duration(0)
+		if store.current.Load() == nil {
+			retry = min(firstRefreshRetry, interval)
+		}
+		timer := time.NewTimer(nextRefresh(interval, retry))
+		defer timer.Stop()
 
 		for {
 			select {
 			case <-ctx.Done():
 				return
 
-			case <-ticker.C:
+			case <-timer.C:
 				refreshCtx, cancel := context.WithTimeout(ctx, defaultRPKIHTTPTimeout)
-				if err := store.Refresh(refreshCtx); err != nil && store.logger != nil {
+				err := store.Refresh(refreshCtx)
+				cancel()
+				retry = refreshBackoff(interval, retry, err)
+				timer.Reset(nextRefresh(interval, retry))
+				if err != nil && store.logger != nil {
 					store.logger.DebugContext(ctx, "background rpki refresh returned error", slog.Any("error", err))
 				}
-
-				cancel()
 			}
 		}
 	}()
 
 	return done
+}
+
+const firstRefreshRetry = 5 * time.Second
+
+// Keep the configured cadence on success. Retry failures with bounded
+// exponential backoff and jitter to avoid synchronized validator fetches.
+func refreshBackoff(interval, previous time.Duration, err error) time.Duration {
+	if err == nil {
+		return 0
+	}
+	if previous == 0 {
+		return min(firstRefreshRetry, interval)
+	}
+	return previous + min(previous, interval-previous)
+}
+
+func nextRefresh(interval, retry time.Duration) time.Duration {
+	if retry == 0 {
+		return interval
+	}
+	//nolint:gosec // Load spreading requires no secret randomness.
+	return retry - rand.N(retry/4+1)
 }
 
 // Table returns the active [*rpki.Table] and its effective policy digest.

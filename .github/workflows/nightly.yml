@@ -51,22 +51,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Scans the binary in the newest published image against today's
-      # advisories, so a vulnerability disclosed after the image was built
-      # fails this job even when no code has changed.
-      - name: Extract bgpsieved from the latest image
-        run: |
-          set -euo pipefail
-          for platform in linux/amd64 linux/arm64; do
-            arch="${platform#linux/}"
-            docker pull --quiet --platform "${platform}" ghcr.io/jonreyna/bgpsieved:latest
-            container="$(docker create --platform "${platform}" ghcr.io/jonreyna/bgpsieved:latest)"
-            docker cp "${container}:/usr/local/bin/bgpsieved" "bgpsieved-${arch}"
-            docker rm "${container}"
-          done
-
-      - name: Run govulncheck on the image binaries
-        run: ./.githooks/pre-commit --vuln-binary bgpsieved-amd64 bgpsieved-arm64
+      - name: Verify and scan both platform binaries in each commit image
+        run: scripts/scan-images.sh "$GITHUB_SHA"
 
   # Lists every fuzz target so extended-fuzz can run each one in its own job.
   # Running them one after another in a single job outgrew its 90-minute

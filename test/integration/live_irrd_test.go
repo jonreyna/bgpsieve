@@ -5,12 +5,16 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jonreyna/bgpsieve/irrd"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 // TestLiveIRRdSmoke runs a small fixed set of queries serially against a live
@@ -41,6 +45,19 @@ func TestLiveIRRdSmoke(t *testing.T) {
 		if st, err := os.Stat(cBin); err == nil && !st.IsDir() {
 			hasCOracle = true
 		}
+	}
+
+	// A nonempty render alone cannot detect an empty pseudo-object reply.
+	client := irrd.NewClient(host, irrd.WithIOTimeout(15*time.Second))
+	defer func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	prefix := netip.MustParsePrefix("1.1.1.0/24")
+	table, err := rpki.LoadFromIRRd(ctx, client, rpki.IRRdOptions{Addr: host, Prefixes: []netip.Prefix{prefix}})
+	if err != nil || table.Len() == 0 || table.Validate(prefix, 13335) != rpki.Valid {
+		t.Fatalf("live covering lookup: records=%d err=%v", table.Len(), err)
 	}
 
 	// Keep live smoke queries strictly small and polite (<= 10 fixed queries).

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/asn"
 	"github.com/jonreyna/bgpsieve/expand"
@@ -321,6 +323,24 @@ func TestCacheKeyAndMemoryCacheByteBudget(t *testing.T) {
 	cache.Set(context.Background(), "k4", makeEntry(5))
 	if cache.Stats().Evictions == 0 {
 		t.Fatal("expected byte-budget LRU evictions")
+	}
+}
+
+func TestGlobalMissAllowance(t *testing.T) {
+	t.Parallel()
+	cache := httpapi.NewMemoryCache(8, time.Minute, time.Hour)
+	opts := &httpapi.CacheMiddlewareOptions{TTL: time.Minute, Misses: rate.NewLimiter(0, 1)}
+	exp := httpapi.ExpanderMiddlewareCache(cache, opts)(bgpsieve.ExpanderFunc(func(context.Context, *bgpsieve.ExpandRequest) (*bgpsieve.RawResult, error) {
+		return &bgpsieve.RawResult{V4: radix.NewTree(false), ASNs: asn.NewSet(), IRRdQueries: 1}, nil
+	}))
+	req := &bgpsieve.ExpandRequest{Objects: []string{"AS100"}}
+	for range 2 {
+		if _, err := exp.Expand(t.Context(), req); err != nil {
+			t.Fatalf("initial request or hit: %v", err)
+		}
+	}
+	if _, err := exp.Expand(t.Context(), &bgpsieve.ExpandRequest{Objects: []string{"AS101"}}); err == nil {
+		t.Fatal("second miss accepted")
 	}
 }
 

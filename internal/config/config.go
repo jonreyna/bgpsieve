@@ -60,6 +60,7 @@ const (
 	defaultReadTimeout       = 15 * time.Second
 	defaultWriteTimeout      = 60 * time.Second
 	defaultIdleTimeout       = 120 * time.Second
+	defaultShutdownDrain     = 5 * time.Second
 	defaultShutdownTimeout   = 15 * time.Second
 
 	defaultUpstreamTimeout = 30 * time.Second
@@ -108,6 +109,7 @@ func Default() *Config {
 			WriteTimeout:      defaultWriteTimeout,
 			IdleTimeout:       defaultIdleTimeout,
 			ShutdownTimeout:   defaultShutdownTimeout,
+			ShutdownDrain:     defaultShutdownDrain,
 		},
 		UI: UI{
 			Enabled: true,
@@ -118,7 +120,7 @@ func Default() *Config {
 		},
 		IRRd: IRRd{
 			DefaultBackend:  "ntt",
-			Identify:        "bgpsieve/1.0.0 (+https://github.com/jonreyna/bgpsieve)",
+			Identify:        "bgpsieve (+https://github.com/jonreyna/bgpsieve)",
 			UpstreamTimeout: defaultUpstreamTimeout,
 			Backends: map[string]string{
 				"ntt":  "rr.ntt.net:43",
@@ -409,6 +411,10 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 }
 
 func applyServerAndLogEnv(cfg *Config, getenv func(string) string) error {
+
+	if err := parseDurationEnv(getenv, "BGPSIEVE_SHUTDOWN_DRAIN", &cfg.Server.ShutdownDrain); err != nil {
+		return err
+	}
 
 	if v := strings.TrimSpace(getenv("BGPSIEVE_LISTEN")); v != "" {
 		cfg.Server.Listen = v
@@ -728,6 +734,10 @@ func validateServer(server *Server) error {
 
 	if server.ReadHeaderTimeout > server.ReadTimeout {
 		return fmt.Errorf("%w: server.read_header_timeout must be <= server.read_timeout", ErrInvalidConfig)
+	}
+
+	if server.ShutdownDrain < 0 {
+		return fmt.Errorf("%w: server.shutdown_drain cannot be negative", ErrInvalidConfig)
 	}
 
 	if server.HSTSMaxAge < 0 {

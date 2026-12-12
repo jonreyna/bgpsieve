@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	stdprometheus "github.com/prometheus/client_golang/prometheus"
 	promcollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"go.opentelemetry.io/otel/attribute"
@@ -377,11 +379,17 @@ func buildExpanderPipeline(
 	querier := buildQuerier(cfg, pool, irrdMetrics, statusTracker, tracer, logger)
 	cache := httpapi.NewMemoryCache(cfg.Cache.MaxEntries, cfg.Cache.TTL, cfg.Cache.StaleTTL)
 
+	var misses *rate.Limiter
+	if polite := cfg.IRRd.Polite; polite.Enabled {
+		misses = rate.NewLimiter(rate.Limit(polite.RequestsPerSecond), polite.Burst)
+	}
+
 	exp := bgpsieve.ExpanderChain(
 		obs.ExpanderMiddlewareLog(logger),
 		obs.ExpanderMiddlewareMetrics(svcMetrics),
 		obs.ExpanderMiddlewareTrace(tracer),
 		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{Group: group,
+			Misses:          misses,
 			TTL:             cfg.Cache.TTL,
 			StaleTTL:        cfg.Cache.StaleTTL,
 			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
@@ -460,6 +468,7 @@ func waitForShutdown(
 
 		case <-ctx.Done():
 			ready.Store(false)
+			time.Sleep(cfg.Server.ShutdownDrain)
 			if err := shutdownServers(baseCtx, cfg.Server.ShutdownTimeout, mainSrv, metricsSrv, logger); err != nil {
 				return err
 			}
@@ -647,7 +656,7 @@ func startRPKIManager(
 		err := mgr.Refresh(initCtx)
 		cancel()
 		if err != nil && logger != nil {
-			logger.WarnContext(ctx, "initial rpki vrps load failed", slog.Duration("retry_interval", cfg.RPKI.RefreshInterval))
+			logger.WarnContext(ctx, "initial rpki vrps load failed", slog.Duration("refresh_interval", cfg.RPKI.RefreshInterval))
 		}
 
 		<-mgr.Start(ctx)

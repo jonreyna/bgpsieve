@@ -24,6 +24,8 @@ type Server struct {
 	WriteTimeout time.Duration `yaml:"write_timeout"`
 	// IdleTimeout bounds how long keep-alive connections remain open while idle.
 	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	// ShutdownDrain waits after readiness drops before closing listeners.
+	ShutdownDrain time.Duration `yaml:"shutdown_drain"`
 	// ShutdownTimeout bounds graceful HTTP drain duration during SIGINT/SIGTERM.
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
 	// HSTSMaxAge is the max-age, rounded down to whole seconds, of the

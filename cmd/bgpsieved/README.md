@@ -87,6 +87,7 @@ bgpsieved --version
 | `BGPSIEVE_CORS_ALLOWED_ORIGINS` | Allowed browser origins, comma separated |
 | `BGPSIEVE_TRUSTED_PROXY_CIDRS` / `BGPSIEVE_TRUSTED_PROXY_HEADER` | Trusted proxy networks and client address header |
 | `BGPSIEVE_IRRD_IDENTIFY` / `BGPSIEVE_IRRD_UPSTREAM_TIMEOUT` | Registry identification and maximum upstream duration |
+| `BGPSIEVE_SHUTDOWN_DRAIN` | Wait after readiness drops before closing listeners (default 5 seconds, zero disables the wait) |
 | `BGPSIEVE_CACHE_MAX_ENTRIES` | Cache entry ceiling |
 | `BGPSIEVE_MAX_CONCURRENT_REQUESTS` | Concurrent generation ceiling |
 | `BGPSIEVE_RATE_LIMIT_RPM_PER_IP` / `BGPSIEVE_NOCACHE_LIMIT_RPM_PER_IP` | Requests per minute by client for general use and forced refresh |
@@ -135,6 +136,8 @@ curl -sS -X POST http://localhost:8080/v1/generate/batch \
 
 A file that omits `irrd.backends` inherits the default list. An explicit map replaces it. An empty map fails validation. The environment list replaces the file list and repeated `--backend` flags update named entries. The preview shows a backend name. Set `IRRD_SERVER` locally to its host and port.
 
+After a failed validator load, the service retries with randomized backoff starting within five seconds and doubling up to the configured refresh interval. A successful load restores the normal schedule.
+
 For Resource Public Key Infrastructure (RPKI) pruning, point `BGPSIEVE_RPKI_VRPS_PATH` at a validator export containing validated route origin authorization payloads (VRPs). Alternatively set `BGPSIEVE_RPKI_VRPS_URL` to an encrypted source. Cleartext is limited to numeric loopback addresses. Redirects cannot change host or scheme. The server uses the export timestamp, falling back to the file modification time or Last-Modified. Set `VRP_FILE` to the equivalent full export when running the preview locally.
 
 Check `/v1/rpki` before sending `rpki_drop_invalid=true`. The service returns 503 with Retry-After until it has fresh data. Empty, malformed or unexpectedly small replacements leave the last good snapshot active while fresh. A drop of more than half requires investigation. Both listeners require the same administrator credential for log-level changes and profiling. Without a credential those operations are disabled. Keep the metrics listener private.
@@ -159,6 +162,10 @@ curl -i -H "If-None-Match: ${ETAG}" http://localhost:8080/v1/prefix-lists/cisco/
 # Force fresh upstream IRRd lookup (subject to stricter per-IP no-cache rate limit)
 curl -sS -H 'Cache-Control: no-cache' http://localhost:8080/v1/prefix-lists/cisco/AS20597
 ```
+
+Internet Protocol version 6 (IPv6) clients share a /64 allowance and a second /48 allowance of four times that rate. Polite mode applies the configured registry rate and burst to new cache misses across all backends. Fresh hits and callers joining existing work consume no additional miss tokens.
+
+Generation requests share a deadline across all batch items. The service reserves up to one second before the configured write timeout for the error response. For Kubernetes, allow enough termination time for both `server.shutdown_drain` and `server.shutdown_timeout`, plus telemetry cleanup.
 
 ### Runtime Log Level Toggle & Cache Invalidation
 

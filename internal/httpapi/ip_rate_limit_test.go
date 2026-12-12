@@ -70,3 +70,19 @@ func TestPerIPLimiterTakeNRejectionKeepsTokens(t *testing.T) {
 		t.Fatal("standard tokens leaked by the rejected TakeN")
 	}
 }
+
+func TestAggregateIPv6Allowance(t *testing.T) {
+	t.Parallel()
+	limiter := httpapi.NewIPRateLimit(1, 1, 2)
+	for _, ip := range []string{"2001:db8:1:1::1", "2001:db8:1:2::1", "2001:db8:1:3::1", "2001:db8:1:4::1"} {
+		if !limiter.Allow(ip, false) {
+			t.Fatal(ip)
+		}
+	}
+	if limiter.Allow("2001:db8:1:5::1", false) {
+		t.Fatal("rotation evaded shared /48 allowance")
+	}
+	if !limiter.Allow("2001:db8:2::1", false) {
+		t.Fatal("unrelated network blocked")
+	}
+}

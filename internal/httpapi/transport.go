@@ -89,7 +89,8 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	encoder := encodeStreamingGenerateResponse(deps.Renderer)
 	mountGen := func(name string, dec kithttp.DecodeRequestFunc) http.Handler {
 		srv := kithttp.NewServer(buildEP(name), dec, encoder, serverOpts...)
-		return wrapGenerateTransport(name, sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, srv)
+		return wrapGenerateTransport(name, sharedSem, ipExtractor, deps.Limiter,
+			deps.Metrics, deps.Logger, deps.Config.Server.WriteTimeout, srv)
 	}
 
 	batchEP := endpoint.Chain(
@@ -102,7 +103,8 @@ func NewHandler(deps *ServerDeps) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/generate", mountGen("generate", decodeGenerateRequest(deps)))
 	mux.Handle("POST /v1/generate/batch", wrapGenerateTransport(
-		"generate_batch", sharedSem, ipExtractor, deps.Limiter, deps.Metrics, deps.Logger, batchSrv,
+		"generate_batch", sharedSem, ipExtractor, deps.Limiter,
+		deps.Metrics, deps.Logger, deps.Config.Server.WriteTimeout, batchSrv,
 	))
 	mux.Handle(
 		"GET /v1/prefix-lists/{vendor}/{object}",
@@ -252,13 +254,21 @@ func wrapGenerateTransport(
 	limiter *IPRateLimit,
 	metrics *obs.ServiceMetrics,
 	logger *slog.Logger,
+	writeTimeout time.Duration,
 	next http.Handler,
 ) http.Handler {
 
-	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 
 		ctx, tel := withRequestTelemetry(request.Context())
-		rec := &responseStatus{ResponseWriter: w}
+		// Leave time to encode a timeout response before the socket deadline.
+		if writeTimeout > 0 {
+			const reserveFraction = 10
+			bounded, cancel := context.WithTimeout(ctx, writeTimeout-min(time.Second, writeTimeout/reserveFraction))
+			defer cancel()
+			ctx = bounded
+		}
+		rec := &responseStatus{ResponseWriter: writer}
 		start := time.Now()
 
 		if metrics != nil && metrics.InFlight != nil {

@@ -11,10 +11,15 @@ import (
 	"golang.org/x/time/rate"
 )
 
+const (
+	networkMultiplier = 4
+	networkBits       = 48
+)
+
 // IPRateLimit enforces bounded per-client-IP token-bucket rate limits for both
 // normal requests and Cache-Control: no-cache bypass requests, evicting the
 // least-recently-used IP entry when MaxTrackedIPs is reached. IPv6 clients are
-// bucketed by /64 prefix to prevent trivial /128 address-rotation bypasses.
+// share a /64 bucket and a separate /48 allowance of four times that rate.
 type IPRateLimit struct {
 	mu         sync.Mutex
 	stdRPM     int
@@ -22,6 +27,7 @@ type IPRateLimit struct {
 	maxTracked int
 	order      *list.List
 	buckets    map[string]*list.Element
+	networks   *IPRateLimit
 }
 
 // NewIPRateLimit constructs a bounded [*IPRateLimit]. A zero RPM disables
@@ -33,6 +39,12 @@ func NewIPRateLimit(stdRPM, noCacheRPM, maxTracked int) *IPRateLimit {
 	}
 
 	return &IPRateLimit{
+		networks: &IPRateLimit{
+			stdRPM:     networkMultiplier * stdRPM,
+			noCacheRPM: networkMultiplier * noCacheRPM,
+			maxTracked: maxTracked,
+			order:      list.New(), buckets: make(map[string]*list.Element),
+		},
 		stdRPM:     stdRPM,
 		noCacheRPM: noCacheRPM,
 		maxTracked: maxTracked,
@@ -73,28 +85,34 @@ func (limiter *IPRateLimit) TakeN(addr string, noCache bool, count int) (time.Du
 
 	key := normalizeRateLimitKey(addr)
 	second := limiter.getOrCreate(key)
+	var network *ipBucket
+	if prefix, err := netip.ParsePrefix(key); err == nil && prefix.Addr().Is6() {
+		network = limiter.networks.getOrCreate(netip.PrefixFrom(prefix.Addr(), networkBits).Masked().String())
+	}
 	now := time.Now()
 
-	var stdRes, ncRes *rate.Reservation
-	if second.std != nil {
-		stdRes = second.std.ReserveN(now, count)
+	var reservations []*rate.Reservation
+	var wait time.Duration
+	for _, bucket := range []*ipBucket{network, second} {
+		if bucket == nil {
+			continue
+		}
+		if bucket.std != nil {
+			reservations = append(reservations, bucket.std.ReserveN(now, count))
+		}
+		if noCache && bucket.noCache != nil {
+			reservations = append(reservations, bucket.noCache.ReserveN(now, count))
+		}
 	}
-
-	if noCache && second.noCache != nil {
-		ncRes = second.noCache.ReserveN(now, count)
+	for _, res := range reservations {
+		wait = max(wait, reservationWait(res, now))
 	}
-
-	wait := max(reservationWait(stdRes, now), reservationWait(ncRes, now))
 	if wait == 0 {
 		return 0, true
 	}
-
-	for _, res := range []*rate.Reservation{stdRes, ncRes} {
-		if res != nil {
-			res.CancelAt(now)
-		}
+	for _, res := range reservations {
+		res.CancelAt(now)
 	}
-
 	return wait, false
 }
 
