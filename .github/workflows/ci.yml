@@ -71,6 +71,11 @@ jobs:
       - name: Unit tests (race)
         run: go test -race -shuffle=on -count=3 -coverprofile=coverage.out ./...
 
+      - name: Report cross-package statement coverage
+        run: |
+          go test -count=1 -coverpkg=./... -coverprofile=cross.out ./...
+          python3 scripts/coverage.py cross.out | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Integration tests (hermetic)
         run: go test -tags=integration -race -shuffle=on ./...
 

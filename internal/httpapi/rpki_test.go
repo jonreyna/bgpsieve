@@ -195,6 +195,21 @@ func TestHTTPAPIRPKIStatusPruningETagAndStale(t *testing.T) {
 			t.Fatalf("initial Refresh: %v", err)
 		}
 
+		const unsafeRequest = `{"objects":["AS-CUST"],"hyperaggregate":true,"rpki_drop_invalid":true}`
+		for _, test := range []struct {
+			name, body string
+			status     int
+		}{
+			{"/v1/generate", unsafeRequest, http.StatusBadRequest},
+			{"/v1/generate/batch", `{"requests":[` + unsafeRequest + `]}`, http.StatusOK},
+		} {
+			rec := httptest.NewRecorder()
+			httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, test.name, strings.NewReader(test.body)))
+			if rec.Code != test.status || !strings.Contains(rec.Body.String(), "hyperaggregate") || strings.Contains(rec.Body.String(), "permit ") {
+				t.Errorf("%s returned %d %s", test.name, rec.Code, rec.Body.String())
+			}
+		}
+
 		// SSRF guard: client-supplied rpki_vrps field must be rejected with 400.
 		rec := httptest.NewRecorder()
 		httpHandler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/generate",

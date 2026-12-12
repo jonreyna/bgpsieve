@@ -165,8 +165,10 @@ func validateTransformOptions(ipv4, ipv6 *radix.Tree, options *TransformOptions)
 		}
 	}
 
-	if options.RPKIDropInvalid && options.RPKITable == nil {
-		return &ErrorValidation{Field: fieldRPKIDropInvalid, Reason: "RPKI pruning requires a loaded VRP table"}
+	if options.RPKIDropInvalid {
+		if err := validatePruning(options.RPKITable, options.HyperAggregate); err != nil {
+			return err
+		}
 	}
 
 	if options.RefineLow == 0 && options.RefineHigh == 0 {
@@ -407,4 +409,21 @@ func countActiveEntries(tree *radix.Tree) int {
 	}
 
 	return n
+}
+
+// Hyper-aggregation discards length constraints and can introduce invalid parents.
+func validatePruning(table *rpki.Table, hyper bool) error {
+
+	if hyper {
+		return &ErrorValidation{
+			Field:  fieldHyperAggregate,
+			Reason: "hyper-aggregation is incompatible with RPKI pruning, use ordinary aggregation (-A)",
+		}
+	}
+
+	if table == nil {
+		return &ErrorValidation{Field: fieldRPKIDropInvalid, Reason: "RPKI pruning requires a loaded VRP table"}
+	}
+
+	return nil
 }

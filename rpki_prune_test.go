@@ -637,3 +637,65 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 		})
 	}
 }
+
+func TestPrunedSiblings(t *testing.T) {
+
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, parent, left, right string
+		length                    uint8
+		second                    asn.ASN
+	}{
+		{"same", "192.0.2.0/24", "192.0.2.0/25", "192.0.2.128/25", 25, 100},
+		{"mixed", "192.0.2.0/24", "192.0.2.0/25", "192.0.2.128/25", 25, 101},
+		{"v6", "2001:db8::/32", "2001:db8::/33", "2001:db8:8000::/33", 33, 100},
+		{"mixed6", "2001:db8::/32", "2001:db8::/33", "2001:db8:8000::/33", 33, 101},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			parent, left, right := mustTestPrefix(t, test.parent), mustTestPrefix(t, test.left), mustTestPrefix(t, test.right)
+			table := rpki.NewTable([]rpki.VRP{
+				{Prefix: parent, MaxLength: test.length - 1, ASN: 200},
+				{Prefix: left, MaxLength: test.length, ASN: 100},
+				{Prefix: right, MaxLength: test.length, ASN: uint32(test.second)},
+			}, nil)
+			raw := &bgpsieve.RawResult{Origins: expand.NewOriginIndex()}
+			tree := radix.IPv4Tree()
+			if parent.Addr().Is6() {
+				tree = radix.IPv6Tree()
+				raw.V6 = tree
+			} else {
+				raw.V4 = tree
+			}
+
+			tree.Insert(left)
+			tree.Insert(right)
+			raw.Origins.AddOrigin(left, 100, expand.OriginSourceIRR)
+			raw.Origins.AddOrigin(right, test.second, expand.OriginSourceIRR)
+			options := &bgpsieve.TransformOptions{RPKITable: table, RPKIDropInvalid: true, Aggregate: true}
+			result, err := bgpsieve.DefaultTransformer().Transform(t.Context(), raw, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entries := append(collectTreeEntries(result.V4), collectTreeEntries(result.V6)...)
+			if len(entries) != 1 || entries[0].Prefix != parent || !entries[0].IsAggregate || entries[0].AggregateLow != test.length || entries[0].AggregateHi != test.length {
+				t.Fatalf("ordinary aggregation widened or lost siblings: %+v", entries)
+			}
+
+			options.Aggregate = false
+			options.HyperAggregate = true
+			request := &bgpsieve.Request{Objects: []string{"AS100"}, HyperAggregate: true, RPKIDropInvalid: true, RPKITable: table}
+			var invalid *bgpsieve.ErrorValidation
+			if err := request.Validate(nil); !errors.As(err, &invalid) || invalid.Field != "hyperaggregate" {
+				t.Errorf("Validate returned %v", err)
+			}
+
+			if result, err := bgpsieve.DefaultTransformer().Transform(t.Context(), raw, options); result != nil || !errors.As(err, &invalid) || invalid.Field != "hyperaggregate" {
+				t.Errorf("hyper-aggregation returned %+v, %v", result, err)
+			}
+		})
+	}
+}

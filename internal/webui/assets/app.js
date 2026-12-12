@@ -80,7 +80,7 @@
     if (el("fail_on_missing").checked) {
       payload.fail_on_missing = true;
     }
-    if (state.rpkiEnabled && el("rpki_drop_invalid").checked) {
+    if (prefixMode && !payload.hyperaggregate && state.rpkiEnabled && el("rpki_drop_invalid").checked) {
       payload.rpki_drop_invalid = true;
       var policy = el("unknown_origin_policy").value;
       if (policy && policy !== "keep") {
@@ -259,14 +259,11 @@
 
   function syncGenerationControls(p) {
     var prefixMode = prefixModes.indexOf(p.generation) >= 0;
-    el("aggregate").disabled = !prefixMode;
-    el("hyperaggregate").disabled = !prefixMode;
+    el("aggregate").disabled = !prefixMode || !!p.hyperaggregate;
+    el("hyperaggregate").disabled = !prefixMode || !!p.aggregate || !!p.rpki_drop_invalid;
+    el("rpki_drop_invalid").disabled = !prefixMode || !!p.hyperaggregate;
+    el("unknown_origin_policy").disabled = !p.rpki_drop_invalid;
     el("generation-hint").hidden = p.compat !== "bgpq4";
-  }
-
-  function syncRPKIControls() {
-    el("unknown_origin_policy").disabled = !el("rpki_drop_invalid").checked;
-    updateCommandPreviews();
   }
 
   function syncVendorCapabilities() {
@@ -526,7 +523,6 @@
     el("generate-form").addEventListener("input", updateCommandPreviews);
     el("generate-form").addEventListener("change", updateCommandPreviews);
     el("vendor").addEventListener("change", syncVendorCapabilities);
-    el("rpki_drop_invalid").addEventListener("change", syncRPKIControls);
     el("refresh-status-btn").addEventListener("click", fetchStatusOnce);
 
     el("copy-config-btn").addEventListener("click", function () {

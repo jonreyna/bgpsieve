@@ -54,6 +54,16 @@ func TestCLIRPKIPruning(t *testing.T) {
 		]
 	}`, nowUnixSec)
 
+	t.Run("reject hyper with pruning", func(t *testing.T) {
+
+		t.Parallel()
+		var out, stderr bytes.Buffer
+		code := runWithExitCode(t.Context(), []string{"bgpsieve", "-h", srv.Addr(), "-H", "--rpki-drop-invalid", "--rpki-vrps", writeTempRPKIFile(t, "vrps.json", freshVRPJSON), "AS-CUST"}, emptyEnv, &out, &stderr)
+		if code != exitCodeError || out.Len() != 0 || !strings.Contains(stderr.String(), "hyperaggregate") {
+			t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), stderr.String())
+		}
+	})
+
 	t.Run("vrps_file_prunes_invalid_in_native_and_bgpq4_modes_with_debug_stats", func(t *testing.T) {
 
 		t.Parallel()
