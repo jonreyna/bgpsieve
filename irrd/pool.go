@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"sync"
+	"syscall"
 	"time"
 )
+
+const reasonTTL = "ttl"
 
 // Pool is a concurrency-safe, source-aware persistent IRRd connection pool.
 //
@@ -22,6 +26,9 @@ import (
 type Pool struct {
 	cfg PoolConfig
 
+	metricsMu   sync.Mutex
+	stop        chan struct{}
+	stopped     chan struct{}
 	mu          sync.Mutex
 	closed      bool
 	buckets     map[poolKey][]*pooledConn
@@ -35,13 +42,15 @@ type Pool struct {
 // to zero fields in cfg. Passing nil uses all default settings.
 func NewPool(cfg *PoolConfig) *Pool {
 
-	return &Pool{
+	pool := &Pool{stop: make(chan struct{}), stopped: make(chan struct{}),
 		cfg:     cfg.withDefaults(),
 		buckets: make(map[poolKey][]*pooledConn),
 		idleLRU: list.New(),
 		counts:  make(map[string]*backendCounts),
 		notify:  make(chan struct{}),
 	}
+	go pool.reapIdle()
+	return pool
 }
 
 // QueryBatch checks out (or dials) a connection matching (req.Addr, req.Sources),
@@ -82,6 +91,11 @@ func (pool *Pool) QueryBatch(ctx context.Context, req *BatchRequest) ([]Response
 			Sequential:  req.Sequential,
 		})
 
+		if errors.Is(queryErr, ErrExcludeUnsupported) && !pooled.client.Broken() {
+			pool.release(pooled)
+			return nil, queryErr
+		}
+
 		if queryErr != nil {
 			pool.discard(pooled, "error")
 			if attempt == 0 && reused && isRetryableStaleConnErr(queryErr) && ctx.Err() == nil {
@@ -114,6 +128,7 @@ func (pool *Pool) Close() error {
 	}
 
 	pool.closed = true
+	close(pool.stop)
 	var toClose []*pooledConn
 	for elem := pool.idleLRU.Front(); elem != nil; elem = elem.Next() {
 		if pc, ok := elem.Value.(*pooledConn); ok {
@@ -128,8 +143,10 @@ func (pool *Pool) Close() error {
 	pool.signalWaitersLocked()
 	pool.mu.Unlock()
 
+	<-pool.stopped
 	var firstErr error
 	for _, pc := range toClose {
+		pool.publishCounts(pc.backend)
 		if err := pc.client.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -157,6 +174,10 @@ func (pool *Pool) acquire(
 ) (*pooledConn, bool, error) {
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+
 		cand, evicted, needDial, waitCh, acqErr := pool.tryAcquireLocked(key, backend)
 		pool.closeEvicted(evicted)
 
@@ -214,12 +235,15 @@ func (pool *Pool) tryAcquireLocked(
 		counts.idle--
 
 		if pool.isExpiredLocked(cand, now) || cand.client.Broken() {
+			reason := reasonTTL
+			if cand.client.Broken() {
+				reason = "broken"
+			}
+
 			evicted = append(evicted, evictedConn{
 				pc:      cand,
-				reason:  "ttl",
+				reason:  reason,
 				backend: cand.backend,
-				active:  counts.active,
-				idle:    counts.idle,
 			})
 
 			continue
@@ -230,8 +254,6 @@ func (pool *Pool) tryAcquireLocked(
 		if pool.cfg.OnConnectionsChange != nil {
 			evicted = append(evicted, evictedConn{
 				backend: cand.backend,
-				active:  counts.active,
-				idle:    counts.idle,
 			})
 		}
 
@@ -243,13 +265,11 @@ func (pool *Pool) tryAcquireLocked(
 		back := pool.idleLRU.Back()
 		if victim, ok := back.Value.(*pooledConn); ok {
 			pool.removeIdleLocked(victim)
-			backendCount := pool.countsFor(victim.backend)
+
 			evicted = append(evicted, evictedConn{
 				pc:      victim,
 				reason:  "lru",
 				backend: victim.backend,
-				active:  backendCount.active,
-				idle:    backendCount.idle,
 			})
 		}
 	}
@@ -296,25 +316,16 @@ func (pool *Pool) dialReserved(
 		pool.activeConns--
 		bc := pool.countsFor(backend)
 		bc.active--
-		active, idle := bc.active, bc.idle
+
 		pool.signalWaitersLocked()
 		pool.mu.Unlock()
 
-		if pool.cfg.OnConnectionsChange != nil {
-			pool.cfg.OnConnectionsChange(backend, active, idle)
-		}
+		pool.publishCounts(backend)
 
 		return nil, err
 	}
 
-	pool.mu.Lock()
-	bc := pool.countsFor(backend)
-	active, idle := bc.active, bc.idle
-	pool.mu.Unlock()
-
-	if pool.cfg.OnConnectionsChange != nil {
-		pool.cfg.OnConnectionsChange(backend, active, idle)
-	}
+	pool.publishCounts(backend)
 
 	return &pooledConn{
 		key:      key,
@@ -340,14 +351,14 @@ func (pool *Pool) release(pooled *pooledConn) {
 		evictReason = evictReasonClosed
 
 	case pool.isLifetimeExpiredLocked(pooled, now):
-		evictReason = "ttl"
+		evictReason = reasonTTL
 
 	case len(pool.buckets[pooled.key]) >= pool.cfg.MaxIdlePerKey:
 		evictReason = "max_idle"
 	}
 
 	if evictReason != "" {
-		active, idle := counts.active, counts.idle
+
 		pool.signalWaitersLocked()
 		pool.mu.Unlock()
 
@@ -356,9 +367,7 @@ func (pool *Pool) release(pooled *pooledConn) {
 			pool.cfg.OnEvict(pooled.backend, evictReason)
 		}
 
-		if pool.cfg.OnConnectionsChange != nil {
-			pool.cfg.OnConnectionsChange(pooled.backend, active, idle)
-		}
+		pool.publishCounts(pooled.backend)
 
 		return
 	}
@@ -367,13 +376,11 @@ func (pool *Pool) release(pooled *pooledConn) {
 	pooled.lruElem = pool.idleLRU.PushFront(pooled)
 	pool.buckets[pooled.key] = append(pool.buckets[pooled.key], pooled)
 	counts.idle++
-	active, idle := counts.active, counts.idle
+
 	pool.signalWaitersLocked()
 	pool.mu.Unlock()
 
-	if pool.cfg.OnConnectionsChange != nil {
-		pool.cfg.OnConnectionsChange(pooled.backend, active, idle)
-	}
+	pool.publishCounts(pooled.backend)
 }
 
 func (pool *Pool) discard(pooled *pooledConn, reason string) {
@@ -382,7 +389,7 @@ func (pool *Pool) discard(pooled *pooledConn, reason string) {
 	pool.activeConns--
 	bc := pool.countsFor(pooled.backend)
 	bc.active--
-	active, idle := bc.active, bc.idle
+
 	pool.signalWaitersLocked()
 	pool.mu.Unlock()
 
@@ -391,9 +398,7 @@ func (pool *Pool) discard(pooled *pooledConn, reason string) {
 		pool.cfg.OnEvict(pooled.backend, reason)
 	}
 
-	if pool.cfg.OnConnectionsChange != nil {
-		pool.cfg.OnConnectionsChange(pooled.backend, active, idle)
-	}
+	pool.publishCounts(pooled.backend)
 }
 
 func (pool *Pool) removeIdleLocked(pooled *pooledConn) {
@@ -430,9 +435,7 @@ func (pool *Pool) closeEvicted(evicted []evictedConn) {
 			}
 		}
 
-		if pool.cfg.OnConnectionsChange != nil {
-			pool.cfg.OnConnectionsChange(evVal.backend, evVal.active, evVal.idle)
-		}
+		pool.publishCounts(evVal.backend)
 	}
 }
 
@@ -467,13 +470,59 @@ func (pool *Pool) signalWaitersLocked() {
 
 func isRetryableStaleConnErr(err error) bool {
 
-	return err != nil &&
-		!errors.Is(err, io.ErrUnexpectedEOF) &&
-		!errors.Is(err, context.Canceled) &&
-		!errors.Is(err, context.DeadlineExceeded) &&
-		!errors.Is(err, ErrInvalidSource) &&
-		!errors.Is(err, ErrInvalidCommand) &&
-		!errors.Is(err, ErrExcludeUnsupported) &&
-		!errors.Is(err, ErrPayloadTooLarge) &&
-		!errors.Is(err, ErrMalformedReply)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, net.ErrClosed)
+}
+
+// Serialize callbacks and sample counts under the pool lock to avoid publishing
+// an old observation after a newer update. Never run callbacks under pool.mu.
+func (pool *Pool) publishCounts(backend string) {
+
+	if pool.cfg.OnConnectionsChange == nil {
+		return
+	}
+
+	pool.metricsMu.Lock()
+	defer pool.metricsMu.Unlock()
+	pool.mu.Lock()
+	counts := *pool.countsFor(backend)
+	pool.mu.Unlock()
+	pool.cfg.OnConnectionsChange(backend, counts.active, counts.idle)
+}
+
+func (pool *Pool) reapIdle() {
+
+	defer close(pool.stopped)
+	ticker := time.NewTicker(pool.cfg.MaxIdleTime)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-pool.stop:
+			return
+		case now := <-ticker.C:
+			pool.expireIdle(now)
+		}
+	}
+}
+
+func (pool *Pool) expireIdle(now time.Time) {
+
+	pool.mu.Lock()
+	var expired []evictedConn
+	for elem := pool.idleLRU.Back(); elem != nil; {
+		previous := elem.Prev()
+		if item, ok := elem.Value.(*pooledConn); ok && pool.isExpiredLocked(item, now) {
+			pool.removeIdleLocked(item)
+			expired = append(expired, evictedConn{pc: item, backend: item.backend, reason: reasonTTL})
+		}
+
+		elem = previous
+	}
+
+	pool.mu.Unlock()
+	pool.closeEvicted(expired)
 }

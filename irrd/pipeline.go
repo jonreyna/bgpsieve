@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,7 +31,7 @@ type Pipeline struct {
 	window          int
 	maxPayloadBytes int
 	ioTimeout       time.Duration
-	broken          bool
+	broken          atomic.Bool
 }
 
 // NewPipeline wraps an already-handshaked IRRd connection in a full-duplex
@@ -72,9 +73,7 @@ func NewPipeline(
 // Broken reports whether a transport or framing error has desynchronized the
 // underlying connection so it must not be reused.
 func (pipeline *Pipeline) Broken() bool {
-	pipeline.mu.Lock()
-	defer pipeline.mu.Unlock()
-	return pipeline.broken
+	return pipeline.broken.Load()
 }
 
 // Execute runs commands using the pipeline's configured window depth.
@@ -108,7 +107,7 @@ func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []stri
 	pipeline.mu.Lock()
 	defer pipeline.mu.Unlock()
 
-	if pipeline.broken {
+	if pipeline.broken.Load() {
 		return nil, fmt.Errorf("%w: connection broken", ErrMalformedReply)
 	}
 
@@ -117,7 +116,7 @@ func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []stri
 	}
 
 	if err := pipeline.applyDeadline(ctx); err != nil {
-		pipeline.broken = true
+		pipeline.broken.Store(true)
 		return nil, err
 	}
 
@@ -132,12 +131,12 @@ func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []stri
 	defer func() {
 
 		if !stopCancel() {
-			pipeline.broken = true
+			pipeline.broken.Store(true)
 		}
 
-		if !pipeline.broken {
+		if !pipeline.broken.Load() {
 			if dlErr := pipeline.conn.SetDeadline(time.Time{}); dlErr != nil {
-				pipeline.broken = true
+				pipeline.broken.Store(true)
 			}
 		}
 	}()
@@ -146,9 +145,7 @@ func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []stri
 }
 
 func (pipeline *Pipeline) markBroken() {
-	pipeline.mu.Lock()
-	pipeline.broken = true
-	pipeline.mu.Unlock()
+	pipeline.broken.Store(true)
 }
 
 func (pipeline *Pipeline) applyDeadline(ctx context.Context) error {
@@ -185,7 +182,7 @@ func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, 
 		<-slots
 		if err != nil {
 			readErr = err
-			pipeline.broken = true
+			pipeline.broken.Store(true)
 			close(readStop)
 			if dlErr := pipeline.conn.SetDeadline(time.Now()); dlErr != nil {
 				break
@@ -199,7 +196,7 @@ func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, 
 
 	writeErr := <-writerDone
 	if writeErr != nil {
-		pipeline.broken = true
+		pipeline.broken.Store(true)
 	}
 
 	if readErr != nil {

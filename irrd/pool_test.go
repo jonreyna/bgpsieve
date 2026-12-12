@@ -454,3 +454,60 @@ func TestPoolReleaseEdgeCasesAndValidation(t *testing.T) {
 		t.Fatalf("in-flight query during pool Close failed: %v", qErr)
 	}
 }
+
+func TestDirectSessionIsolation(t *testing.T) {
+
+	t.Parallel()
+	server, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = server.Close() })
+	server.SetFixture("RIPE", "!iAS-ROOT,1", "AS100")
+	server.SetFixture("RADB", "!iAS-ROOT,1", "AS200")
+	client := NewClient(server.Addr())
+	t.Cleanup(func() { _ = client.Close() })
+	for _, test := range []struct{ name, want string }{
+		{"RIPE", "AS100"}, {"RADB", "AS200"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			for range 10 {
+				result, queryErr := client.QueryBatch(t.Context(), &BatchRequest{Sources: []string{test.name}, ExcludeSets: []string{"AS-OTHER"}, Commands: []string{"!iAS-ROOT,1"}})
+				if queryErr != nil || len(result) != 1 || !slices.Equal(result[0].Tokens, []string{test.want}) {
+					t.Fatalf("result=%v err=%v", result, queryErr)
+				}
+			}
+		})
+	}
+}
+
+func TestIdleReaping(t *testing.T) {
+
+	t.Parallel()
+	// A single idle session must expire without any subsequent checkout.
+	server, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = server.Close() }()
+	expired := make(chan string, 1)
+	pool := NewPool(&PoolConfig{MaxIdleTime: 10 * time.Millisecond, OnEvict: func(_, reason string) { expired <- reason }})
+	defer func() { _ = pool.Close() }()
+	_, err = pool.QueryBatch(t.Context(), &BatchRequest{Addr: server.Addr(), Commands: []string{"!gas100"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case reason := <-expired:
+		if reason != "ttl" {
+			t.Fatal(reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle connection was retained")
+	}
+}
