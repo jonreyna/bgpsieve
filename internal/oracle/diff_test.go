@@ -486,7 +486,6 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 	t.Parallel()
 
-	cBin := resolveCBinary(t)
 	goBin := buildGoCLI(t)
 	srv := setupOracleServer(t)
 
@@ -529,7 +528,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 		t.Parallel()
 
 		for _, flags := range [][]string{{"-f0", "AS100"}, {"-Uf0", "AS100"}} {
-			cOut, _, _ := runCLI(t, cBin, append([]string{"-h", srv.Addr()}, flags...), nil)
+			cOut, _, _ := runCLI(t, resolveCBinary(t), append([]string{"-h", srv.Addr()}, flags...), nil)
 			goOut, goErr, goCode := runCLI(t, goBin, append([]string{"-h", srv.Addr()}, flags...), nil)
 			if goCode != 0 || strings.Contains(goOut, "deny .*") {
 				t.Fatalf("Go %v failed or emitted spurious deny: code=%d err=%q out=%q", flags, goCode, goErr, goOut)
@@ -546,7 +545,7 @@ func TestIntentionalCBugFixes(t *testing.T) {
 
 		t.Parallel()
 
-		cOut, _, _ := runCLI(t, cBin, []string{"-E", "192.0.2.1/32"}, nil)
+		cOut, _, _ := runCLI(t, resolveCBinary(t), []string{"-E", "192.0.2.1/32"}, nil)
 		goOut, goErr, goCode := runCLI(t, goBin, []string{"-E", "192.0.2.1/32"}, nil)
 		if goCode != 0 || !strings.Contains(goOut, "permit ip host 192.0.2.1 host 255.255.255.255") {
 			t.Fatalf("Go EACL /32 failed: code=%d err=%q out=%q", goCode, goErr, goOut)

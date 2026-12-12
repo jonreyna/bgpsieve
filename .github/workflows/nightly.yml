@@ -92,8 +92,10 @@ jobs:
           set -euo pipefail
           module="$(go list -m)"
           targets='[]'
-          for pkg in $(go list ./...); do
-            for target in $(go test -list='^Fuzz' "${pkg}" | grep '^Fuzz' || true); do
+          packages=$(go list ./...)
+          for pkg in ${packages}; do
+            names=$(go test -list='^Fuzz' "${pkg}" | awk '/^Fuzz/{print $1}')
+            for target in ${names}; do
               targets="$(jq -c --arg module "${module}" --arg pkg "${pkg}" --arg target "${target}" \
                 '. + [{
                   pkg: $pkg,

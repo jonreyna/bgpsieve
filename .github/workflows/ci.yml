@@ -40,7 +40,8 @@ jobs:
       - name: Verify go doc
         run: |
           set -euo pipefail
-          for pkg in $(go list ./...); do
+          packages=$(go list ./...)
+          for pkg in ${packages}; do
             go doc -all "${pkg}" >/dev/null
           done
 
@@ -136,14 +137,32 @@ jobs:
       - name: Run C-oracle differential tests
         run: |
           set -euo pipefail
-          if [[ -d internal/oracle ]]; then
-            BGPQ3_BIN="${PWD}/.cache/bin/bgpq3" \
-            BGPQ4_BIN="${PWD}/.cache/bin/bgpq4" \
-            BGPQ4_112_BIN="${PWD}/.cache/bin/bgpq4-1.12" \
-              go test -race -shuffle=on -v ./internal/oracle/...
-          else
-            echo "internal/oracle not yet implemented; reference C builds verified."
-          fi
+          export BGPQ3_BIN="$PWD/.cache/bin/bgpq3"
+          export BGPQ4_BIN="$PWD/.cache/bin/bgpq4"
+          export BGPQ4_112_BIN="$PWD/.cache/bin/bgpq4-1.12"
+          for binary in "$BGPQ3_BIN" "$BGPQ4_BIN" "$BGPQ4_112_BIN"; do
+            test -x "$binary"
+          done
+          go test -count=1 -race -shuffle=on -json ./internal/oracle/... |
+            python3 scripts/check-suites.py TestCOracleDifferentialSuite TestBgpq4OracleDifferentialSuite TestBgpq4v112Oracle
+
+  routers:
+    name: Router syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Compare permitted routes and parse router configurations
+        run: |
+          set -euo pipefail
+          go test -count=1 -run '^TestPermittedRoutes$' -json . | python3 scripts/check-suites.py TestPermittedRoutes
+          scripts/check-routers.sh
 
   smoke-fuzz:
     name: Smoke Fuzz
@@ -161,8 +180,9 @@ jobs:
         run: |
           set -euo pipefail
           found=0
-          for pkg in $(go list ./...); do
-            targets=$(go test -list='^Fuzz' "${pkg}" | grep '^Fuzz' || true)
+          packages=$(go list ./...)
+          for pkg in ${packages}; do
+            targets=$(go test -list='^Fuzz' "${pkg}" | awk '/^Fuzz/{print $1}')
             for target in ${targets}; do
               found=1
               echo "Fuzzing ${pkg} :: ${target}"
@@ -170,5 +190,6 @@ jobs:
             done
           done
           if [[ "${found}" -eq 0 ]]; then
-            echo "No fuzz targets defined yet."
+            echo "::error::No fuzz targets found"
+            exit 1
           fi
