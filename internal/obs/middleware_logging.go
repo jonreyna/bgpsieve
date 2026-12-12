@@ -2,8 +2,11 @@ package obs
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/go-kit/kit/ratelimit"
 
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/irrd"
@@ -36,6 +39,9 @@ func ExpanderMiddlewareLog(logger *slog.Logger) bgpsieve.ExpanderMiddleware {
 				objectCount = len(req.Objects)
 			}
 
+			if errors.Is(err, context.Canceled) || errors.Is(err, ratelimit.ErrLimited) {
+				return nil, err
+			}
 			if err != nil {
 				logger.ErrorContext(ctx, "irrd expansion failed",
 					slog.String(labelBackend, backend),

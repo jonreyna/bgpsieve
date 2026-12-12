@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -26,7 +28,7 @@ func loadStaticRPKITable(ctx context.Context, record *rpkiCLIConfig) (*rpki.Tabl
 	opts := &rpki.LoadOptions{
 		MaxAge:   record.maxAge,
 		MaxBytes: record.maxBytes,
-		Source:   record.vrpsSource,
+		Source:   "local file",
 	}
 
 	var (
@@ -41,7 +43,7 @@ func loadStaticRPKITable(ctx context.Context, record *rpkiCLIConfig) (*rpki.Tabl
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, validatorInputError(err)
 	}
 
 	return applyOptionalSLURM(ctx, tbl, record)
@@ -51,28 +53,32 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("%w: invalid --rpki-vrps URL %q", errInvalidVRPSource, rawURL)
+		return nil, fmt.Errorf("%w: invalid --rpki-vrps URL", errInvalidVRPSource)
 	}
 
 	//nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("invalid --rpki-vrps URL %q: %w", rawURL, err)
+		return nil, fmt.Errorf("%w: invalid --rpki-vrps URL", errInvalidVRPSource)
 	}
 
+	opts.Source = parsed.Scheme + " source"
 	req.Header.Set("User-Agent", "bgpsieve/"+version)
 	client := &http.Client{Timeout: vrpHTTPTimeout}
 
 	//nolint:gosec,nolintlint // G704: the CLI fetches the operator's --rpki-vrps URL; gosec flags it on some runs only.
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch VRP URL %q: %w", rawURL, err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("fetch VRP URL: %w", errInvalidVRPSource)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close() //nolint:errcheck,gosec // G104: returning HTTP status error
 		return nil, fmt.Errorf(
-			"fetch VRP URL %q (%w): unexpected HTTP status %d", rawURL, errUnexpectedStatus, resp.StatusCode,
+			"fetch VRP URL (%w): unexpected HTTP status %d", errUnexpectedStatus, resp.StatusCode,
 		)
 	}
 
@@ -87,7 +93,7 @@ func loadVRPsFromURL(ctx context.Context, rawURL string, opts *rpki.LoadOptions)
 	}
 
 	if closeErr != nil {
-		return nil, fmt.Errorf("close VRP URL response %q: %w", rawURL, closeErr)
+		return nil, fmt.Errorf("close VRP response: %w", errInvalidVRPSource)
 	}
 
 	return table, nil
@@ -101,10 +107,18 @@ func applyOptionalSLURM(ctx context.Context, tbl *rpki.Table, record *rpkiCLICon
 
 	s, err := rpki.LoadSLURMFile(ctx, record.slurmPath, record.maxBytes)
 	if err != nil {
-		return nil, err
+		return nil, validatorInputError(err)
 	}
 
 	return rpki.ApplySLURM(tbl, s), nil
+}
+
+// Retain the underlying reason for a file failure without printing paths.
+func validatorInputError(err error) error {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return fmt.Errorf("read local validator input: %w", pathErr.Err)
+	}
+	return err
 }
 
 func isHTTPURL(raw string) bool {

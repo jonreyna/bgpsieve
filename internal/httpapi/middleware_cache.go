@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-kit/kit/ratelimit"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 
@@ -210,7 +211,7 @@ func recordSingleflightOutcome(
 
 func isStaleEligibleError(err error) bool {
 
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ratelimit.ErrLimited) {
 		return false
 	}
 

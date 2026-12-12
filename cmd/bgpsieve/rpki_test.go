@@ -429,11 +429,16 @@ func TestCLIRPKIVRPURLLoading(t *testing.T) {
 				httpSrv.Close()
 			}
 
-			args := append([]string{"bgpsieve", "-h", srv.Addr(), "--rpki-vrps", httpSrv.URL, "--rpki-drop-invalid"}, test.extraArgs...)
+			args := append([]string{"bgpsieve", "-h", srv.Addr(), "--rpki-vrps",
+				httpSrv.URL + "/private-test-location", "--rpki-drop-invalid"}, test.extraArgs...)
 			var out, errBuf bytes.Buffer
 			code := runWithExitCode(context.Background(), append(args, "AS-CUST"), emptyEnv, &out, &errBuf)
 			if code != test.wantCode {
 				t.Fatalf("code = %d, want %d; stderr=%q", code, test.wantCode, errBuf.String())
+			}
+
+			if strings.Contains(errBuf.String(), "private-test-location") {
+				t.Fatal("private validator location disclosed")
 			}
 
 			if !strings.Contains(errBuf.String(), test.wantStderr) {
@@ -457,5 +462,21 @@ func TestIRRRefineRejected(t *testing.T) {
 				t.Fatalf("code %d, %s", code, stderr.String())
 			}
 		})
+	}
+}
+
+func TestValidatorLocationStaysPrivate(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	for _, source := range []string{server.URL + "/private-test-location?example=fixture", "https://invalid%zz/private-test-location", "/private-test-location/missing.json"} {
+		var out, stderr bytes.Buffer
+		args := []string{"bgpsieve", "--rpki-vrps", source, "--rpki-drop-invalid", "192.0.2.0/24"}
+		code := runWithExitCode(t.Context(), args, emptyEnv, &out, &stderr)
+		if code == exitCodeOK || out.Len() != 0 || strings.Contains(stderr.String(), "private-test-location") {
+			t.Errorf("source disclosed or silently accepted, code=%d", code)
+		}
 	}
 }

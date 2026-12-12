@@ -324,7 +324,9 @@ func finalizeTransportTelemetry(
 ) {
 
 	status := strconv.Itoa(statusCode)
-	if tel.aborted {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		status = "499"
+	} else if tel.aborted {
 		status = "aborted"
 	}
 
@@ -347,6 +349,10 @@ func finalizeTransportTelemetry(
 	}
 
 	durMs := elapsed.Milliseconds()
+	if status == "499" {
+		logger.DebugContext(ctx, "client disconnected", slog.String("method", method))
+		return
+	}
 	if statusCode >= 400 || tel.err != nil {
 		logEndpointError(ctx, logger, method, tel.vendor, tel.generation, status, durMs, tel.err)
 		return
@@ -429,6 +435,9 @@ func streamPlainText(
 }
 
 func encodeProblemJSON(ctx context.Context, err error, writer http.ResponseWriter) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
 
 	if tel := requestTelemetryFromContext(ctx); tel != nil && tel.err == nil {
 		tel.err = err
