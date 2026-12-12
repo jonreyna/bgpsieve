@@ -511,3 +511,22 @@ func TestExplicitBackendMap(t *testing.T) {
 		})
 	}
 }
+
+func TestDrainBeforeShutdown(t *testing.T) {
+	t.Parallel()
+	cfg, err := loadDrainConfig(t, "250ms")
+	if err != nil || cfg.Server.ShutdownDrain != 250*time.Millisecond {
+		t.Fatal(err)
+	}
+	if _, err := loadDrainConfig(t, "-1s"); err == nil {
+		t.Fatal("negative drain accepted")
+	}
+	if config.Default().Server.ShutdownDrain != 5*time.Second {
+		t.Fatal("missing default drain")
+	}
+}
+
+func loadDrainConfig(t *testing.T, duration string) (*config.Config, error) {
+	t.Helper()
+	return config.Load(&config.LoadOptions{Getenv: mapEnv(map[string]string{"BGPSIEVE_SHUTDOWN_DRAIN": duration})})
+}

@@ -10,6 +10,9 @@ type responseStatus struct {
 	status int
 }
 
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (recorder *responseStatus) Unwrap() http.ResponseWriter { return recorder.ResponseWriter }
+
 // WriteHeader captures the initial HTTP status code before forwarding it.
 func (recorder *responseStatus) WriteHeader(code int) {
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -59,6 +60,10 @@ func ExpanderMiddlewareCache(cache RawCache, opts *CacheMiddlewareOptions) bgpsi
 			if cache == nil || cfg.TTL <= 0 {
 				if err := ctx.Err(); err != nil {
 					return nil, err
+				}
+
+				if !cfg.allowMiss() {
+					return nil, &errorRateLimited{retryAfter: time.Second}
 				}
 
 				tCtx, cancel := context.WithTimeout(ctx, cfg.UpstreamTimeout)
@@ -121,6 +126,10 @@ func expandWithCache(
 				return hit, nil
 			}
 
+			if !cfg.allowMiss() {
+				return nil, &errorRateLimited{retryAfter: time.Second}
+			}
+
 			raw, expErr := next.Expand(detachedCtx, req)
 			if expErr != nil {
 				// Carry upstream error and stale entry inside singleflightOutcome for leader and waiters.
@@ -140,14 +149,9 @@ func expandWithCache(
 	}
 
 	if res.upstreamErr != nil {
-		staleEntry := res.stale
-		staleFound := staleEntry != nil
-		if !staleFound {
-			staleEntry = existing
-			staleFound = found
-		}
+		staleEntry := cmp.Or(res.stale, existing)
 
-		return handleUpstreamCacheError(ctx, req, cache, cfg, span, staleEntry, staleFound, nowFn(), res.upstreamErr)
+		return handleUpstreamCacheError(ctx, req, cache, cfg, span, staleEntry, staleEntry != nil, nowFn(), res.upstreamErr)
 	}
 
 	recordSingleflightOutcome(ctx, cache, cfg, span, res, shared)

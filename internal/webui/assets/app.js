@@ -335,7 +335,11 @@
     el("rpki-options").hidden = !state.rpkiEnabled;
 
     var rpkiEl = el("status-rpki");
-    rpkiEl.hidden = !state.rpkiEnabled;
+    rpkiEl.hidden = false;
+    if (!state.rpkiEnabled) {
+      rpkiEl.textContent = "Origin validation (RPKI) is off";
+      rpkiEl.className = "pill pill-muted";
+    }
     if (state.rpkiEnabled) {
       if (!rpki.loaded) {
         rpkiEl.textContent = "RPKI: VRPs not loaded";
