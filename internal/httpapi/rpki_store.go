@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -107,6 +108,11 @@ func (store *RPKIStore) Refresh(ctx context.Context) (err error) {
 
 	tbl, err := store.loadTable(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		err = safeLoadError(err)
 		store.recordRefreshError(ctx, err)
 		return err
 	}
@@ -306,7 +312,7 @@ func (store *RPKIStore) fetchURL(
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("%w: configured rpki.vrps_url %q", errInvalidVRPURL, rawURL)
+		return nil, errInvalidVRPURL
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), http.NoBody)
@@ -316,9 +322,22 @@ func (store *RPKIStore) fetchURL(
 
 	req.Header.Set("User-Agent", "bgpsieved/"+store.version)
 
-	resp, err := store.client.Do(req)
+	client := *store.client
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		const maxRedirects = 5
+		if len(via) >= maxRedirects || next.URL.Scheme != parsed.Scheme || !strings.EqualFold(next.URL.Host, parsed.Host) {
+			return http.ErrUseLastResponse
+		}
+
+		if store.client.CheckRedirect != nil {
+			return store.client.CheckRedirect(next, via)
+		}
+
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch configured RPKI VRPs: %w", err)
+		return nil, fmt.Errorf("%w: validator fetch failed", rpki.ErrInvalidVRP)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -421,4 +440,17 @@ func (store *RPKIStore) sourceType() string {
 	}
 
 	return sourceTypeNone
+}
+
+func safeLoadError(err error) error {
+
+	for _, kind := range []error{
+		rpki.ErrStaleData, rpki.ErrTooManyVRPs, rpki.ErrPayloadTooLarge, errUnexpectedStatus, errInvalidVRPURL,
+	} {
+		if errors.Is(err, kind) {
+			return kind
+		}
+	}
+
+	return rpki.ErrInvalidVRP
 }

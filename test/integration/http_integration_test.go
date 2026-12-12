@@ -88,7 +88,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	)
 
 	cmd.Env = append(scrubDaemonEnv(os.Environ()),
-		"BGPSIEVE_ADMIN_TOKEN=integration-secret",
+		"BGPSIEVE_ADMIN_TOKEN=fixture-for-administrative-tests-only",
 		"OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL+"/v1/traces",
 	)
 
@@ -204,6 +204,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 
 	// 4. Internal PUT /admin/log-level updates slog level dynamically.
 	lvlReq, _ := http.NewRequestWithContext(ctx, http.MethodPut, metricsURL+"/admin/log-level", strings.NewReader(`{"level":"debug"}`))
+	lvlReq.Header.Set("Authorization", "Bearer fixture-for-administrative-tests-only")
 	lvlResp, err := client.Do(lvlReq)
 	if err != nil {
 		t.Fatalf("PUT /admin/log-level: %v", err)

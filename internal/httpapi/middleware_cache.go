@@ -99,6 +99,7 @@ func expandWithCache(
 	}
 
 	if bypass {
+		sfGroup = new(singleflight.Group)
 		span.AddEvent("cache.bypass_nocache")
 	} else {
 		span.AddEvent("cache.miss")

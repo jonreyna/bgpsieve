@@ -84,7 +84,16 @@ bgpsieved --version
 | `BGPSIEVE_MAX_ASNS_UNAUTH` / `BGPSIEVE_MAX_BATCH_UNAUTH` | Unauthenticated ASN and batch size safety caps |
 | `BGPSIEVE_MAX_PREFIXES` | Most prefixes one request, or one batch's items together, may emit (default 500000); a request's `max_prefixes` can only lower it |
 | `BGPSIEVE_TEMPLATE_DIR` | Startup-only directory of `*.tmpl` runtime vendor plugins |
-| `BGPSIEVE_ADMIN_TOKEN` | Bearer token gating `GET /v1/cache/stats`, `DELETE /v1/cache`, `PUT /admin/log-level`, and elevated batch/ASN limits |
+| `BGPSIEVE_CORS_ALLOWED_ORIGINS` | Allowed browser origins, comma separated |
+| `BGPSIEVE_TRUSTED_PROXY_CIDRS` / `BGPSIEVE_TRUSTED_PROXY_HEADER` | Trusted proxy networks and client address header |
+| `BGPSIEVE_IRRD_IDENTIFY` / `BGPSIEVE_IRRD_UPSTREAM_TIMEOUT` | Registry identification and maximum upstream duration |
+| `BGPSIEVE_CACHE_MAX_ENTRIES` | Cache entry ceiling |
+| `BGPSIEVE_MAX_CONCURRENT_REQUESTS` | Concurrent generation ceiling |
+| `BGPSIEVE_RATE_LIMIT_RPM_PER_IP` / `BGPSIEVE_NOCACHE_LIMIT_RPM_PER_IP` | Requests per minute by client for general use and forced refresh |
+| `BGPSIEVE_RPKI_VRPS_PATH` / `BGPSIEVE_RPKI_VRPS_URL` | Local or remote validation export, mutually exclusive |
+| `BGPSIEVE_RPKI_SLURM_PATH` | Optional local validation overrides |
+| `BGPSIEVE_RPKI_MAX_AGE` / `BGPSIEVE_RPKI_REFRESH_INTERVAL` | Maximum source age and time between reloads |
+| `BGPSIEVE_ADMIN_TOKEN` | Bearer token of at least 32 bytes gating `GET /v1/cache/stats`, `DELETE /v1/cache`, `PUT /admin/log-level`, and elevated batch/ASN limits |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP trace collector endpoint (e.g., `http://jaeger:4318`; noop when unset) |
 
 ## Embedded Web UI & Non-Polling Status Strip
@@ -121,6 +130,14 @@ curl -sS -X POST http://localhost:8080/v1/generate/batch \
     ]
   }'
 ```
+
+### Backend selection and route validation
+
+A file that omits `irrd.backends` inherits the default list. An explicit map replaces it. An empty map fails validation. The environment list replaces the file list and repeated `--backend` flags update named entries. The preview shows a backend name. Set `IRRD_SERVER` locally to its host and port.
+
+For Resource Public Key Infrastructure (RPKI) pruning, point `BGPSIEVE_RPKI_VRPS_PATH` at a validator export containing validated route origin authorization payloads (VRPs). Alternatively set `BGPSIEVE_RPKI_VRPS_URL` to an encrypted source. Cleartext is limited to numeric loopback addresses. Redirects cannot change host or scheme. The server uses the export timestamp, falling back to the file modification time or Last-Modified. Set `VRP_FILE` to the equivalent full export when running the preview locally.
+
+Check `/v1/rpki` before sending `rpki_drop_invalid=true`. The service returns 503 with Retry-After until it has fresh data. Empty, malformed or unexpectedly small replacements leave the last good snapshot active while fresh. A drop of more than half requires investigation. Both listeners require the same administrator credential for log-level changes and profiling. Without a credential those operations are disabled. Keep the metrics listener private.
 
 ### Strict inputs
 

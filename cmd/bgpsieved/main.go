@@ -407,7 +407,9 @@ func startMetricsServer(
 		return nil, nil //nolint:nilnil // Metrics server is optional when metrics_listen is empty.
 	}
 
-	metricsHandler := httpapi.NewAdminMetricsHandler(promReg, levelVar, cfg.Server.EnablePprof, logger)
+	metricsHandler := httpapi.NewAdminMetricsHandler(
+		promReg, levelVar, cfg.Server.EnablePprof, cfg.Security.AdminToken, logger,
+	)
 	metricsSrv := newHTTPServer(cfg, metricsHandler)
 	if cfg.Server.EnablePprof {
 		metricsSrv.WriteTimeout = 0

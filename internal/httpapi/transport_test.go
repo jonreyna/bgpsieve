@@ -385,7 +385,7 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 	}
 
 	// Internal metrics + pprof server.
-	metricsHandler := httpapi.NewAdminMetricsHandler(state.promReg, state.levelVar, true, nil)
+	metricsHandler := httpapi.NewAdminMetricsHandler(state.promReg, state.levelVar, true, "test-admin-secret", nil)
 	rec = httptest.NewRecorder()
 	metricsHandler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", http.NoBody))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bgpsieve_requests_total") {
@@ -394,6 +394,14 @@ func TestInfoStatusHealthAdminAndSecurity(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	metricsHandler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/pprof/", http.NoBody))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated profile returned %d", rec.Code)
+	}
+
+	authorized := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/", http.NoBody)
+	authorized.Header.Set("Authorization", "Bearer test-admin-secret")
+	rec = httptest.NewRecorder()
+	metricsHandler.ServeHTTP(rec, authorized)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("internal /debug/pprof/ failed: code=%d", rec.Code)
 	}
@@ -1161,6 +1169,25 @@ func TestStrictRootOutcomes(t *testing.T) {
 			state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(test.body)))
 			if rec.Code != test.status || (test.name == "batch" && !strings.Contains(rec.Body.String(), "not_found")) {
 				t.Errorf("status %d, %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestAuthenticatedReadPrivacy(t *testing.T) {
+
+	t.Parallel()
+	for _, header := range []string{"Bearer test-admin-secret", "Bearer invalid"} {
+		t.Run(header, func(t *testing.T) {
+
+			t.Parallel()
+			state := newTestStack(t, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/prefix-lists/cisco/AS-ELTEL", http.NoBody)
+			request.Header.Set("Authorization", header)
+			rec := httptest.NewRecorder()
+			state.handler.ServeHTTP(rec, request)
+			if rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "private") || !strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), "Authorization") {
+				t.Fatalf("cache headers %v", rec.Header())
 			}
 		})
 	}

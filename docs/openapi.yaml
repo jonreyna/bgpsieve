@@ -111,6 +111,7 @@ paths:
                 $ref: "#/components/schemas/ProblemDetails"
         "503":
           description: Upstream IRRd circuit breaker is open or server RPKI VRP dataset is stale
+          headers: {Retry-After: {schema: {type: string}}}
           content:
             application/problem+json:
               schema:
@@ -160,6 +161,7 @@ paths:
                 $ref: "#/components/schemas/ProblemDetails"
         "429":
           description: Per-IP rate limit or server concurrency limit exceeded
+          headers: {Retry-After: {schema: {type: string}}}
           content:
             application/problem+json:
               schema:
@@ -205,6 +207,48 @@ paths:
           in: query
           schema:
             type: string
+        - name: match
+          in: query
+          schema: {type: string}
+        - name: asn32
+          in: query
+          schema: {type: boolean}
+        - name: validate_asns
+          in: query
+          schema: {type: boolean}
+        - name: rpki_drop_invalid
+          in: query
+          schema: {type: boolean}
+        - name: unknown_origin_policy
+          in: query
+          schema: {type: string}
+        - name: unknown_origin
+          in: query
+          schema: {type: string}
+        - name: fail_on_missing
+          in: query
+          schema: {type: boolean}
+        - name: no_delete
+          in: query
+          schema: {type: boolean}
+        - name: asn
+          in: query
+          schema: {type: string}
+        - name: max_prefixes
+          in: query
+          schema: {type: integer}
+        - name: refine_low
+          in: query
+          schema: {type: integer}
+        - name: refine_high
+          in: query
+          schema: {type: integer}
+        - name: max_length
+          in: query
+          schema: {type: integer}
+        - name: max_depth
+          in: query
+          schema: {type: integer}
       responses:
         "200":
           description: Generated prefix-list
@@ -227,6 +271,16 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
+        "429":
+          description: Request limit exceeded
+          headers: {Retry-After: {schema: {type: string}}}
+        "502":
+          description: Registry unavailable
+        "503":
+          description: Stale data or open circuit
+          headers: {Retry-After: {schema: {type: string}}}
+        "504":
+          description: Registry timeout
 
   /v1/as-paths/{vendor}/{object}:
     get:
@@ -249,6 +303,66 @@ paths:
           in: query
           schema:
             type: string
+        - name: If-None-Match
+          in: header
+          schema: {type: string}
+        - name: backend
+          in: query
+          schema: {type: string}
+        - name: af
+          in: query
+          schema: {type: string}
+        - name: sources
+          in: query
+          schema: {type: string}
+        - name: match
+          in: query
+          schema: {type: string}
+        - name: aggregate
+          in: query
+          schema: {type: boolean}
+        - name: hyperaggregate
+          in: query
+          schema: {type: boolean}
+        - name: strip_bogons
+          in: query
+          schema: {type: boolean}
+        - name: asn32
+          in: query
+          schema: {type: boolean}
+        - name: validate_asns
+          in: query
+          schema: {type: boolean}
+        - name: rpki_drop_invalid
+          in: query
+          schema: {type: boolean}
+        - name: unknown_origin_policy
+          in: query
+          schema: {type: string}
+        - name: unknown_origin
+          in: query
+          schema: {type: string}
+        - name: fail_on_missing
+          in: query
+          schema: {type: boolean}
+        - name: no_delete
+          in: query
+          schema: {type: boolean}
+        - name: max_prefixes
+          in: query
+          schema: {type: integer}
+        - name: refine_low
+          in: query
+          schema: {type: integer}
+        - name: refine_high
+          in: query
+          schema: {type: integer}
+        - name: max_length
+          in: query
+          schema: {type: integer}
+        - name: max_depth
+          in: query
+          schema: {type: integer}
       responses:
         "200":
           description: Generated AS-path filter
@@ -259,6 +373,24 @@ paths:
             text/plain:
               schema:
                 type: string
+        "304":
+          description: Unchanged
+        "400":
+          description: Invalid options
+        "404":
+          description: Missing required object
+        "422":
+          description: Safety limit exceeded
+        "429":
+          description: Request limit exceeded
+          headers: {Retry-After: {schema: {type: string}}}
+        "502":
+          description: Registry unavailable
+        "503":
+          description: Stale data or open circuit
+          headers: {Retry-After: {schema: {type: string}}}
+        "504":
+          description: Registry timeout
 
   /v1/as-sets/{vendor}/{object}:
     get:
@@ -271,6 +403,69 @@ paths:
           in: query
           schema:
             type: string
+        - name: If-None-Match
+          in: header
+          schema: {type: string}
+        - name: backend
+          in: query
+          schema: {type: string}
+        - name: af
+          in: query
+          schema: {type: string}
+        - name: sources
+          in: query
+          schema: {type: string}
+        - name: match
+          in: query
+          schema: {type: string}
+        - name: aggregate
+          in: query
+          schema: {type: boolean}
+        - name: hyperaggregate
+          in: query
+          schema: {type: boolean}
+        - name: strip_bogons
+          in: query
+          schema: {type: boolean}
+        - name: asn32
+          in: query
+          schema: {type: boolean}
+        - name: validate_asns
+          in: query
+          schema: {type: boolean}
+        - name: rpki_drop_invalid
+          in: query
+          schema: {type: boolean}
+        - name: unknown_origin_policy
+          in: query
+          schema: {type: string}
+        - name: unknown_origin
+          in: query
+          schema: {type: string}
+        - name: fail_on_missing
+          in: query
+          schema: {type: boolean}
+        - name: no_delete
+          in: query
+          schema: {type: boolean}
+        - name: asn
+          in: query
+          schema: {type: string}
+        - name: max_prefixes
+          in: query
+          schema: {type: integer}
+        - name: refine_low
+          in: query
+          schema: {type: integer}
+        - name: refine_high
+          in: query
+          schema: {type: integer}
+        - name: max_length
+          in: query
+          schema: {type: integer}
+        - name: max_depth
+          in: query
+          schema: {type: integer}
       responses:
         "200":
           description: Generated AS-set
@@ -281,6 +476,24 @@ paths:
             text/plain:
               schema:
                 type: string
+        "304":
+          description: Unchanged
+        "400":
+          description: Invalid options
+        "404":
+          description: Missing required object
+        "422":
+          description: Safety limit exceeded
+        "429":
+          description: Request limit exceeded
+          headers: {Retry-After: {schema: {type: string}}}
+        "502":
+          description: Registry unavailable
+        "503":
+          description: Stale data or open circuit
+          headers: {Retry-After: {schema: {type: string}}}
+        "504":
+          description: Registry timeout
 
   /v1/info:
     get:
@@ -293,6 +506,12 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  version: {type: string}
+                  default_backend: {type: string}
+                  backends: {type: array}
+                  vendors: {type: array}
+                  limits: {type: object}
 
   /v1/status:
     get:
@@ -305,6 +524,11 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  public_polite_mode: {type: boolean}
+                  cache: {type: object}
+                  rpki: {type: object}
+                  limits: {type: object}
 
   /v1/rpki:
     get:
@@ -358,6 +582,28 @@ paths:
           description: Unauthorized
         "404":
           description: Admin endpoint disabled
+
+  /admin/log-level:
+    put:
+      operationId: setLogLevel
+      summary: Change logging verbosity on either listener
+      security: [{BearerAdmin: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level]
+              properties:
+                level: {type: string, enum: [debug, info, warn, error]}
+      responses:
+        "200": {description: Log level changed}
+        "400": {description: Invalid level}
+        "401": {description: Administrator authentication required}
+        "404": {description: Administration disabled}
+        "429": {description: Request limit exceeded, headers: {Retry-After: {schema: {type: string}}}}
+        "501": {description: Dynamic logging unavailable}
 
   /healthz:
     get:
@@ -546,6 +792,7 @@ components:
               type: integer
             cache_hit:
               type: boolean
+            unknown_origin_policy: {type: string, enum: [keep, drop, lookup]}
             rpki_valid:
               type: integer
             rpki_not_found:

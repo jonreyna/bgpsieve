@@ -40,7 +40,7 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 
 		dir := t.TempDir()
 		cfgPath := filepath.Join(dir, "bgpsieved.yaml")
-		if err := os.WriteFile(cfgPath, []byte("logging:\n  level: debug\nsecurity:\n  admin_token: top-secret-xyz\n"), 0o600); err != nil {
+		if err := os.WriteFile(cfgPath, []byte("logging:\n  level: debug\nsecurity:\n  admin_token: fixture-for-administrative-tests-only\n"), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
 
@@ -59,7 +59,7 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 			t.Fatalf("--print-config err=%v stderr=%q", err, errBuf.String())
 		}
 
-		if strings.Contains(out.String(), "top-secret-xyz") || !strings.Contains(out.String(), "admin_token: REDACTED") {
+		if strings.Contains(out.String(), "fixture-for-administrative-tests-only") || !strings.Contains(out.String(), "admin_token: REDACTED") {
 			t.Fatalf("--print-config failed redaction:\n%s", out.String())
 		}
 	})

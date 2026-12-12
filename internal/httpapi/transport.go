@@ -144,6 +144,7 @@ func NewAdminMetricsHandler(
 	reg *stdprometheus.Registry,
 	levelVar *slog.LevelVar,
 	enablePprof bool,
+	adminToken string,
 	logger *slog.Logger,
 ) http.Handler {
 
@@ -152,16 +153,26 @@ func NewAdminMetricsHandler(
 		mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	}
 
-	mux.HandleFunc("PUT /admin/log-level", makeInternalLogLevelHandler(levelVar, logger))
+	admin := http.NewServeMux()
+	admin.HandleFunc("PUT /admin/log-level", makeInternalLogLevelHandler(levelVar, logger))
 
 	if enablePprof {
-		mux.HandleFunc("GET /debug/pprof/", pprof.Index)
-		mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
-		mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
-		mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
-		mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
+		admin.HandleFunc("GET /debug/pprof/", pprof.Index)
+		admin.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+		admin.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+		admin.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		admin.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 	}
 
+	mux.HandleFunc("/", func(writer http.ResponseWriter, request *http.Request) {
+
+		if err := checkAdminAuth(request, adminToken); err != nil {
+			encodeProblemJSON(request.Context(), err, writer)
+			return
+		}
+
+		admin.ServeHTTP(writer, request)
+	})
 	return mux
 }
 
@@ -169,6 +180,10 @@ func setCacheResponseHeaders(writer http.ResponseWriter, etag string, status Cac
 
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
 	writer.Header().Add("Vary", "Accept")
+	writer.Header().Add("Vary", "Authorization")
+	if !publicCacheable {
+		writer.Header().Set("Cache-Control", "private, no-store")
+	}
 	writer.Header().Set("ETag", etag)
 	writer.Header().Set("X-Cache", status.HeaderValue())
 	if status == CacheStatusStale {
@@ -445,12 +460,16 @@ func encodeProblemJSON(ctx context.Context, err error, writer http.ResponseWrite
 	}
 }
 
-func writeProblem(w http.ResponseWriter, status int, problemType, detail string) {
+func writeProblem(writer http.ResponseWriter, status int, problemType, detail string) {
 
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(map[string]any{
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	if status == http.StatusServiceUnavailable {
+		writer.Header().Set("Retry-After", "30")
+	}
+
+	writer.Header().Set("Content-Type", "application/problem+json")
+	writer.WriteHeader(status)
+	if err := json.NewEncoder(writer).Encode(map[string]any{
 		"type":      problemTypeURI(problemType),
 		"title":     http.StatusText(status),
 		fieldStatus: status,

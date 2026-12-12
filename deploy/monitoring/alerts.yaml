@@ -1,0 +1,19 @@
+# Set the age threshold to 80 percent of the configured maximum age.
+groups:
+  - name: bgpsieve
+    rules:
+      - alert: ValidatorAgeHigh
+        expr: bgpsieve_rpki_age_seconds > 69120
+        for: 5m
+      - alert: ValidatorRefreshFailed
+        expr: increase(bgpsieve_rpki_refresh_total{result="error"}[30m]) > 0
+      - alert: GenerationAborted
+        expr: increase(bgpsieve_requests_total{status="aborted"}[5m]) > 0
+      - alert: RepeatedLimitResponses
+        expr: sum(increase(bgpsieve_requests_total{status=~"422|429"}[5m])) > 10
+      - alert: GenerationFailures
+        expr: sum(rate(bgpsieve_requests_total{status=~"5.."}[5m])) > 0
+        for: 5m
+      - alert: RegistryCircuitOpen
+        expr: bgpsieve_irrd_circuit_breaker_state == 1
+        for: 5m

@@ -223,6 +223,11 @@ func (config *Config) RedactedYAML() ([]byte, error) {
 
 	cloned := *config
 	cloned.IRRd.Backends = maps.Clone(config.IRRd.Backends)
+	for _, location := range []*string{&cloned.RPKI.VRPsPath, &cloned.RPKI.VRPsURL, &cloned.RPKI.SLURMPath} {
+		if *location != "" {
+			*location = redactedValue
+		}
+	}
 	if cloned.Security.AdminToken != "" {
 		cloned.Security.AdminToken = redactedValue
 	}
@@ -371,10 +376,16 @@ func decodeFile(path string, dst *Config) (err error) {
 		}
 	}()
 
+	defaults := dst.IRRd.Backends
+	dst.IRRd.Backends = nil
 	dec := yaml.NewDecoder(file)
 	dec.KnownFields(true)
 	if decErr := dec.Decode(dst); decErr != nil && !errors.Is(decErr, io.EOF) {
 		return fmt.Errorf("decode config yaml: %w", decErr)
+	}
+
+	if dst.IRRd.Backends == nil {
+		dst.IRRd.Backends = defaults
 	}
 
 	return nil
@@ -888,6 +899,11 @@ func validatePlugins(pc *Plugins) error {
 
 func validateSecurity(spanCtx *Security) error {
 
+	const minimumToken = 32
+	if spanCtx.AdminToken != "" && len(strings.TrimSpace(spanCtx.AdminToken)) < minimumToken {
+		return fmt.Errorf("%w: admin token requires at least 32 bytes", ErrInvalidConfig)
+	}
+
 	if spanCtx.AdminToken != "" && strings.TrimSpace(spanCtx.AdminToken) == "" {
 		return fmt.Errorf("%w: security.admin_token must not be whitespace-only", ErrInvalidConfig)
 	}
@@ -915,8 +931,9 @@ func validateRPKI(record *RPKI) error {
 
 	if rawURL != "" {
 		parsed, err := url.Parse(rawURL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return fmt.Errorf("%w: rpki.vrps_url %q must be a valid http or https URL", ErrInvalidConfig, record.VRPsURL)
+		if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "https" &&
+			(parsed.Scheme != "http" || !net.ParseIP(parsed.Hostname()).IsLoopback())) {
+			return fmt.Errorf("%w: rpki.vrps_url requires HTTPS except on loopback", ErrInvalidConfig)
 		}
 	}
 
