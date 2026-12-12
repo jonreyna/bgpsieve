@@ -1192,3 +1192,19 @@ func TestAuthenticatedReadPrivacy(t *testing.T) {
 		})
 	}
 }
+
+func TestOperationalResponsesBypassCaches(t *testing.T) {
+	t.Parallel()
+	state := newTestStack(t, nil)
+	for _, path := range []string{"/healthz", "/readyz", "/v1/info", "/v1/status", "/v1/rpki", "/v1/cache/stats"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody)
+		if path == "/v1/cache/stats" {
+			req.Header.Set("Authorization", "Bearer test-admin-secret")
+		}
+		rec := httptest.NewRecorder()
+		state.handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+			t.Errorf("%s returned %d with Cache-Control %q", path, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+}

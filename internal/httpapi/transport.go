@@ -178,13 +178,15 @@ func NewAdminMetricsHandler(
 	return mux
 }
 
+const privateNoStore = "private, no-store"
+
 func setCacheResponseHeaders(writer http.ResponseWriter, etag string, status CacheStatus, publicCacheable bool) {
 
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
 	writer.Header().Add("Vary", "Accept")
 	writer.Header().Add("Vary", "Authorization")
-	if !publicCacheable {
-		writer.Header().Set("Cache-Control", "private, no-store")
+	if !publicCacheable || status == CacheStatusStale {
+		writer.Header().Set("Cache-Control", privateNoStore)
 	}
 	writer.Header().Set("ETag", etag)
 	writer.Header().Set("X-Cache", status.HeaderValue())
@@ -486,6 +488,7 @@ func writeProblem(writer http.ResponseWriter, status int, problemType, detail st
 		writer.Header().Set("Retry-After", "30")
 	}
 
+	writer.Header().Set("Cache-Control", privateNoStore)
 	writer.Header().Set("Content-Type", "application/problem+json")
 	writer.WriteHeader(status)
 	if err := json.NewEncoder(writer).Encode(map[string]any{
@@ -746,12 +749,13 @@ func wrapAdminRateLimit(extractor *ClientIPPolicy, limiter *IPRateLimit, next ht
 	})
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func writeJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Cache-Control", privateNoStore)
 
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writer.WriteHeader(status)
+	if err := json.NewEncoder(writer).Encode(value); err != nil {
 		return
 	}
 }
