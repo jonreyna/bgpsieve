@@ -132,10 +132,13 @@ func TestPipelineFaultsPayloadCapDisconnectAndCancel(t *testing.T) {
 			t.Fatal("client should be marked broken after ErrPayloadTooLarge")
 		}
 
-		// Reusing a broken pipeline must immediately error.
-		if _, err = char.QueryBatch(context.Background(), &BatchRequest{Commands: []string{"!gas1"}}); !errors.Is(err, ErrMalformedReply) {
-			t.Fatalf("broken reuse err = %v, want ErrMalformedReply", err)
+		// A direct client must redial even if the source selection is unchanged.
+		srv.SetFaults(irrdtest.FaultConfig{})
+		replies, retryErr := char.QueryBatch(t.Context(), &BatchRequest{Commands: []string{"!gas1"}})
+		if retryErr != nil || len(replies) != 1 || !slices.Equal(replies[0].Tokens, []string{"10.0.0.0/24"}) || char.Broken() {
+			t.Fatalf("recovery: %v, %v", replies, retryErr)
 		}
+
 	})
 
 	t.Run("drop_mid_payload", func(t *testing.T) {

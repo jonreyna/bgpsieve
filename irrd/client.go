@@ -21,6 +21,7 @@ type Client struct {
 	addr string
 	cfg  clientConfig
 
+	gate         chan struct{}
 	mu           sync.Mutex
 	conn         net.Conn
 	bw           *bufio.Writer
@@ -43,8 +44,8 @@ func NewClient(addr string, opts ...ClientOption) *Client {
 	}
 
 	return &Client{
-		addr: addr,
-		cfg:  cfg,
+		gate: make(chan struct{}, 1), addr: addr,
+		cfg: cfg,
 	}
 }
 
@@ -66,6 +67,18 @@ func (client *Client) QueryBatch(ctx context.Context, req *BatchRequest) ([]Resp
 
 	if req == nil || len(req.Commands) == 0 {
 		return nil, nil
+	}
+
+	// Source selection and temporary exclusions are session-wide state.
+	select {
+	case client.gate <- struct{}{}:
+		defer func() { <-client.gate }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	sources := client.cfg.sources
@@ -175,9 +188,9 @@ func (client *Client) Close() error {
 	}
 
 	if prefix != nil && buffered != nil && prefix.mu.TryLock() {
-		if !prefix.broken {
+		if !prefix.broken.Load() {
 			sendQuit(conn, buffered)
-			prefix.broken = true
+			prefix.broken.Store(true)
 		}
 
 		prefix.mu.Unlock()
@@ -219,7 +232,8 @@ func (client *Client) ensureConnected(ctx context.Context, sources []string) (*P
 		return nil, err
 	}
 
-	if client.conn != nil && client.pipeline != nil && (client.pipeline.Broken() || client.canonSources == canonSources) {
+	if client.conn != nil && client.pipeline != nil &&
+		!client.pipeline.Broken() && client.canonSources == canonSources {
 		return client.pipeline, nil
 	}
 
@@ -316,9 +330,9 @@ func (client *Client) resetConnLocked() {
 	client.canonSources = ""
 
 	if oldP != nil && oldBW != nil && oldP.mu.TryLock() {
-		if !oldP.broken {
+		if !oldP.broken.Load() {
 			sendQuit(oldConn, oldBW)
-			oldP.broken = true
+			oldP.broken.Store(true)
 		}
 
 		oldP.mu.Unlock()

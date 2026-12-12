@@ -12,7 +12,7 @@ const (
 	// DefaultMaxConnLifetime is the default maximum age of a pooled IRRd connection.
 	DefaultMaxConnLifetime = 10 * time.Minute
 	// DefaultMaxIdleTime is the default maximum idle duration before eviction.
-	DefaultMaxIdleTime = 2 * time.Minute
+	DefaultMaxIdleTime = 45 * time.Second
 )
 
 // PoolConfig configures an IRRd connection [*Pool].
@@ -31,7 +31,7 @@ type PoolConfig struct {
 	IOTimeout time.Duration
 	// MaxConnLifetime caps the total lifetime of any pooled connection (default 10m).
 	MaxConnLifetime time.Duration
-	// MaxIdleTime evicts connections idle longer than this duration (default 2m).
+	// MaxIdleTime evicts connections idle longer than this duration (default 45s).
 	MaxIdleTime time.Duration
 	// PipelineWindow sets the default maximum number of in-flight pipelined
 	// commands per connection (default 256).
