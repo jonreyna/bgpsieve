@@ -17,6 +17,8 @@ curl_contains() {
   grep -Fq -- "${pattern}" <<<"${body}"
 }
 
+BGPSIEVE_E2E_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export BGPSIEVE_E2E_ADMIN_TOKEN
 docker compose -f docker-compose.test.yml up -d --build
 
 echo "Waiting for bgpsieved readiness..."

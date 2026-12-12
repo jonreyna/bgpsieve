@@ -68,27 +68,25 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 
 		t.Parallel()
 
-		ctx, cancel := context.WithCancel(context.Background())
-		var out, errBuf bytes.Buffer
-		done := make(chan error, 1)
-		go func() {
-
-			done <- run(ctx, []string{
-				"--listen", "127.0.0.1:0",
-				"--metrics-listen", "127.0.0.1:0",
-				"--backend", "local=127.0.0.1:43",
-				"--default-backend", "local",
-				"--log-level", "info",
-				"--log-format", "json",
-				"--enable-ui=false",
-				"--public-polite-mode=true",
-			}, emptyEnv, &out, &errBuf)
-		}()
-
-		time.Sleep(150 * time.Millisecond)
-		cancel()
-
-		if err := <-done; err != nil {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		path := filepath.Join(t.TempDir(), "isolated.yaml")
+		if err := os.WriteFile(path, []byte("server:\n  shutdown_drain: 0s\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		errBuf := startupLog{cancel: cancel}
+		err := run(ctx, []string{
+			"--config", path,
+			"--listen", "127.0.0.1:0",
+			"--metrics-listen", "127.0.0.1:0",
+			"--backend", "local=127.0.0.1:43",
+			"--default-backend", "local",
+			"--log-level", "info",
+			"--log-format", "json",
+			"--enable-ui=false",
+			"--public-polite-mode=true",
+		}, emptyEnv, io.Discard, &errBuf)
+		if err != nil {
 			t.Fatalf("serve error=%v logs=%s", err, errBuf.String())
 		}
 

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/go-kit/kit/endpoint"
+	"github.com/go-kit/kit/ratelimit"
 	kithttp "github.com/go-kit/kit/transport/http"
 
 	"github.com/jonreyna/bgpsieve"
@@ -386,6 +387,11 @@ func toBatchProblem(err error) *BatchProblem {
 		status = http.StatusNotFound
 		problemType = "not_found"
 		detail = err.Error()
+
+	case errors.Is(err, ratelimit.ErrLimited):
+		status = http.StatusTooManyRequests
+		problemType = "rate_limited"
+		detail = "rate limit exceeded"
 
 	case isLimitExceededErr(err):
 		status = http.StatusUnprocessableEntity
