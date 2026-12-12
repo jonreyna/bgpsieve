@@ -20,6 +20,9 @@ type TransformOptions struct {
 	// known origin ASN (empty or [UnknownOriginKeep], [UnknownOriginDrop], or
 	// [UnknownOriginLookup]).
 	UnknownOriginPolicy UnknownOriginPolicy
+	// Compat preserves legacy refinement behavior only for explicit bgpq3
+	// and bgpq4 modes without pruning. The zero value uses native bounds.
+	Compat Compat
 	// RefineLow raises the minimum accepted mask length (-r).
 	RefineLow uint8
 	// RefineHigh sets the maximum accepted mask length for more-specifics (-R).

@@ -64,6 +64,7 @@ func bgpq4CoreCases() []oracleCase {
 		{name: "arista_prefix_agg", args: []string{"-Ae", "-l", "ARISTA", "AS-BASIC"}, useServer: true},
 		{name: "arista_prefix_v6_agg", args: []string{"-6Ae", "-l", "ARISTA6", "AS-BASIC"}, useServer: true},
 		{name: "arista_prefix_refine", args: []string{"-Ae", "-r", "22", "-R", "24", "-l", "ARISTA", "AS-BASIC"}, useServer: true},
+		{name: "equal_bounds", args: []string{"-r", "24", "-R", "24", "192.0.2.0/24"}},
 		{name: "arista_eacl", args: []string{"-eE", "-l", "AEACL", "AS-BASIC"}, useServer: true},
 		{name: "arista_empty", args: []string{"-e", "-l", "AEMPTY", "AS-EMPTY"}, useServer: true},
 

@@ -764,3 +764,44 @@ func TestRefinementNeedsDescendants(t *testing.T) {
 		})
 	}
 }
+
+func TestExplicitRefinementCeiling(t *testing.T) {
+
+	t.Parallel()
+	parent := mustTestPrefix(t, "192.0.2.0/24")
+	child := mustTestPrefix(t, "192.0.2.0/25")
+	for _, test := range []struct {
+		name                    string
+		compat                  bgpsieve.Compat
+		prune                   bool
+		low, high               uint8
+		matchParent, matchChild bool
+	}{
+		{"equal", "", false, 24, 24, true, false},
+		{"lower", "", false, 23, 24, true, false},
+		{"higher", "", false, 24, 25, true, true},
+		{"child only", "", false, 25, 25, false, true},
+		{"validated", "", true, 24, 24, true, false},
+		{"legacy", bgpsieve.CompatBgpq3, false, 24, 24, true, true},
+		{"legacy4", bgpsieve.CompatBgpq4, false, 24, 24, true, true},
+		{"validated legacy", bgpsieve.CompatBgpq4, true, 24, 24, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			raw := &bgpsieve.RawResult{V4: radix.IPv4Tree(), Origins: expand.NewOriginIndex()}
+			raw.V4.Insert(parent)
+			raw.Origins.AddOrigin(parent, 100, expand.OriginSourceIRR)
+			req := &bgpsieve.Request{RefineLow: test.low, RefineHigh: test.high, Compat: test.compat, RPKIDropInvalid: test.prune, RPKITable: rpki.NewTable([]rpki.VRP{{Prefix: parent, MaxLength: 28, ASN: 100}}, nil)}
+			result, err := bgpsieve.DefaultTransformer().Transform(t.Context(), raw, req.TransformOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entries := collectTreeEntries(result.V4)
+			if len(entries) != 1 || entries[0].Matches(parent) != test.matchParent || entries[0].Matches(child) != test.matchChild {
+				t.Errorf("unexpected refinement: %+v", entries)
+			}
+		})
+	}
+}

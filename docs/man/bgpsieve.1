@@ -232,6 +232,9 @@ Refuse a \fB\-\-rpki\-vrps\fR or \fB\-\-rpki\-slurm\fR input larger than \fIN\fR
 Prune RPKI-Invalid prefixes after bogon stripping and before refinement and aggregation. A prefix is dropped only when all of its origins are Invalid.
 Hyper-aggregation discards prefix length constraints and cannot be combined with pruning. Use ordinary aggregation instead.
 The other RPKI flags do nothing without this one, so giving any of them alone is an error, and so is this flag with an AS-path, AS-set, or AS-list mode, whose output has no prefixes to prune.
+Native mode and all pruning modes preserve an explicit upper bound even when both bounds equal the input length.
+For example, \fB\-r 24 \-R 24\fR on a /24 excludes /25 routes.
+Explicit bgpq3 and bgpq4 modes without pruning retain the original programs' behavior of extending this case to /32.
 Refinement (\fB\-R\fR, \fB\-r\fR) then stops at the longest length RPKI allows for each prefix, so a range never admits a more-specific that validation marks Invalid: the largest \fBmaxLength\fR among the VRPs that make the prefix Valid; for a prefix no VRP covers, one less than the length of the shortest VRP inside it; and the prefix's own length when its origin is unknown and a VRP covers it.
 An entry that \fB\-r\fR would leave with no allowed length is removed.
 .TP
