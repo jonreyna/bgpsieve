@@ -127,6 +127,7 @@ func newIRRdRPKIGenerator(
 		writer io.Writer,
 	) (*bgpsieve.Result, error) {
 
+		ctx = irrd.WithWorkBudget(ctx)
 		raw, err := exp.Expand(ctx, req.ExpandRequest())
 		if err != nil {
 			return nil, err

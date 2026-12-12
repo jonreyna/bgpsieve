@@ -158,29 +158,20 @@ func LoadFromIRRd(
 		cmds[i] = "!r" + p.String() + ",L"
 	}
 
-	resps, err := querier.QueryBatch(ctx, &irrd.BatchRequest{
-		Backend:  backend,
-		Addr:     addr,
-		Sources:  []string{"RPKI"},
-		Commands: cmds,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if len(resps) != len(cmds) {
-		return nil, fmt.Errorf(
-			"load RPKI from IRRd: %d replies for %d queries: %w", len(resps), len(cmds), irrd.ErrMalformedReply,
-		)
-	}
-
+	ctx = irrd.WithWorkBudget(ctx)
 	var vrps []VRP
-	for i, resp := range resps {
+	request := &irrd.BatchRequest{Backend: backend, Addr: addr, Sources: []string{"RPKI"}, Commands: cmds}
+	err := irrd.QueryChunks(ctx, querier, request, func(i int, resp irrd.Response) error {
+
 		switch resp.Code {
 		case 'A':
 			parsed, parseErr := parseCoveringRecords(resp.Tokens, uniqueInputs[i])
 			if parseErr != nil {
-				return nil, parseErr
+				return parseErr
+			}
+
+			if err := irrd.ChargeRoutes(ctx, len(parsed)); err != nil {
+				return err
 			}
 
 			vrps = append(vrps, parsed...)
@@ -189,8 +180,12 @@ func LoadFromIRRd(
 			// No ROA covers this prefix.
 
 		default:
-			return nil, fmt.Errorf("load RPKI from IRRd: %w", resp.Err(cmds[i]))
+			return fmt.Errorf("load RPKI from IRRd: %w", resp.Err(cmds[i]))
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return NewTable(vrps, &meta), nil

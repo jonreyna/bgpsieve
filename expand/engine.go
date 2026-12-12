@@ -41,6 +41,7 @@ func (engine *Engine) Expand(ctx context.Context, query *Query) (*RawResult, err
 		return nil, fmt.Errorf("%w: negative max ASNs %d", ErrInvalidQuery, query.MaxASNs)
 	}
 
+	ctx = irrd.WithWorkBudget(ctx)
 	state := newExpandState(engine, query)
 	if query.TrackRoots && len(query.Objects) > 1 {
 		if err := state.expandRoots(ctx); err != nil {
@@ -84,7 +85,7 @@ func (state *expandState) expandRoots(ctx context.Context) error {
 
 		for value := range child.res.ASNs.All() {
 			state.res.ASNs.Add(value)
-			if query.MaxASNs > 0 && state.res.ASNs.Len() > query.MaxASNs {
+			if state.res.ASNs.AllocatedBytes() > maxBitmapBytes || state.res.ASNs.Len() > state.asnLimit() {
 				return ErrTooManyASNs
 			}
 		}
@@ -106,7 +107,7 @@ func (state *expandState) expandInputs(ctx context.Context) error {
 		return err
 	}
 
-	if err := state.classifyInputs(); err != nil {
+	if err := state.classifyInputs(ctx); err != nil {
 		return err
 	}
 

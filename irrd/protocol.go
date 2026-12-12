@@ -2,7 +2,7 @@ package irrd
 
 import (
 	"bufio"
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -194,6 +194,10 @@ func readLineBounded(br *bufio.Reader) (string, error) {
 }
 
 func readResponse(reader *bufio.Reader, maxPayloadBytes int) (Response, error) {
+	return readBounded(context.Background(), reader, maxPayloadBytes, new(workBudget))
+}
+
+func readBounded(ctx context.Context, reader *bufio.Reader, maxPayloadBytes int, budget *workBudget) (Response, error) {
 
 	if maxPayloadBytes <= 0 {
 		maxPayloadBytes = DefaultMaxPayloadBytes
@@ -210,7 +214,7 @@ func readResponse(reader *bufio.Reader, maxPayloadBytes int) (Response, error) {
 
 	switch line[0] {
 	case 'A':
-		return readAResponse(reader, line[1:], maxPayloadBytes)
+		return readAResponse(ctx, reader, line[1:], maxPayloadBytes, budget)
 
 	case 'C':
 		return Response{Code: 'C'}, nil
@@ -229,7 +233,9 @@ func readResponse(reader *bufio.Reader, maxPayloadBytes int) (Response, error) {
 	}
 }
 
-func readAResponse(reader *bufio.Reader, lenStr string, maxPayloadBytes int) (Response, error) {
+func readAResponse(
+	ctx context.Context, reader *bufio.Reader, lenStr string, maxPayloadBytes int, budget *workBudget,
+) (Response, error) {
 
 	if lenStr == "" {
 		return Response{}, fmt.Errorf("%w: missing length in A reply", ErrMalformedReply)
@@ -253,20 +259,13 @@ func readAResponse(reader *bufio.Reader, lenStr string, maxPayloadBytes int) (Re
 	}
 
 	payloadLen := int(declaredLen)
-	var payload []byte
-	if payloadLen > 0 {
-		const maxInitialPayloadGrow = 64 * 1024
-		var buf bytes.Buffer
-		buf.Grow(min(payloadLen, maxInitialPayloadGrow))
-		if _, err = io.CopyN(&buf, reader, declaredLen); err != nil {
-			if errors.Is(err, io.EOF) {
-				err = io.ErrUnexpectedEOF
-			}
+	if limitErr := charge(&budget.bytes, payloadLen, maxBytes, "payload bytes"); limitErr != nil {
+		return Response{}, limitErr
+	}
 
-			return Response{}, fmt.Errorf("read A payload (%d bytes): %w", payloadLen, err)
-		}
-
-		payload = buf.Bytes()
+	tokens, err := readTokens(ctx, reader, declaredLen, budget)
+	if err != nil {
+		return Response{}, err
 	}
 
 	trailer, err := readLineBounded(reader)
@@ -282,7 +281,7 @@ func readAResponse(reader *bufio.Reader, lenStr string, maxPayloadBytes int) (Re
 	case 'C':
 		return Response{
 			Code:         'A',
-			Tokens:       tokenizePayload(payload),
+			Tokens:       tokens,
 			PayloadBytes: payloadLen,
 		}, nil
 
@@ -298,21 +297,39 @@ func readAResponse(reader *bufio.Reader, lenStr string, maxPayloadBytes int) (Re
 	}
 }
 
-func tokenizePayload(payload []byte) []string {
+func readTokens(ctx context.Context, reader *bufio.Reader, length int64, budget *workBudget) ([]string, error) {
 
-	if len(payload) == 0 {
-		return nil
+	payload := &io.LimitedReader{R: reader, N: length}
+	scanner := bufio.NewScanner(payload)
+	scanner.Split(bufio.ScanWords)
+	var tokens []string
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		if len(tokens) >= maxReplyTokens {
+			return nil, fmt.Errorf("%w: reply exceeded %d tokens", ErrPayloadTooLarge, maxReplyTokens)
+		}
+
+		if err := charge(&budget.tokens, 1, maxTokens, "tokens"); err != nil {
+			return nil, err
+		}
+
+		tokens = append(tokens, scanner.Text())
 	}
 
-	fields := bytes.Fields(payload)
-	if len(fields) == 0 {
-		return nil
+	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return nil, fmt.Errorf("%w: oversized token", ErrPayloadTooLarge)
+		}
+
+		return nil, fmt.Errorf("read A payload: %w", err)
 	}
 
-	tokens := make([]string, len(fields))
-	for i, f := range fields {
-		tokens[i] = string(f)
+	if payload.N != 0 {
+		return nil, fmt.Errorf("read A payload: %w", io.ErrUnexpectedEOF)
 	}
 
-	return tokens
+	return tokens, nil
 }

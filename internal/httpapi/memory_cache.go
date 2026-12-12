@@ -250,9 +250,9 @@ func (cache *MemoryCache) removeElementLocked(elem *list.Element) {
 func estimateCachedBytes(val *CachedExpansion) int64 {
 
 	const (
-		baseOverhead  = 256
-		bytesPerRoute = 64
-		bytesPerASN   = 8
+		baseOverhead   = 256
+		bytesPerRoute  = 64
+		bytesPerOrigin = 128
 	)
 
 	total := int64(baseOverhead)
@@ -269,7 +269,18 @@ func estimateCachedBytes(val *CachedExpansion) int64 {
 	}
 
 	if val.Raw.ASNs != nil {
-		total += int64(val.Raw.ASNs.Len()) * bytesPerASN
+		total += val.Raw.ASNs.AllocatedBytes()
+	}
+
+	for _, info := range val.Raw.Origins.All() {
+		const (
+			asnSize    = 4
+			stringSize = 16
+		)
+		total += bytesPerOrigin + int64(len(info.ASNs))*asnSize
+		for _, source := range info.Sources {
+			total += int64(len(source)) + stringSize
+		}
 	}
 
 	return total

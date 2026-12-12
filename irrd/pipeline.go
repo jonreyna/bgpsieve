@@ -90,6 +90,11 @@ func (pipeline *Pipeline) ExecuteWithWindow(ctx context.Context, commands []stri
 		return nil, nil
 	}
 
+	ctx = WithWorkBudget(ctx)
+	if err := charge(&budgetFor(ctx).commands, len(commands), maxCommands, "commands"); err != nil {
+		return nil, err
+	}
+
 	for _, cmd := range commands {
 		if err := validateCommand(cmd); err != nil {
 			return nil, err
@@ -164,6 +169,7 @@ func (pipeline *Pipeline) applyDeadline(ctx context.Context) error {
 
 func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, window int) ([]Response, error) {
 
+	window = min(window, len(commands))
 	inFlight := make(chan int, window)
 	slots := make(chan struct{}, window)
 	readStop := make(chan struct{})
@@ -175,7 +181,7 @@ func (pipeline *Pipeline) runFullDuplex(ctx context.Context, commands []string, 
 	var readErr error
 
 	for idx := range inFlight {
-		resp, err := readResponse(pipeline.br, pipeline.maxPayloadBytes)
+		resp, err := readBounded(ctx, pipeline.br, pipeline.maxPayloadBytes, budgetFor(ctx))
 		<-slots
 		if err != nil {
 			readErr = err
