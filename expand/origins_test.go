@@ -2,8 +2,11 @@ package expand_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/jonreyna/bgpsieve/asn"
@@ -182,6 +185,49 @@ func TestUnknownOriginReplies(t *testing.T) {
 			raw, err := engine.Expand(t.Context(), &expand.Query{Objects: []string{"192.0.2.0/24"}, ExpandPrefixes: true, ResolveUnknownOrigins: true})
 			if (err != nil) != test.fail || (test.fail && raw != nil) {
 				t.Errorf("raw %v, error %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestExpansionChunkCancellation(t *testing.T) {
+
+	t.Parallel()
+	for _, count := range []int{999, 1000, 1001} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			engine := expand.NewEngine(irrd.QuerierFunc(func(_ context.Context, req *irrd.BatchRequest) ([]irrd.Response, error) {
+
+				if len(req.Commands) > 1000 {
+					t.Errorf("batch has %d commands", len(req.Commands))
+				}
+
+				if count > 1000 {
+					cancel()
+				}
+
+				replies := make([]irrd.Response, len(req.Commands))
+				for i := range replies {
+					replies[i].Code = 'D'
+				}
+
+				return replies, nil
+			}))
+			objects := make([]string, count)
+			for i := range objects {
+				objects[i] = fmt.Sprintf("AS%d", i+1)
+			}
+
+			raw, err := engine.Expand(ctx, &expand.Query{Objects: objects, ExpandPrefixes: true, AllowSpecialASNs: true})
+			if count > 1000 && (!errors.Is(err, context.Canceled) || raw != nil) {
+				t.Fatal("cancellation returned partial output")
+			}
+
+			if count <= 1000 && err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

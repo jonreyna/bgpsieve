@@ -187,3 +187,7 @@ classDiagram
     Result --> Tree
     Result --> Set
 ```
+
+### Registry work limits
+
+Expansion and covering-record validation share a request budget. Consumers process up to 1,000 commands at a time. The limits are 100,000 commands, 64 mebibytes of data payloads, 1,000,000 tokens, 250,000 tokens per reply and 250,000 input routes including repeated routes and validation records. A token must fit the Go scanner's 64 kibibyte buffer. The default autonomous system limit is 50,000 with at most 16 mebibytes of bitmap pages per set. Breadth-first expansion limits visited sets to 50,000. A limit error aborts the request before cache insertion or configuration output.

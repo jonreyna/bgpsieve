@@ -108,7 +108,7 @@ func (polite *backendPolite) afterCall(ctx context.Context, isProbe bool, epoch 
 	case err == nil:
 		notify = polite.recordSuccessLocked(isProbe, epoch)
 
-	case errors.Is(err, context.Canceled) || isClientInputError(err):
+	case ctx.Err() != nil || errors.Is(err, context.Canceled) || isClientInputError(err):
 		notify = polite.releaseHalfOpenLocked(isProbe, epoch)
 
 	default:

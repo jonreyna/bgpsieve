@@ -60,12 +60,12 @@ type Query struct {
 	Sequential bool
 	// ParseOptions configures prefix parsing behavior for user and IRR inputs.
 	ParseOptions radix.ParseOptions
-	// MaxExpandedRangePrefixes caps the number of prefixes produced by any
-	// single RPSL prefix-range expression. Zero uses
+	// MaxExpandedRangePrefixes caps the total number of prefixes produced by
+	// all RPSL prefix-range expressions. Zero uses
 	// [radix.DefaultMaxExpandedPrefixes].
 	MaxExpandedRangePrefixes int
 	// MaxASNs caps the total number of distinct ASNs retained during expansion,
-	// returning [ErrTooManyASNs] if exceeded. Zero disables the cap.
+	// returning [ErrTooManyASNs] if exceeded. Zero selects 50,000.
 	MaxASNs int
 	// UseAQuery enables IRRd 4's !a4/!a6 single-round-trip AS-SET prefix
 	// expansion when supported by the server (matching bgpq4). Falls back

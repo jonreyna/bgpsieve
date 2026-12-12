@@ -189,3 +189,14 @@ func (set *Set) Slice() []ASN {
 
 	return out
 }
+
+// AllocatedBytes reports bitmap storage, including sparsely populated pages.
+func (set *Set) AllocatedBytes() int64 {
+
+	if set == nil {
+		return 0
+	}
+
+	const bytesPerWord = 8
+	return int64(len(set.blocks)) * wordsPerBlock * bytesPerWord
+}
