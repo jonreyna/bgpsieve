@@ -699,3 +699,68 @@ func TestPrunedSiblings(t *testing.T) {
 		})
 	}
 }
+
+func TestRefinementNeedsDescendants(t *testing.T) {
+
+	t.Parallel()
+	parent := mustTestPrefix(t, "192.0.2.0/24")
+	server, err := irrdtest.NewServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = server.Close() })
+	if err = server.SetRouteObject("RPKI", "route: 192.0.2.0/25\norigin: AS200\nmax-length: 25\nsource: RPKI\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := irrd.NewPool(nil)
+	t.Cleanup(func() { _ = pool.Close() })
+	partial, err := rpki.LoadFromIRRd(t.Context(), pool, "local", server.Addr(), []netip.Prefix{parent})
+	if err != nil || partial.Len() != 0 {
+		t.Fatalf("expected no covering record, got %v, %v", partial, err)
+	}
+
+	full := rpki.NewTable([]rpki.VRP{{Prefix: mustTestPrefix(t, "192.0.2.0/25"), MaxLength: 25, ASN: 200}}, nil)
+	for _, test := range []struct {
+		name   string
+		table  *rpki.Table
+		high   uint8
+		reject bool
+	}{
+		{"full", full, 26, false},
+		{"covering", partial, 26, true},
+		{"overrides", rpki.ApplySLURM(partial, &rpki.SLURM{}), 26, true},
+		{"exact", partial, 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			raw := &bgpsieve.RawResult{V4: radix.IPv4Tree(), Origins: expand.NewOriginIndex()}
+			raw.V4.Insert(parent)
+			raw.Origins.AddOrigin(parent, 101, expand.OriginSourceIRR)
+			req := &bgpsieve.Request{Objects: []string{"AS101"}, RPKIDropInvalid: true, RPKITable: test.table, RefineHigh: test.high}
+			if err := req.Validate(nil); (err != nil) != test.reject {
+				t.Errorf("validation: %v", err)
+			}
+
+			result, err := bgpsieve.DefaultTransformer().Transform(t.Context(), raw, req.TransformOptions())
+			if test.reject {
+				if result != nil || err == nil {
+					t.Fatalf("refined with incomplete data: %+v, %v", result, err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entries := collectTreeEntries(result.V4)
+			if len(entries) != 1 || entries[0].Prefix != parent || entries[0].IsAggregate {
+				t.Fatalf("expected exact parent, got %+v", entries)
+			}
+		})
+	}
+}

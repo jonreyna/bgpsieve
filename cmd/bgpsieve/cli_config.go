@@ -96,6 +96,12 @@ func resolveCommonTail(
 		return parsedCommonTail{}, err
 	}
 
+	if rpkiCfg.useIRRSource && (set.IsSet('r') || set.IsSet('R')) {
+		return parsedCommonTail{}, fmt.Errorf(
+			"%w: --rpki-irr-source lacks descendant records, use --rpki-vrps with a full export for -r or -R", errInvalidFlag,
+		)
+	}
+
 	objects, stoplist := splitObjectsAndExcept(set.Args())
 	if len(objects) == 0 {
 		return parsedCommonTail{}, fmt.Errorf("%w: at least one IRR object or prefix is required", errInvalidFlag)

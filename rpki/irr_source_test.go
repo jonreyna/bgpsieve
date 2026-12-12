@@ -80,10 +80,10 @@ func TestLoadFromIRRd(t *testing.T) {
 			prefixes: []string{"203.0.113.0/24"},
 		},
 		{
-			name:          "malformed_max_length_counted",
+			name:          "malformed_max_length_rejected",
 			objects:       []string{newPseudoObject("route", "192.0.2.0/24", "AS100", "x")},
 			prefixes:      []string{"192.0.2.0/24"},
-			wantMalformed: 1,
+			wantMalformed: 1, wantErr: true,
 		},
 		{
 			name:         "error_reply_fails",
@@ -130,6 +130,12 @@ func TestLoadFromIRRd(t *testing.T) {
 
 			tbl, err := rpki.LoadFromIRRd(context.Background(), pool, "local", srv.Addr(), prefixes)
 			if test.wantErr {
+				if test.wantMalformed > 0 {
+					if !errors.Is(err, irrd.ErrMalformedReply) {
+						t.Fatalf("expected malformed reply, got %v", err)
+					}
+					return
+				}
 				if _, ok := errors.AsType[*irrd.ErrorProtocol](err); !ok {
 					t.Fatalf("LoadFromIRRd error = %v, want an IRRd protocol error", err)
 				}
