@@ -185,7 +185,7 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 			rev = computeRawRevision(raw)
 		}
 
-		etag := computeRequestETag(rev, greq.rpkiRevision, &greq.request, greq.accept)
+		etag := computeRequestETag(rev, greq, greq.accept)
 		res, err := xform.Transform(ctx, raw, greq.request.TransformOptions())
 		if err != nil {
 			return nil, err

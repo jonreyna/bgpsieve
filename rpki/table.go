@@ -1,6 +1,8 @@
 package rpki
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -315,6 +317,19 @@ func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []asn.ASN) uint8 
 	default:
 		return shortestVRPDepth(cur, pLen, familyMax) - 1
 	}
+}
+
+// Digest returns the SHA-256 identity of the canonical effective records.
+// Changing timestamps or record order alone does not change this identity.
+func (table *Table) Digest() string {
+
+	hash := sha256.New()
+	for _, record := range table.all {
+		//nolint:errcheck // The digest writer cannot fail.
+		_, _ = fmt.Fprintf(hash, "%s %d %d %q\n", record.Prefix, record.MaxLength, record.ASN, record.TA)
+	}
+
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func (table *Table) insert(value VRP) {
