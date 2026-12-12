@@ -28,7 +28,14 @@ for package, count, covered in blocks.values():
         totals[scope][0] += count * covered
         totals[scope][1] += count
 
-print("| Package | Statements | Coverage |\n|---|---:|---:|")
+failed = not totals
+print("| Package | Statements | Coverage | Minimum |\n|---|---:|---:|---:|")
 for scope, (covered, total) in sorted(totals.items()):
     if total:
-        print(f"| {scope} | {covered}/{total} | {covered/total:.2%} |")
+        minimum = {"Overall": 888, "rpki": 950}.get(scope, 800)
+        print(f"| {scope} | {covered}/{total} | {covered/total:.2%} | {minimum/1000:.1%} |")
+        if covered * 1000 < minimum * total:
+            print(f"Coverage below minimum for {scope}", file=sys.stderr)
+            failed = True
+if failed or not totals["rpki"][1] or not totals["Overall"][1]:
+    sys.exit(1)
