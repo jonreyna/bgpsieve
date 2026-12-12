@@ -244,7 +244,7 @@ func (request *Request) ExpandRequest() *ExpandRequest {
 // [Transformer.Transform].
 func (request *Request) TransformOptions() *TransformOptions {
 
-	return &TransformOptions{
+	return &TransformOptions{Compat: request.Compat,
 		StripBogons:         request.StripBogons,
 		RPKITable:           request.RPKITable,
 		RPKIDropInvalid:     request.RPKIDropInvalid,

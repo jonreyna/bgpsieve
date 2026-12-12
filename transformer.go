@@ -91,11 +91,7 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	// descendants into glue nodes, excluding routes shorter than RefineLow.
 	retainedRoutes := countRetainedRoutes(ipv4, options.RefineLow) + countRetainedRoutes(ipv6, options.RefineLow)
 
-	var refineLimit func(netip.Prefix) uint8
-	if options.RPKIDropInvalid && options.RPKITable != nil {
-		refineLimit = rpkiRefineLimit(origins, options.RPKITable)
-	}
-
+	refineLimit := refinementCeiling(&options, origins)
 	applyRefine(ipv4, ipv4MaxPrefixBits, options.RefineLow, options.RefineHigh, refineLimit)
 	applyRefine(ipv6, ipv6MaxPrefixBits, options.RefineLow, options.RefineHigh, refineLimit)
 
@@ -432,4 +428,29 @@ func validatePruning(table *rpki.Table, hyper, refine bool) error {
 	}
 
 	return nil
+}
+
+func refinementCeiling(options *TransformOptions, origins *expand.OriginIndex) func(netip.Prefix) uint8 {
+
+	var refineLimit func(netip.Prefix) uint8
+	if options.RPKIDropInvalid && options.RPKITable != nil {
+		refineLimit = rpkiRefineLimit(origins, options.RPKITable)
+	}
+
+	// The low pass sees no aggregate on a prefix exactly as long as -R.
+	// Supply the ceiling again so it cannot fall back to the family maximum.
+	legacy := options.Compat == CompatBgpq3 || options.Compat == CompatBgpq4
+	if options.RefineHigh != 0 && options.RefineLow != 0 && (!legacy || options.RPKIDropInvalid) {
+		validator := refineLimit
+		refineLimit = func(prefix netip.Prefix) uint8 {
+
+			if validator == nil {
+				return options.RefineHigh
+			}
+
+			return min(options.RefineHigh, validator(prefix))
+		}
+	}
+
+	return refineLimit
 }

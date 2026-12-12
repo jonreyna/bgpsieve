@@ -177,6 +177,7 @@ func buildDifferentialCases() []oracleCase {
 		{name: "cisco_p_v4_refine_R", args: with([]string{"-R", "24", "-l", "ELTEL"}, v4Pfx...)},
 		{name: "cisco_p_v4_refine_r", args: with([]string{"-r", "24", "-l", "ELTEL"}, v4Pfx...)},
 		{name: "cisco_p_v4_refine_rR", args: with([]string{"-r", "24", "-R", "25", "-l", "ELTEL"}, v4Pfx...)},
+		{name: "equal_bounds", args: []string{"-r", "24", "-R", "24", "192.0.2.0/24"}},
 		{name: "cisco_p_v4_agg_rR", args: with([]string{"-Ar", "24", "-R", "26", "-l", "ELTEL"}, v4Pfx...)},
 		{name: "cisco_p_v4_default_name", args: v4Pfx},
 		{name: "cisco_p_v6_exact", args: with([]string{"-6l", "V6"}, v6Pfx...)},
