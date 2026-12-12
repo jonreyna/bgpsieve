@@ -175,7 +175,7 @@ func TestGoldenMatrix(t *testing.T) {
 			name:   "cisco_aspath_zero_bgpq3",
 			vendor: format.VendorCisco,
 			res:    &format.Result{ASNs: asnsBasic},
-			opts:   &format.Options{Generation: format.GenASPath, Name: "RS_IN", Bgpq3Format: true},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "RS_IN", Compat: format.CompatBgpq3},
 		},
 		{
 			name:   "cisco_oaspath_asdot",
@@ -295,7 +295,7 @@ func TestGoldenMatrix(t *testing.T) {
 			name:   "json_prefix_legacy_slash",
 			vendor: format.VendorJSON,
 			res:    &format.Result{V4: v4Exact},
-			opts:   &format.Options{Generation: format.GenPrefixList, Name: "LEGACY", EscapeJSONSlash: true},
+			opts:   &format.Options{Generation: format.GenPrefixList, Name: "LEGACY", Compat: format.CompatLegacy},
 		},
 		{
 			name:   "json_aspath",
@@ -398,10 +398,10 @@ func TestGoldenMatrix(t *testing.T) {
 			vendor: format.VendorNokia,
 			res:    &format.Result{ASNs: buildASNSet(100, 200)},
 			opts: &format.Options{
-				Generation:             format.GenOASPath,
-				Name:                   "NOKIA_OAS",
-				ASNumber:               100,
-				NokiaOASPathOmitCommit: true,
+				Generation: format.GenOASPath,
+				Name:       "NOKIA_OAS",
+				ASNumber:   100,
+				Compat:     format.CompatLegacy,
 			},
 		},
 
@@ -517,7 +517,7 @@ func TestGoldenMatrix(t *testing.T) {
 			name:   "huaweixpl_aspath_peer_absent_bgpq4",
 			vendor: format.VendorHuaweiXPL,
 			res:    &format.Result{ASNs: asnsBasic},
-			opts:   &format.Options{Generation: format.GenASPath, Name: "XPL_IN", ASNumber: 999, Bgpq4Format: true},
+			opts:   &format.Options{Generation: format.GenASPath, Name: "XPL_IN", ASNumber: 999, Compat: format.CompatBgpq4},
 		},
 		{
 			name:   "huaweixpl_oaspath",

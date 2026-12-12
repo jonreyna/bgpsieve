@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release packaging improvements: `.deb`/`.rpm`/`.apk` packages via GoReleaser nFPM with opt-in `/usr/lib/bgpsieve/compat/{bgpq3,bgpq4}` symlinks, `freebsd/arm64` builds, man pages (`bgpsieve(1)`, `bgpsieved(1)`), Sigstore Cosign keyless checksum signing, reproducible-build verification in CI, OpenSSF Scorecard workflow, and a multi-arch `ghcr.io/jonreyna/bgpsieve` CLI container image.
 
 ### Changed
+- Breaking library changes before the first stable release. Convert expansion results to the distinct root `RawResult` type. Read transformed origins through `format.Origins` and copy returned records freely. Use `asn.ASN` for validator inputs and `rpki.IRRdOptions` for registry loading. The zero validation state is now `NotEvaluated`. Use `format.Options.Compat` instead of individual rendering switches. Native as-list command syntax remains reserved for future work. Use `--compat bgpq4 -H` for origin lists.
+- Registry metadata is copied at the boundary. Callers can match validation field constants, `ErrorPrefixLimit`, `ErrNilExpander`, `ErrInvalidObject` and `ErrTooManyASNs`.
 - Default IRRd server in native `bgpsieve` mode changed to `rr.ntt.net:43` (matching `bgpq4` and `bgpsieved`). `bgpq3` compatibility mode retains `whois.radb.net:43`.
 - Security reporting policy published in [SECURITY.md](SECURITY.md).
 - `bgpsieved` caps the prefixes one request emits, and the prefixes a batch's items emit together, at `limits.max_prefixes` (`BGPSIEVE_MAX_PREFIXES`, default 500000). A request's `max_prefixes` can lower the cap but not raise it; going past it is a `422 limit_exceeded`.

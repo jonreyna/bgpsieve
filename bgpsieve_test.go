@@ -708,3 +708,57 @@ func TestChainsMiddlewaresAndEndToEndGenerator(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryOwnership(t *testing.T) {
+
+	t.Parallel()
+	for _, access := range []string{"register", "lookup", "list", "clone", "zero", "expander", "logger"} {
+		t.Run(access, func(t *testing.T) {
+
+			t.Parallel()
+			reg := format.NewRegistry()
+			original, _ := format.DefaultRegistry().Lookup(format.VendorCisco)
+			if access == "zero" {
+				reg = &format.Registry{}
+			}
+
+			if err := reg.Register(&original); err != nil {
+				t.Fatal(err)
+			}
+
+			switch access {
+			case "lookup":
+				original, _ = reg.Lookup(original.Vendor)
+			case "list":
+				original = reg.List()[0]
+			case "clone":
+				original, _ = reg.Clone().Lookup(original.Vendor)
+			case "expander":
+				_, err := bgpsieve.NewGenerator(nil, nil, nil, nil).Generate(t.Context(), &bgpsieve.Request{Objects: []string{"AS100"}}, io.Discard)
+				if err == nil {
+					t.Fatal("missing expander succeeded")
+				}
+
+				return
+			case "logger":
+				//nolint:nilnil // Simulate a broken third-party generator.
+				next := bgpsieve.GeneratorFunc(func(context.Context, *bgpsieve.Request, io.Writer) (*bgpsieve.Result, error) { return nil, nil })
+				_, err := bgpsieve.GeneratorMiddlewareLog(slog.Default())(next).Generate(t.Context(), nil, io.Discard)
+				if !errors.Is(err, bgpsieve.ErrNilResult) {
+					t.Fatal(err)
+				}
+
+				return
+			}
+
+			original.SupportedGenerations[0] = "bad"
+			original.SupportsAggregation[format.GenPrefixList] = false
+			original.SupportsRefine[format.GenPrefixList] = false
+			original.DefaultASWidths[format.GenASPath] = 999
+			stored, _ := reg.Lookup(original.Vendor)
+			if stored.SupportedGenerations[0] == "bad" || !stored.SupportsAggregationFor(format.GenPrefixList) || !stored.SupportsRefineFor(format.GenPrefixList) || stored.DefaultASWidths[format.GenASPath] == 999 {
+				t.Error("shared vendor metadata")
+			}
+		})
+	}
+}

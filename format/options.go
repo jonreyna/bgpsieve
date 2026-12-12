@@ -13,6 +13,8 @@ const DefaultName = "NN"
 
 // Options controls vendor rendering behavior for [Interface.Format].
 type Options struct {
+	// Compat selects the output dialect. Empty means native.
+	Compat Compat
 	// Generation selects the policy construct to render. Empty defaults to
 	// [GenPrefixList].
 	Generation Generation
@@ -48,32 +50,16 @@ type Options struct {
 	Match string
 	// CustomFormat supplies the user-defined format pattern for [VendorFormat] (-F).
 	CustomFormat string
-	// EscapeJSONSlash escapes '/' as '\/' inside JSON prefix strings for exact
-	// byte-for-byte compatibility with legacy C bgpq3 JSON output.
-	EscapeJSONSlash bool
-	// NokiaOASPathOmitCommit omits the trailing "exit\ncommit\n" lines in Nokia
-	// SR OS classic [GenOASPath] output for legacy C bgpq3 parity.
-	NokiaOASPathOmitCommit bool
 	// NoDelete omits leading deletion or replace statements (such as
 	// "no ip prefix-list", "undo ip ip-prefix", "delete prefix-list", or
 	// Juniper "replace:") when supported by the vendor formatter.
 	NoDelete bool
-	// Bgpq4Format selects bgpq4 formatting details where bgpq4 intentionally
-	// differs from bgpq3 (such as multiline BIRD AS-sets and 1-space Cisco
-	// IOS XR prefix-set indentation), and keeps bgpq4 1.17's stray comma after
-	// the Huawei XPL as-path-list name.
-	Bgpq4Format bool
 	// AllowMatchDelimiters lets Match hold newlines, carriage returns, braces,
 	// semicolons, and comment starts, so it can add several Juniper conditions.
 	// Leave it off when Match comes from someone who shouldn't write router
 	// config, since these characters can close the term, add statements of
 	// their own, or hide the config after them.
 	AllowMatchDelimiters bool
-	// Bgpq3Format reproduces C bgpq3 output where bgpsieve's own output is
-	// safer: with -f 0, Cisco IOS and Arista EOS AS-path lists use bgpq3's
-	// "^.*(...)$" regex, which also matches origins that only end in a listed
-	// ASN (so AS1100 matches a list holding AS100).
-	Bgpq3Format bool
 }
 
 // UnescapeMatch interprets bgpq3's -M escape sequences (\n, \r, \t, \\) and

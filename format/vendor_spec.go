@@ -1,6 +1,9 @@
 package format
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // VendorSpec pairs a stateless [Interface] with static capability metadata.
 // Request validation and service discovery endpoints (such as HTTP /v1/info)
@@ -88,4 +91,15 @@ func asWidthDefaults(pairs ...widthDefault) map[Generation]int {
 	}
 
 	return m
+}
+
+func (spec *VendorSpec) clone() VendorSpec {
+
+	duplicate := *spec
+
+	duplicate.SupportedGenerations = slices.Clone(spec.SupportedGenerations)
+	duplicate.DefaultASWidths = maps.Clone(spec.DefaultASWidths)
+	duplicate.SupportsAggregation = maps.Clone(spec.SupportsAggregation)
+	duplicate.SupportsRefine = maps.Clone(spec.SupportsRefine)
+	return duplicate
 }

@@ -83,7 +83,7 @@ func writeCiscoXRPrefixList(writer *writeState, res *Result, options *Options) {
 	needsComma := false
 	if tree != nil {
 		for e := range tree.Entries() {
-			writeCiscoXRPrefixEntry(writer, e, needsComma, options.Bgpq4Format)
+			writeCiscoXRPrefixEntry(writer, e, needsComma, options.Compat == CompatBgpq4)
 			needsComma = true
 		}
 	}

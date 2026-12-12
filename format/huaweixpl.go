@@ -126,7 +126,7 @@ func writeHuaweiXPLASPath(writer *writeState, res *Result, options *Options) {
 	// bgpq4 1.17 starts with comma set (bgpq4_print_huawei_xpl_aspath), which
 	// leaves a stray comma after the list name when the peer ASN isn't in the
 	// set. Only bgpq4 mode keeps it.
-	comma := options.Bgpq4Format
+	comma := options.Compat == CompatBgpq4
 
 	if options.ASNumber != 0 && res.ASNs.Contains(options.ASNumber) {
 		writer.printf("\n  regular ^%d(_%d)*$", options.ASNumber, options.ASNumber)

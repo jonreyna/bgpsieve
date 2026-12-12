@@ -382,9 +382,9 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 			data := byte(rng.IntN(256))
 			plen := 16 + rng.IntN(8)
 			maxLen := uint8(plen + rng.IntN(25-plen))
-			var vrpASN uint32
+			var vrpASN asn.ASN
 			if rng.IntN(5) != 0 {
-				vrpASN = 100 + rng.Uint32N(10)
+				vrpASN = 100 + asn.ASN(rng.Uint32N(10))
 			}
 
 			vrps = append(vrps, rpki.VRP{
@@ -448,7 +448,7 @@ func TestPropertyRPKIPruningSubsetAndDeterminism(t *testing.T) {
 			}
 
 			for _, originASN := range info.ASNs {
-				if tblA.Validate(entry.Prefix, uint32(originASN)) == rpki.Invalid {
+				if tblA.Validate(entry.Prefix, originASN) == rpki.Invalid {
 					t.Fatalf("trial %d surviving prefix %s retained Invalid origin AS%d", trial, entry.Prefix, originASN)
 				}
 			}
@@ -465,10 +465,10 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 
 	type route struct {
 		prefix string
-		origin uint32 // 0 means the origin is unknown, as for a static prefix.
+		origin asn.ASN // 0 means the origin is unknown, as for a static prefix.
 	}
 
-	newVRP := func(prefix string, maxLength uint8, originASN uint32) rpki.VRP {
+	newVRP := func(prefix string, maxLength uint8, originASN asn.ASN) rpki.VRP {
 		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: originASN}
 	}
 
@@ -616,7 +616,7 @@ func TestTransformRPKICapsRefinement(t *testing.T) {
 				if request.origin == 0 {
 					raw.Origins.MarkUnknown(parsedPrefix, expand.OriginSourceStatic)
 				} else {
-					raw.Origins.AddOrigin(parsedPrefix, asn.ASN(request.origin), expand.OriginSourceIRR)
+					raw.Origins.AddOrigin(parsedPrefix, request.origin, expand.OriginSourceIRR)
 				}
 			}
 
@@ -659,7 +659,7 @@ func TestPrunedSiblings(t *testing.T) {
 			table := rpki.NewTable([]rpki.VRP{
 				{Prefix: parent, MaxLength: test.length - 1, ASN: 200},
 				{Prefix: left, MaxLength: test.length, ASN: 100},
-				{Prefix: right, MaxLength: test.length, ASN: uint32(test.second)},
+				{Prefix: right, MaxLength: test.length, ASN: test.second},
 			}, nil)
 			raw := &bgpsieve.RawResult{Origins: expand.NewOriginIndex()}
 			tree := radix.IPv4Tree()
@@ -716,7 +716,9 @@ func TestRefinementNeedsDescendants(t *testing.T) {
 
 	pool := irrd.NewPool(nil)
 	t.Cleanup(func() { _ = pool.Close() })
-	partial, err := rpki.LoadFromIRRd(t.Context(), pool, "local", server.Addr(), []netip.Prefix{parent})
+	partial, err := rpki.LoadFromIRRd(t.Context(), pool, rpki.IRRdOptions{
+		Backend: "local", Addr: server.Addr(), Prefixes: []netip.Prefix{parent},
+	})
 	if err != nil || partial.Len() != 0 {
 		t.Fatalf("expected no covering record, got %v, %v", partial, err)
 	}

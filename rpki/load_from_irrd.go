@@ -134,10 +134,10 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 func LoadFromIRRd(
 	ctx context.Context,
 	querier irrd.Querier,
-	backend, addr string,
-	prefixes []netip.Prefix,
+	options IRRdOptions,
 ) (*Table, error) {
 
+	backend, addr, prefixes := options.Backend, options.Addr, options.Prefixes
 	now := time.Now().UTC()
 	meta := Metadata{
 		LoadedAt: now,

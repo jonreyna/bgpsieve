@@ -34,6 +34,9 @@ jobs:
       - name: Check binaries, formatting, and lint
         run: ./.githooks/pre-commit --all
 
+      - name: Compile the external example and check library compatibility
+        run: bash scripts/check-api.sh
+
       - name: Verify go doc
         run: |
           set -euo pipefail

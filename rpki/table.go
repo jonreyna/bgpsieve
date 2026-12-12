@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"slices"
 	"time"
+
+	"github.com/jonreyna/bgpsieve/asn"
 )
 
 // Table is an immutable, concurrency-safe VRP lookup structure implementing
@@ -13,7 +15,7 @@ type Table struct {
 	v4    *trieNode
 	v6    *trieNode
 	all   []VRP
-	byASN map[uint32][]VRP
+	byASN map[asn.ASN][]VRP
 	meta  Metadata
 }
 
@@ -54,7 +56,7 @@ func NewTable(vrps []VRP, meta *Metadata) *Table {
 
 	table := &Table{
 		all:   normalized,
-		byASN: make(map[uint32][]VRP),
+		byASN: make(map[asn.ASN][]VRP),
 		meta:  match,
 	}
 
@@ -71,7 +73,7 @@ func NewTable(vrps []VRP, meta *Metadata) *Table {
 // Validate evaluates the (prefix, origin) pair under RFC 6811.
 // AS0 VRPs (ASN == 0) cover prefixes and never validate any route.
 // A nil Table returns [NotFound].
-func (table *Table) Validate(prefix netip.Prefix, origin uint32) State {
+func (table *Table) Validate(prefix netip.Prefix, origin asn.ASN) State {
 
 	if table == nil || !prefix.IsValid() {
 		return NotFound
@@ -117,7 +119,7 @@ func (table *Table) Validate(prefix netip.Prefix, origin uint32) State {
 
 // ValidateDetail evaluates (prefix, origin) under RFC 6811 and returns all
 // covering VRPs along with a matching VRP when the result is [Valid].
-func (table *Table) ValidateDetail(prefix netip.Prefix, origin uint32) ValidationResult {
+func (table *Table) ValidateDetail(prefix netip.Prefix, origin asn.ASN) ValidationResult {
 
 	if table == nil || !prefix.IsValid() {
 		return ValidationResult{State: NotFound}
@@ -239,13 +241,13 @@ func (table *Table) All() []VRP {
 }
 
 // VRPsForASN returns a cloned slice of all non-AS0 VRPs authorizing asn.
-func (table *Table) VRPsForASN(asn uint32) []VRP {
+func (table *Table) VRPsForASN(origin asn.ASN) []VRP {
 
-	if table == nil || asn == 0 {
+	if table == nil || origin == 0 {
 		return nil
 	}
 
-	return slices.Clone(table.byASN[asn])
+	return slices.Clone(table.byASN[origin])
 }
 
 // MaxSafeLength returns the longest prefix length to which prefix can be
@@ -259,7 +261,7 @@ func (table *Table) VRPsForASN(asn uint32) []VRP {
 // address family's maximum length when no VRP lies inside prefix. A nil Table
 // returns the address family's maximum length. Covering-only sources always
 // return the input length because they cannot exclude invalid descendants.
-func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []uint32) uint8 {
+func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []asn.ASN) uint8 {
 
 	if !prefix.IsValid() {
 		return 0

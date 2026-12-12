@@ -2,7 +2,7 @@ package bgpsieve
 
 import (
 	"github.com/jonreyna/bgpsieve/asn"
-	"github.com/jonreyna/bgpsieve/expand"
+	"github.com/jonreyna/bgpsieve/format"
 	"github.com/jonreyna/bgpsieve/radix"
 )
 
@@ -17,7 +17,7 @@ type Result struct {
 	ASNs *asn.Set
 	// Origins maps retained prefixes to their originating ASNs and provenance
 	// sources.
-	Origins *expand.OriginIndex
+	Origins format.Origins
 	// Stats summarizes prefix, ASN, transform, and upstream IRRd metrics.
 	Stats ExpansionStats
 }

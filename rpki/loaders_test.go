@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jonreyna/bgpsieve/asn"
+
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
@@ -323,8 +325,8 @@ func TestApplySLURMCountsOnlyNewAssertions(t *testing.T) {
 	t.Parallel()
 
 	existing := rpki.VRP{Prefix: netip.MustParsePrefix("192.0.2.0/24"), MaxLength: 24, ASN: 100, TA: "arin"}
-	newVRP := func(prefix string, maxLength uint8, asn uint32) rpki.VRP {
-		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: asn, TA: "slurm"}
+	newVRP := func(prefix string, maxLength uint8, originNumber asn.ASN) rpki.VRP {
+		return rpki.VRP{Prefix: netip.MustParsePrefix(prefix), MaxLength: maxLength, ASN: originNumber, TA: "slurm"}
 	}
 
 	cases := []struct {

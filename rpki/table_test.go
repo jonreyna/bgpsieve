@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jonreyna/bgpsieve/asn"
+
 	"github.com/jonreyna/bgpsieve/rpki"
 )
 
@@ -26,17 +28,17 @@ func TestTableMaxSafeLength(t *testing.T) {
 		name    string
 		table   *rpki.Table
 		prefix  string
-		origins []uint32
+		origins []asn.ASN
 		want    uint8
 	}{
-		{name: "largest_validating_max_length", table: table, prefix: "198.51.100.0/22", origins: []uint32{100}, want: 23},
-		{name: "any_listed_origin_counts", table: table, prefix: "198.51.100.0/22", origins: []uint32{100, 200}, want: 24},
-		{name: "unmatched_origin_stays_exact", table: table, prefix: "198.51.100.0/22", origins: []uint32{999}, want: 22},
+		{name: "largest_validating_max_length", table: table, prefix: "198.51.100.0/22", origins: []asn.ASN{100}, want: 23},
+		{name: "any_listed_origin_counts", table: table, prefix: "198.51.100.0/22", origins: []asn.ASN{100, 200}, want: 24},
+		{name: "unmatched_origin_stays_exact", table: table, prefix: "198.51.100.0/22", origins: []asn.ASN{999}, want: 22},
 		{name: "covering_vrp_without_origins", table: table, prefix: "198.51.100.0/23", want: 23},
-		{name: "as0_never_validates", table: table, prefix: "203.0.112.0/22", origins: []uint32{0}, want: 22},
-		{name: "inner_vrp_caps_one_short", table: table, prefix: "192.0.2.0/24", origins: []uint32{300}, want: 25},
-		{name: "no_vrp_anywhere_ipv4", table: table, prefix: "8.8.8.0/24", origins: []uint32{15169}, want: 32},
-		{name: "inner_vrp_caps_ipv6", table: table, prefix: "2001:db8::/32", origins: []uint32{400}, want: 47},
+		{name: "as0_never_validates", table: table, prefix: "203.0.112.0/22", origins: []asn.ASN{0}, want: 22},
+		{name: "inner_vrp_caps_one_short", table: table, prefix: "192.0.2.0/24", origins: []asn.ASN{300}, want: 25},
+		{name: "no_vrp_anywhere_ipv4", table: table, prefix: "8.8.8.0/24", origins: []asn.ASN{15169}, want: 32},
+		{name: "inner_vrp_caps_ipv6", table: table, prefix: "2001:db8::/32", origins: []asn.ASN{400}, want: 47},
 		{name: "host_route_uncovered", table: table, prefix: "192.0.2.1/32", want: 32},
 		{name: "nil_table_ipv6", prefix: "2001:db8::/32", want: 128},
 		{name: "invalid_prefix", table: table, want: 0},

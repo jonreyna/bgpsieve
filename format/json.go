@@ -83,7 +83,7 @@ func writeJSONPrefixList(writer *writeState, res *Result, options *Options) {
 		}
 
 		for e := range tree.Entries() {
-			writeJSONPrefixEntry(writer, e, needsComma, options.EscapeJSONSlash)
+			writeJSONPrefixEntry(writer, e, needsComma, options.Compat == CompatLegacy)
 			needsComma = true
 		}
 	}

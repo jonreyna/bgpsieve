@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonreyna/bgpsieve/asn"
+
 	"github.com/jonreyna/bgpsieve/internal/ctxfile"
 )
 
@@ -141,7 +143,7 @@ func decodeROAEntry(entry rawROAEntry) (VRP, bool) {
 
 const jsonNull = "null"
 
-func parseFlexibleASN(raw json.RawMessage) (uint32, bool) {
+func parseFlexibleASN(raw json.RawMessage) (asn.ASN, bool) {
 
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == jsonNull {
@@ -162,10 +164,10 @@ func parseFlexibleASN(raw json.RawMessage) (uint32, bool) {
 		return 0, false
 	}
 
-	return uint32(v), true
+	return asn.ASN(v), true
 }
 
-func parseASNString(raw string) (uint32, bool) {
+func parseASNString(raw string) (asn.ASN, bool) {
 
 	input := strings.TrimSpace(raw)
 	if len(input) >= 2 && (input[0] == 'A' || input[0] == 'a') && (input[1] == 'S' || input[1] == 's') {
@@ -181,7 +183,7 @@ func parseASNString(raw string) (uint32, bool) {
 		return 0, false
 	}
 
-	return uint32(v), true
+	return asn.ASN(v), true
 }
 
 func parseDocumentTimestamp(meta *rawVRPMetadata) time.Time {

@@ -133,7 +133,9 @@ func newIRRdRPKIGenerator(
 		}
 
 		prefixes := collectRawPrefixes(raw)
-		tbl, err := rpki.LoadFromIRRd(ctx, querier, req.Backend, req.Addr, prefixes)
+		tbl, err := rpki.LoadFromIRRd(ctx, querier, rpki.IRRdOptions{
+			Backend: req.Backend, Addr: req.Addr, Prefixes: prefixes,
+		})
 		if err != nil {
 			return nil, err
 		}

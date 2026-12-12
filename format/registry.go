@@ -2,7 +2,6 @@ package format
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 )
@@ -70,7 +69,11 @@ func (registry *Registry) Register(spec *VendorSpec) error {
 		return fmt.Errorf("%w: %q", ErrDuplicateVendor, spec.Vendor)
 	}
 
-	registry.specs[spec.Vendor] = *spec
+	if registry.specs == nil {
+		registry.specs = make(map[Vendor]VendorSpec)
+	}
+
+	registry.specs[spec.Vendor] = spec.clone()
 	return nil
 }
 
@@ -80,7 +83,7 @@ func (registry *Registry) Lookup(vendor Vendor) (VendorSpec, bool) {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
 	spec, ok := registry.specs[vendor]
-	return spec, ok
+	return spec.clone(), ok
 }
 
 // List returns all registered [VendorSpec] values sorted ascending by [Vendor].
@@ -89,7 +92,7 @@ func (registry *Registry) List() []VendorSpec {
 	registry.mu.RLock()
 	out := make([]VendorSpec, 0, len(registry.specs))
 	for _, spec := range registry.specs {
-		out = append(out, spec)
+		out = append(out, spec.clone())
 	}
 
 	registry.mu.RUnlock()
@@ -110,7 +113,7 @@ func (registry *Registry) List() []VendorSpec {
 	return out
 }
 
-// Clone returns an independent shallow copy of r so callers can register
+// Clone returns an copy with independent metadata of r so callers can register
 // request-scoped or startup-loaded plugin vendors without mutating a shared
 // registry.
 func (registry *Registry) Clone() *Registry {
@@ -118,10 +121,12 @@ func (registry *Registry) Clone() *Registry {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
 
-	cp := &Registry{
+	duplicate := &Registry{
 		specs: make(map[Vendor]VendorSpec, len(registry.specs)),
 	}
 
-	maps.Copy(cp.specs, registry.specs)
-	return cp
+	for key, spec := range registry.specs {
+		duplicate.specs[key] = spec.clone()
+	}
+	return duplicate
 }

@@ -1,8 +1,18 @@
 package bgpsieve
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/jonreyna/bgpsieve/expand"
+)
 
 var (
+	// ErrNilExpander indicates a missing expansion implementation.
+	ErrNilExpander = errors.New("nil expander")
+	// ErrInvalidObject identifies invalid input objects.
+	ErrInvalidObject = expand.ErrInvalidObject
+	// ErrTooManyASNs indicates an expansion exceeded the configured count.
+	ErrTooManyASNs = expand.ErrTooManyASNs
 	// ErrNilRequest indicates that a nil [*Request] or [*ExpandRequest] was supplied.
 	ErrNilRequest = errors.New("nil request")
 	// ErrNilRawResult indicates that a nil [*RawResult] was passed to [Transformer.Transform].
