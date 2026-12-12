@@ -9,6 +9,8 @@ import (
 
 // CacheMiddlewareOptions configures [ExpanderMiddlewareCache].
 type CacheMiddlewareOptions struct {
+	// Group optionally ties detached work to the server lifetime.
+	Group *ExpansionGroup
 	// TTL sets the fresh lifetime of newly stored expansions.
 	TTL time.Duration
 	// StaleTTL sets the maximum age a cached entry may still be served on upstream error.

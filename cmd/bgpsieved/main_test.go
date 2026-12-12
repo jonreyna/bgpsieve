@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jonreyna/bgpsieve/internal/config"
 )
 
 func emptyEnv(string) string { return "" }
@@ -110,4 +114,43 @@ func TestDaemonCLIModesAndGracefulShutdown(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestBindFailureWithRefresh(t *testing.T) {
+
+	t.Parallel()
+	for _, name := range []string{"main", "metrics"} {
+		t.Run(name, func(t *testing.T) {
+
+			t.Parallel()
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer func() { _ = listener.Close() }()
+			cfg := config.Default()
+			cfg.Server.Listen = listener.Addr().String()
+			if name == "metrics" {
+				cfg.Server.MetricsListen = cfg.Server.Listen
+				cfg.Server.Listen = "127.0.0.1:0"
+			}
+
+			cfg.RPKI.VRPsPath = filepath.Join(t.TempDir(), "missing.json")
+			cfg.RPKI.RefreshInterval = time.Hour
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- serve(ctx, cfg, &config.LoadOptions{}, io.Discard) }()
+			select {
+			case failure := <-result:
+				if failure == nil || !strings.Contains(failure.Error(), "listen") || ctx.Err() != nil {
+					t.Fatalf("bind failure: %v", failure)
+				}
+			case <-time.After(2 * time.Second):
+				cancel()
+				t.Fatalf("waited for parent cancellation: %v", <-result)
+			}
+		})
+	}
 }

@@ -86,7 +86,14 @@ func (store *RPKIStore) Enabled() bool {
 // Refresh loads the configured VRP source (and optional SLURM file) and swaps
 // the active table atomically on success. On error, the previously loaded table
 // remains active.
-func (store *RPKIStore) Refresh(ctx context.Context) error {
+func (store *RPKIStore) Refresh(ctx context.Context) (err error) {
+
+	defer func() {
+		if recover() != nil {
+			err = fmt.Errorf("%w: validator refresh panicked", rpki.ErrInvalidVRP)
+			store.recordRefreshError(ctx, err)
+		}
+	}()
 
 	if !store.Enabled() {
 		return nil
@@ -94,8 +101,8 @@ func (store *RPKIStore) Refresh(ctx context.Context) error {
 
 	store.refreshMu.Lock()
 	defer store.refreshMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return cancelErr
 	}
 
 	tbl, err := store.loadTable(ctx)
@@ -105,8 +112,8 @@ func (store *RPKIStore) Refresh(ctx context.Context) error {
 	}
 
 	revision := tbl.Digest()
-	if err := ctx.Err(); err != nil {
-		return err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return cancelErr
 	}
 
 	store.current.Store(&validatorSnapshot{table: tbl, digest: revision})
@@ -270,6 +277,10 @@ func (store *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
 		}
 
 		tbl = rpki.ApplySLURM(tbl, s)
+	}
+
+	if previous := store.current.Load(); previous != nil && tbl.Len()*2 < previous.table.Len() {
+		return nil, fmt.Errorf("%w: policy shrank by more than half", rpki.ErrInvalidVRP)
 	}
 
 	if tbl.Len() == 0 || tbl.Metadata().Malformed != 0 {

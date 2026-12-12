@@ -108,6 +108,13 @@ func expandWithCache(
 		ctx, sfGroup, key, cfg.UpstreamTimeout,
 		func(detachedCtx context.Context) (*singleflightOutcome, error) {
 
+			detachedCtx, cancel := context.WithCancel(detachedCtx)
+			finish, started := cfg.Group.begin(cancel)
+			defer finish()
+			if !started {
+				return nil, context.Canceled
+			}
+
 			hit, stale := lookupFreshInsideSingleflight(detachedCtx, cache, key, bypass, nowFn)
 			if hit != nil {
 				return hit, nil
@@ -115,7 +122,7 @@ func expandWithCache(
 
 			raw, expErr := next.Expand(detachedCtx, req)
 			if expErr != nil {
-				//nolint:nilerr // Carry upstream error and stale entry inside singleflightOutcome for leader and waiters.
+				// Carry upstream error and stale entry inside singleflightOutcome for leader and waiters.
 				return &singleflightOutcome{stale: stale, upstreamErr: expErr}, nil
 			}
 
@@ -255,7 +262,16 @@ func runDetachedSingleflight(
 	handler func(detachedCtx context.Context) (*singleflightOutcome, error),
 ) (*singleflightOutcome, bool, error) {
 
-	char := group.DoChan(key, func() (any, error) {
+	//nolint:nonamedreturns // Deferred recovery must return a failure to all waiters.
+	char := group.DoChan(key, func() (result any, err error) {
+
+		defer func() {
+			if recover() != nil {
+				result = nil
+				err = fmt.Errorf("%w: background expansion panicked", errUnexpectedValue)
+			}
+		}()
+
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		return handler(detachedCtx)

@@ -218,7 +218,6 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 	)
 
 	ready := new(atomic.Bool)
-	ready.Store(true)
 
 	tracer := tracing.Tracer("github.com/jonreyna/bgpsieve/cmd/bgpsieved")
 	mainHandler, cleanup, err := buildMainHandler(ctx, baseCtx, cfg, promReg, levelVar, ready, tracer, logger)
@@ -228,7 +227,10 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 
 	defer cleanup()
 
+	requestCtx, cancelRequests := context.WithCancel(baseCtx)
+	defer cancelRequests()
 	mainSrv := newHTTPServer(cfg, mainHandler)
+	mainSrv.BaseContext = func(net.Listener) context.Context { return requestCtx }
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.Listen)
 	if err != nil {
 		return fmt.Errorf("listen %q: %w", cfg.Server.Listen, err)
@@ -255,6 +257,7 @@ func serve(ctx context.Context, cfg *config.Config, loadOpts *config.LoadOptions
 		return err
 	}
 
+	ready.Store(true)
 	return waitForShutdown(ctx, baseCtx, cfg, loadOpts, levelVar, ready, mainSrv, metricsSrv, logger, errCh)
 }
 
@@ -302,7 +305,8 @@ func buildMainHandler(
 
 	svcMetrics := obs.ServiceMetricsPrometheus(promReg)
 	irrdMetrics := obs.IRRdMetricsPrometheus(promReg)
-	statusTracker, pool, cache, exp := buildExpanderPipeline(cfg, svcMetrics, irrdMetrics, tracer, logger)
+	group := new(httpapi.ExpansionGroup)
+	statusTracker, pool, cache, exp := buildExpanderPipeline(group, cfg, svcMetrics, irrdMetrics, tracer, logger)
 
 	var uiHandler http.Handler
 	if cfg.UI.Enabled {
@@ -316,9 +320,12 @@ func buildMainHandler(
 		}
 	}
 
-	rpkiMgr, rpkiDone := startRPKIManager(ctx, cfg, svcMetrics, logger)
+	refreshCtx, stopRefresh := context.WithCancel(ctx)
+	rpkiMgr, rpkiDone := startRPKIManager(refreshCtx, cfg, svcMetrics, logger)
 	cleanup := func() {
 
+		stopRefresh()
+		group.Stop()
 		<-rpkiDone
 		if closeErr := pool.Close(); closeErr != nil {
 			logger.WarnContext(baseCtx, "irrd pool close failed", slog.Any("error", closeErr))
@@ -352,6 +359,7 @@ func buildMainHandler(
 }
 
 func buildExpanderPipeline(
+	group *httpapi.ExpansionGroup,
 	cfg *config.Config,
 	svcMetrics *obs.ServiceMetrics,
 	irrdMetrics *obs.IRRdMetrics,
@@ -373,7 +381,7 @@ func buildExpanderPipeline(
 		obs.ExpanderMiddlewareLog(logger),
 		obs.ExpanderMiddlewareMetrics(svcMetrics),
 		obs.ExpanderMiddlewareTrace(tracer),
-		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{
+		httpapi.ExpanderMiddlewareCache(cache, &httpapi.CacheMiddlewareOptions{Group: group,
 			TTL:             cfg.Cache.TTL,
 			StaleTTL:        cfg.Cache.StaleTTL,
 			UpstreamTimeout: cfg.IRRd.UpstreamTimeout,
@@ -446,12 +454,14 @@ func waitForShutdown(
 
 		case srvErr := <-errCh:
 			ready.Store(false)
-			shutdownServers(baseCtx, cfg.Server.ShutdownTimeout, mainSrv, metricsSrv, logger)
-			return srvErr
+			return errors.Join(srvErr, shutdownServers(baseCtx, cfg.Server.ShutdownTimeout, mainSrv, metricsSrv, logger))
 
 		case <-ctx.Done():
 			ready.Store(false)
-			shutdownServers(baseCtx, cfg.Server.ShutdownTimeout, mainSrv, metricsSrv, logger)
+			if err := shutdownServers(baseCtx, cfg.Server.ShutdownTimeout, mainSrv, metricsSrv, logger); err != nil {
+				return err
+			}
+
 			logger.InfoContext(baseCtx, "server stopped")
 			return nil
 		}
@@ -547,27 +557,28 @@ func shutdownServers(
 	timeout time.Duration,
 	mainSrv, metricsSrv *http.Server,
 	logger *slog.Logger,
-) {
+) error {
 
 	sdCtx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
+	shutdown := func(server *http.Server) error {
 
-	var group sync.WaitGroup
-	group.Go(func() {
-		if err := mainSrv.Shutdown(sdCtx); err != nil {
-			logger.WarnContext(sdCtx, "http server shutdown failed", slog.Any("error", err))
+		if err := server.Shutdown(sdCtx); err != nil {
+			logger.WarnContext(baseCtx, "server shutdown failed", slog.Any("error", err))
+			return errors.Join(fmt.Errorf("server shutdown: %w", err), server.Close())
 		}
-	})
 
+		return nil
+	}
+	var mainErr, metricsErr error
+	var group sync.WaitGroup
+	group.Go(func() { mainErr = shutdown(mainSrv) })
 	if metricsSrv != nil {
-		group.Go(func() {
-			if err := metricsSrv.Shutdown(sdCtx); err != nil {
-				logger.WarnContext(sdCtx, "metrics server shutdown failed", slog.Any("error", err))
-			}
-		})
+		group.Go(func() { metricsErr = shutdown(metricsSrv) })
 	}
 
 	group.Wait()
+	return errors.Join(mainErr, metricsErr)
 }
 
 func reloadLogLevel(ctx context.Context, loadOpts *config.LoadOptions, levelVar *slog.LevelVar, logger *slog.Logger) {
@@ -622,18 +633,22 @@ func startRPKIManager(
 		Version: version,
 	})
 
-	if mgr.Enabled() {
-		initCtx, cancel := context.WithTimeout(ctx, initialRPKILoadTimeout)
-		if err := mgr.Refresh(initCtx); err != nil && logger != nil {
-			logger.WarnContext(ctx, "initial rpki vrps load failed",
-				slog.Duration("retry_interval", cfg.RPKI.RefreshInterval),
-				slog.Any("error", err),
-			)
+	done := make(chan struct{})
+	go func() {
+
+		defer close(done)
+		if !mgr.Enabled() {
+			return
 		}
 
+		initCtx, cancel := context.WithTimeout(ctx, initialRPKILoadTimeout)
+		err := mgr.Refresh(initCtx)
 		cancel()
-	}
+		if err != nil && logger != nil {
+			logger.WarnContext(ctx, "initial rpki vrps load failed", slog.Duration("retry_interval", cfg.RPKI.RefreshInterval))
+		}
 
-	done := mgr.Start(ctx)
+		<-mgr.Start(ctx)
+	}()
 	return mgr, done
 }
