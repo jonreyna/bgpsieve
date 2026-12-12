@@ -37,6 +37,9 @@ jobs:
       - name: Compile the external example and check library compatibility
         run: bash scripts/check-api.sh
 
+      - name: Verify release gate behavior
+        run: python3 -B scripts/test_nightlies.py
+
       - name: Verify go doc
         run: |
           set -euo pipefail

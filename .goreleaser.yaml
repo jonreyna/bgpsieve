@@ -120,11 +120,10 @@ checksum:
 
 signs:
   - cmd: cosign
-    certificate: "${artifact}.pem"
+    signature: "${artifact}.sigstore.json"
     args:
       - sign-blob
-      - "--output-certificate=${certificate}"
-      - "--output-signature=${signature}"
+      - "--bundle=${signature}"
       - "${artifact}"
       - "--yes"
     artifacts: checksum
@@ -144,6 +143,7 @@ changelog:
       - "^chore:"
 
 release:
+  draft: true
   header: |
     ## bgpsieve {{ .Tag }}
 
