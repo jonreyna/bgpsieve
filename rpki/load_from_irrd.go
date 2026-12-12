@@ -95,14 +95,15 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 		cur = rpslStanza{}
 	}
 
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
+	for len(tokens) > 0 {
+		tok := tokens[0]
+		tokens = tokens[1:]
 		if !strings.HasSuffix(tok, ":") {
 			continue
 		}
 
 		key := strings.ToLower(strings.TrimSuffix(tok, ":"))
-		if i+1 == len(tokens) {
+		if len(tokens) == 0 {
 			switch key {
 			case rpslKeyRoute, rpslKeyRoute6, "origin", "max-length":
 				malformed++
@@ -111,13 +112,13 @@ func ParsePseudoObjectTokens(tokens []string) ([]VRP, int) {
 			break
 		}
 
-		v := tokens[i+1]
+		v := tokens[0]
 		if (key == rpslKeyRoute || key == rpslKeyRoute6) && cur.started {
 			flush()
 		}
 
 		if cur.applyField(key, v) {
-			i++
+			tokens = tokens[1:]
 		}
 	}
 
