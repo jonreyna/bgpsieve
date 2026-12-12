@@ -36,6 +36,14 @@ func TestSafetyFlagsAndExitCodes(t *testing.T) {
 
 		t.Parallel()
 
+		for _, root := range []string{"AS101", "AS-EMPTY", "RIPE::AS101"} {
+			var stdout, stderr bytes.Buffer
+			args := []string{"bgpsieve", "-h", srv.Addr(), "--fail-on-missing", "AS-DEMO", root}
+			if code := runWithExitCode(t.Context(), args, emptyEnv, &stdout, &stderr); code != exitCodeMissing || stdout.Len() != 0 {
+				t.Errorf("root %s returned %d, %s", root, code, stdout.String())
+			}
+		}
+
 		// Without --fail-on-missing, missing set still exits 0.
 		var out, errBuf bytes.Buffer
 		if code := runWithExitCode(context.Background(), []string{"bgpsieve", "-h", srv.Addr(), "AS-DOES-NOT-EXIST"}, emptyEnv, &out, &errBuf); code != exitCodeOK {

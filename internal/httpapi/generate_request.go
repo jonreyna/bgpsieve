@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -127,7 +128,14 @@ func decodeConvenienceRequest(
 
 	return func(_ context.Context, request *http.Request) (any, error) {
 
-		query := request.URL.Query()
+		query, queryErr := url.ParseQuery(request.URL.RawQuery)
+		if queryErr != nil {
+			return nil, &bgpsieve.ErrorValidation{Field: "query", Reason: "invalid query encoding"}
+		}
+
+		if err := validateQueryOptions(query); err != nil {
+			return nil, err
+		}
 		vendor := strings.TrimSpace(request.PathValue("vendor"))
 		obj := strings.TrimSpace(request.PathValue("object"))
 
@@ -145,7 +153,9 @@ func decodeConvenienceRequest(
 			ValidateASNs:        parseQueryBool(query.Get("validate_asns")),
 			Match:               query.Get(fieldMatch),
 			RPKIDropInvalid:     parseQueryBool(query.Get("rpki_drop_invalid")),
-			UnknownOriginPolicy: query.Get("unknown_origin"),
+			UnknownOriginPolicy: query.Get("unknown_origin_policy"),
+			FailOnMissing:       parseQueryBool(query.Get("fail_on_missing")),
+			NoDelete:            parseQueryBool(query.Get("no_delete")),
 		}
 
 		if src := strings.TrimSpace(query.Get("sources")); src != "" {
@@ -432,6 +442,35 @@ func normalizeQueryAF(raw string) string {
 	}
 }
 
+func validateQueryOptions(query url.Values) error {
+
+	for key, values := range query {
+		if len(values) != 1 {
+			return &bgpsieve.ErrorValidation{Field: key, Reason: "expected a single value"}
+		}
+
+		switch key {
+		case "aggregate", "hyperaggregate", "strip_bogons", "asn32", "validate_asns",
+			"rpki_drop_invalid", "fail_on_missing", "no_delete":
+			if _, err := strconv.ParseBool(strings.TrimSpace(values[0])); err != nil {
+				return &bgpsieve.ErrorValidation{Field: key, Reason: "expected a boolean"}
+			}
+		}
+	}
+
+	const canonical = "unknown_origin_policy"
+	if query.Has("unknown_origin") {
+		alias := strings.TrimSpace(query.Get("unknown_origin"))
+		if query.Has(canonical) && !strings.EqualFold(strings.TrimSpace(query.Get(canonical)), alias) {
+			return &bgpsieve.ErrorValidation{Field: canonical, Reason: "conflicts with unknown_origin"}
+		}
+
+		query.Set(canonical, alias)
+	}
+
+	return nil
+}
+
 func parseQueryBool(raw string) bool {
 	v, err := strconv.ParseBool(strings.TrimSpace(raw))
 	return err == nil && v
@@ -564,15 +603,15 @@ func toGenerateEnvelope(resp *endpointGenerateResponse, rendered string) Generat
 	if resp.result != nil {
 		state := resp.result.Stats
 		env.Stats = GenerateStatsDTO{
-			IPv4Prefixes:       state.IPv4Prefixes,
-			IPv6Prefixes:       state.IPv6Prefixes,
-			BogonsStripped:     state.BogonsStripped,
-			SuggestedMaxPrefix: state.SuggestedMaxPrefix,
-			ASNs:               state.ASNs,
-			IRRdQueries:        state.IRRdQueries,
-			IRRdDurationMs:     state.IRRdDuration.Milliseconds(),
-			CacheHit:           resp.cacheStatus == CacheStatusHit,
-			RPKIValid:          state.RPKIValid,
+			IPv4Prefixes:        state.IPv4Prefixes,
+			IPv6Prefixes:        state.IPv6Prefixes,
+			BogonsStripped:      state.BogonsStripped,
+			SuggestedMaxPrefix:  state.SuggestedMaxPrefix,
+			ASNs:                state.ASNs,
+			IRRdQueries:         state.IRRdQueries,
+			IRRdDurationMs:      state.IRRdDuration.Milliseconds(),
+			CacheHit:            resp.cacheStatus == CacheStatusHit,
+			UnknownOriginPolicy: string(state.UnknownOriginPolicy), RPKIValid: state.RPKIValid,
 			RPKINotFound:       state.RPKINotFound,
 			RPKIDroppedInvalid: state.RPKIDroppedInvalid,
 		}

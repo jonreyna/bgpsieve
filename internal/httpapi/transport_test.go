@@ -1124,3 +1124,44 @@ func TestConditionalGeneration(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictRootOutcomes(t *testing.T) {
+
+	t.Parallel()
+	const strict = `{"objects":["AS-ELTEL","AS101"],"fail_on_missing":true}`
+	for _, test := range []struct {
+		name, query, body string
+		status            int
+	}{
+		{"direct", "", strict, 404},
+		{"nested", "", `{"objects":["AS-ELTEL","AS-MIX"],"fail_on_missing":true}`, 200},
+		{"empty set", "", `{"objects":["AS-ELTEL","AS-EMPTY"],"fail_on_missing":true}`, 404},
+		{"batch", "", `{"requests":[` + strict + `]}`, 200},
+		{"bad bool", "rpki_drop_invalid=tru", "", 400},
+		{"duplicate", "fail_on_missing=true&fail_on_missing=false", "", 400},
+		{"alias", "unknown_origin=keep&unknown_origin_policy=drop", "", 400},
+		{"strict get", "fail_on_missing=true", "", 404},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			state := newTestStack(t, nil)
+			state.server.SetFixture("", "!iAS-MIX,1", "AS101", "AS20597")
+			state.server.SetFixture("", "!iAS-EMPTY,1")
+			method, path := http.MethodPost, "/v1/generate"
+			if test.query != "" {
+				method, path = http.MethodGet, "/v1/prefix-lists/cisco/AS101?"+test.query
+			}
+
+			if test.name == "batch" {
+				path += "/batch"
+			}
+
+			rec := httptest.NewRecorder()
+			state.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(test.body)))
+			if rec.Code != test.status || (test.name == "batch" && !strings.Contains(rec.Body.String(), "not_found")) {
+				t.Errorf("status %d, %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

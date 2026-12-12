@@ -122,6 +122,10 @@ curl -sS -X POST http://localhost:8080/v1/generate/batch \
   }'
 ```
 
+### Strict inputs
+
+Set `fail_on_missing=true` to require a usable expansion from each root in at least one requested address family. An empty nested member is allowed when the root has another usable member. A missing root gives 404, including an individual batch item. Use `unknown_origin_policy` for both query and body. The query also accepts the older `unknown_origin` spelling. Conflicting values and malformed booleans return 400. With pruning enabled, statistics report the effective policy. An upstream lookup error fails the request.
+
 ### Conditional requests and forced refresh
 
 A matching `If-None-Match` (including `*`) returns 304 for GET or HEAD and 412 for POST to `/v1/generate`. Missing required objects still return 404 and limit errors still return 422. A condition never suppresses these errors.

@@ -18,6 +18,8 @@ type GenerateStatsDTO struct {
 	IRRdDurationMs int64 `json:"irrd_duration_ms"`
 	// CacheHit reports whether the raw expansion was served from cache.
 	CacheHit bool `json:"cache_hit"`
+	// UnknownOriginPolicy reports how pruning handled prefixes without an origin.
+	UnknownOriginPolicy string `json:"unknown_origin_policy,omitempty"`
 	// RPKIValid is the count of prefixes validated as RPKI-Valid during pruning.
 	RPKIValid int `json:"rpki_valid,omitempty"`
 	// RPKINotFound is the count of prefixes classified as RPKI-NotFound during pruning.

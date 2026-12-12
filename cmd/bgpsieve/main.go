@@ -232,8 +232,8 @@ func logRPKIDebugStats(stderr io.Writer, cfg *cliConfig, res *bgpsieve.Result) {
 	if cfg.debugLevel > 0 && cfg.request.RPKIDropInvalid && res != nil {
 		//nolint:errcheck // best-effort stderr debug stats
 		_, _ = fmt.Fprintf(
-			stderr, "bgpsieve: rpki: valid=%d notfound=%d dropped_invalid=%d\n",
-			res.Stats.RPKIValid, res.Stats.RPKINotFound, res.Stats.RPKIDroppedInvalid)
+			stderr, "bgpsieve: rpki: valid=%d notfound=%d dropped_invalid=%d unknown_origin_policy=%s\n",
+			res.Stats.RPKIValid, res.Stats.RPKINotFound, res.Stats.RPKIDroppedInvalid, res.Stats.UnknownOriginPolicy)
 	}
 }
 

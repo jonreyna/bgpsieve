@@ -17,6 +17,9 @@ type Query struct {
 	// ("AS20597", "AS3.10"), CIDR prefixes ("192.0.2.0/24"), or RPSL prefix
 	// ranges ("192.0.2.0/24^25-26").
 	Objects []string
+	// TrackRoots records separately whether each requested object supplied
+	// a usable route or autonomous system, even when objects overlap.
+	TrackRoots bool
 	// Stoplist contains case-insensitive AS-SET names or ASNs to exclude during
 	// expansion, matching bgpq3's EXCEPT clause.
 	Stoplist []string
