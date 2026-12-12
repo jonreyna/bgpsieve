@@ -420,3 +420,58 @@ func TestRPKIManagerConcurrentAtomicSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidatorIdentity(t *testing.T) {
+
+	t.Parallel()
+	const original = `{"prefix":"192.0.2.0/24","maxLength":24,"asn":100}`
+	for _, test := range []struct {
+		name, records       string
+		restart, fail, same bool
+	}{
+		{"unchanged", original, false, false, true},
+		{"empty", "", false, true, true},
+		{"restart", strings.Replace(original, "100", "200", 1), true, false, false},
+	} {
+
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "export.json")
+			cfg := &config.RPKI{VRPsPath: path, MaxAge: time.Hour, MaxBytes: 1 << 20, MaxVRPs: 20}
+			write := func(records string) {
+
+				t.Helper()
+				body := fmt.Sprintf(`{"metadata":{"generated":%d},"roas":[%s]}`, time.Now().Unix(), records)
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(original)
+			store := httpapi.NewRPKIStore(cfg, nil)
+			if err := store.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			_, first, err := store.Table()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			write(test.records)
+			active := store
+			if test.restart {
+				active = httpapi.NewRPKIStore(cfg, nil)
+			}
+
+			if refreshErr := active.Refresh(t.Context()); (refreshErr != nil) != test.fail {
+				t.Errorf("refresh error %v", refreshErr)
+			}
+
+			_, id, tableErr := active.Table()
+			if tableErr != nil || (id == first) != test.same {
+				t.Errorf("identity %v vs %v, err %v", id, first, tableErr)
+			}
+		})
+	}
+}

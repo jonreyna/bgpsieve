@@ -31,8 +31,8 @@ type RPKIStore struct {
 	logger     *slog.Logger
 	version    string
 	now        func() time.Time
-	current    atomic.Pointer[rpki.Table]
-	revision   atomic.Uint64
+	current    atomic.Pointer[validatorSnapshot]
+	refreshMu  sync.Mutex
 	mu         sync.RWMutex
 	refreshOK  int64
 	refreshErr int64
@@ -92,15 +92,25 @@ func (store *RPKIStore) Refresh(ctx context.Context) error {
 		return nil
 	}
 
+	store.refreshMu.Lock()
+	defer store.refreshMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	tbl, err := store.loadTable(ctx)
 	if err != nil {
 		store.recordRefreshError(ctx, err)
 		return err
 	}
 
-	store.current.Store(tbl)
-	rev := store.revision.Add(1)
-	store.recordRefreshSuccess(ctx, tbl, rev)
+	revision := tbl.Digest()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	store.current.Store(&validatorSnapshot{table: tbl, digest: revision})
+	store.recordRefreshSuccess(ctx, tbl, revision)
 	return nil
 }
 
@@ -140,30 +150,31 @@ func (store *RPKIStore) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// Table returns the active [*rpki.Table] and its monotonic revision number.
+// Table returns the active [*rpki.Table] and its effective policy digest.
 //
-// If RPKI is disabled, Table returns (nil, 0, nil). If RPKI is enabled but no
+// If RPKI is disabled, Table returns (nil, "", nil). If RPKI is enabled but no
 // table has loaded yet or the active dataset exceeds max_age, Table returns
 // [rpki.ErrStaleData].
-func (store *RPKIStore) Table() (*rpki.Table, uint64, error) {
+func (store *RPKIStore) Table() (*rpki.Table, string, error) {
 
 	if !store.Enabled() {
-		return nil, 0, nil
+		return nil, "", nil
 	}
 
-	tbl := store.current.Load()
-	if tbl == nil {
-		return nil, 0, fmt.Errorf("%w: no VRP dataset loaded", rpki.ErrStaleData)
+	snapshot := store.current.Load()
+	if snapshot == nil {
+		return nil, "", fmt.Errorf("%w: no VRP dataset loaded", rpki.ErrStaleData)
 	}
 
+	tbl := snapshot.table
 	now := store.now()
 	store.updateAgeGauge(tbl, now)
 
 	if err := tbl.CheckFreshness(now, store.cfg.MaxAge); err != nil {
-		return nil, 0, err
+		return nil, "", err
 	}
 
-	return tbl, store.revision.Load(), nil
+	return tbl, snapshot.digest, nil
 }
 
 // Status returns a privacy-safe snapshot of the RPKI table state for GET /v1/rpki
@@ -189,12 +200,13 @@ func (store *RPKIStore) Status() RPKIStatus {
 		return state
 	}
 
-	tbl := store.current.Load()
-	if tbl == nil {
+	snapshot := store.current.Load()
+	if snapshot == nil {
 		state.Stale = true
 		return state
 	}
 
+	tbl := snapshot.table
 	now := store.now()
 	meta := tbl.Metadata()
 	state.Loaded = true
@@ -260,6 +272,18 @@ func (store *RPKIStore) loadTable(ctx context.Context) (*rpki.Table, error) {
 		tbl = rpki.ApplySLURM(tbl, s)
 	}
 
+	if tbl.Len() == 0 || tbl.Metadata().Malformed != 0 {
+		return nil, fmt.Errorf("%w: empty or incomplete policy", rpki.ErrInvalidVRP)
+	}
+
+	if store.cfg.MaxVRPs > 0 && tbl.Len() > store.cfg.MaxVRPs {
+		return nil, rpki.ErrTooManyVRPs
+	}
+
+	if err := tbl.CheckFreshness(store.now(), store.cfg.MaxAge); err != nil {
+		return nil, err
+	}
+
 	return tbl, nil
 }
 
@@ -308,7 +332,7 @@ func (store *RPKIStore) fetchURL(
 	return tbl, nil
 }
 
-func (store *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Table, rev uint64) {
+func (store *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Table, rev string) {
 
 	store.mu.Lock()
 	store.refreshOK++
@@ -331,7 +355,7 @@ func (store *RPKIStore) recordRefreshSuccess(ctx context.Context, tbl *rpki.Tabl
 		meta := tbl.Metadata()
 		store.logger.InfoContext(ctx, "rpki vrps refreshed",
 			slog.String("source_type", store.sourceType()),
-			slog.Uint64("revision", rev),
+			slog.String("revision", rev),
 			slog.Int("vrp_count", tbl.Len()),
 			slog.Int("malformed_count", meta.Malformed),
 			slog.Int("slurm_filtered", meta.SLURMFiltered),
@@ -350,8 +374,8 @@ func (store *RPKIStore) recordRefreshError(ctx context.Context, err error) {
 		store.metrics.RPKIRefreshTotal.With("result", "error").Add(1)
 	}
 
-	if tbl := store.current.Load(); tbl != nil {
-		store.updateAgeGauge(tbl, store.now())
+	if snapshot := store.current.Load(); snapshot != nil {
+		store.updateAgeGauge(snapshot.table, store.now())
 	}
 
 	if store.logger != nil {

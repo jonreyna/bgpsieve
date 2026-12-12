@@ -69,9 +69,18 @@ func decodeBatchRequest(deps *ServerDeps) kithttp.DecodeRequestFunc {
 			return nil, fmt.Errorf("%w: batch size %d exceeds limit %d", ErrLimitExceeded, len(dto.Requests), maxItems)
 		}
 
+		snapshot := sync.OnceValues(func() (*validatorSnapshot, error) {
+
+			table, digest, err := deps.RPKIStore.Table()
+			return &validatorSnapshot{table: table, digest: digest}, err
+		})
+		read := func() (*rpki.Table, string, error) {
+			policy, err := snapshot()
+			return policy.table, policy.digest, err
+		}
 		items := make([]endpointBatchItem, len(dto.Requests))
 		for i := range dto.Requests {
-			greq, itemErr := buildEndpointRequest(deps, &dto.Requests[i], request)
+			greq, itemErr := buildEndpointRequest(deps, &dto.Requests[i], request, read)
 			items[i] = endpointBatchItem{
 				index:   i,
 				request: greq,
@@ -241,7 +250,7 @@ func executeBatchItem(
 		request:     item.request.request,
 		result:      res,
 		accept:      "application/json",
-		etag:        computeRequestETag(rev, item.request.rpkiRevision, &item.request.request, "application/json"),
+		etag:        computeRequestETag(rev, item.request, "application/json"),
 		cacheStatus: info.status,
 	}
 

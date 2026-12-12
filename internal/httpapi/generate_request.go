@@ -17,6 +17,7 @@ import (
 	"github.com/jonreyna/bgpsieve"
 	"github.com/jonreyna/bgpsieve/asn"
 	"github.com/jonreyna/bgpsieve/format"
+	"github.com/jonreyna/bgpsieve/rpki"
 )
 
 const maxJSONRequestBodyBytes = 1 << 20 // 1 MiB
@@ -117,7 +118,7 @@ func decodeGenerateRequest(deps *ServerDeps) func(context.Context, *http.Request
 			return nil, &bgpsieve.ErrorValidation{Field: fieldBody, Reason: "unexpected trailing data after JSON payload"}
 		}
 
-		return buildEndpointRequest(deps, &dto, request)
+		return buildEndpointRequest(deps, &dto, request, deps.RPKIStore.Table)
 	}
 }
 
@@ -174,7 +175,7 @@ func decodeConvenienceRequest(
 			return nil, err
 		}
 
-		return buildEndpointRequest(deps, &dto, request)
+		return buildEndpointRequest(deps, &dto, request, deps.RPKIStore.Table)
 	}
 }
 
@@ -297,6 +298,7 @@ func buildEndpointRequest(
 	deps *ServerDeps,
 	dto *GenerateRequest,
 	request *http.Request,
+	snapshot func() (*rpki.Table, string, error),
 ) (*endpointGenerateRequest, error) {
 
 	backendName, backendAddr, err := resolveAllowlistedBackend(
@@ -314,7 +316,7 @@ func buildEndpointRequest(
 	isAdmin := isAdminAuthorized(request, deps.Config.Security.AdminToken)
 	req := buildBGPSieveRequest(deps, dto, backendName, backendAddr, match, isAdmin)
 
-	rpkiRev, rpkiErr := attachServerRPKITable(deps, &req)
+	rpkiRev, rpkiErr := attachServerRPKITable(deps, &req, snapshot)
 	if rpkiErr != nil {
 		return nil, rpkiErr
 	}
@@ -325,9 +327,9 @@ func buildEndpointRequest(
 
 	return &endpointGenerateRequest{
 		request:      req,
-		rpkiRevision: rpkiRev,
-		accept:       request.Header.Get("Accept"),
-		method:       request.Method, ifNoneMatch: strings.Join(request.Header.Values("If-None-Match"), ","),
+		rpkiRevision: rpkiRev, rendererVersion: deps.Version,
+		accept: request.Header.Get("Accept"),
+		method: request.Method, ifNoneMatch: strings.Join(request.Header.Values("If-None-Match"), ","),
 		publicCacheable: request.Method == http.MethodGet,
 	}, nil
 }
@@ -389,22 +391,24 @@ func buildBGPSieveRequest(
 	return req
 }
 
-func attachServerRPKITable(deps *ServerDeps, req *bgpsieve.Request) (uint64, error) {
+func attachServerRPKITable(
+	deps *ServerDeps, req *bgpsieve.Request, snapshot func() (*rpki.Table, string, error),
+) (string, error) {
 
 	if !req.RPKIDropInvalid {
-		return 0, nil
+		return "", nil
 	}
 
 	if deps.RPKIStore == nil || !deps.RPKIStore.Enabled() {
-		return 0, &bgpsieve.ErrorValidation{
+		return "", &bgpsieve.ErrorValidation{
 			Field:  "rpki_drop_invalid",
 			Reason: "RPKI VRP dataset is not configured on this server",
 		}
 	}
 
-	tbl, rev, err := deps.RPKIStore.Table()
+	tbl, rev, err := snapshot()
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 
 	req.RPKITable = tbl
@@ -512,15 +516,17 @@ func resolvedName(req *bgpsieve.Request) string {
 	return req.Name
 }
 
-func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.Request, accept string) string {
+func computeRequestETag(rawRevision string, selection *endpointGenerateRequest, accept string) string {
+
+	req := &selection.request
 
 	fmtOpts := req.FormatOptions()
 	handler := sha256.New()
 	//nolint:errcheck // sha256 hash.Write never fails
 	_, _ = fmt.Fprintf(
 		handler,
-		"rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%s|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|"+
-			"a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%s|cf=%s|pl=%t|rd=%t|uo=%s|rr=%d",
+		"rev=%s|cm=%s|v=%s|g=%s|af=%s|n=%q|a=%t|h=%t|b=%t|mp=%d|rl=%d|rh=%d|as=%d|"+
+			"a32=%t|aw=%d:%t|ad=%t|sq=%t|nd=%t|m=%q|cf=%q|pl=%t|rd=%t|uo=%s|rr=%s|renderer=%q|strict=%t",
 		rawRevision,
 		req.Compat,
 		resolvedVendor(req),
@@ -545,10 +551,10 @@ func computeRequestETag(rawRevision string, rpkiRevision uint64, req *bgpsieve.R
 		prefersPlainText(accept),
 		req.RPKIDropInvalid,
 		req.UnknownOriginPolicy,
-		rpkiRevision,
+		selection.rpkiRevision, selection.rendererVersion, req.FailOnMissing,
 	)
 
-	return `"` + hex.EncodeToString(handler.Sum(nil)[:12]) + `"`
+	return `W/"` + hex.EncodeToString(handler.Sum(nil)[:12]) + `"`
 }
 
 // effectiveMaxPrefixes caps a request's max_prefixes at the server's limit:
@@ -576,7 +582,7 @@ func etagMatches(ifNoneMatch, etag string) bool {
 	for cand := range strings.SplitSeq(ifNoneMatch, ",") {
 		cand = strings.TrimSpace(cand)
 		cand = strings.TrimPrefix(cand, "W/")
-		if cand == etag {
+		if cand == strings.TrimPrefix(etag, "W/") {
 			return true
 		}
 	}
