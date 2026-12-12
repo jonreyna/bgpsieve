@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+      packages: write
       id-token: write
     steps:
       - name: Checkout
@@ -26,6 +28,20 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Check the three most recent scheduled runs on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?event=schedule&per_page=3" |
+            python3 scripts/check-nightlies.py "$(git rev-parse HEAD)"
+
+      - name: Check immutable platform digests
+        run: |
+          set -euo pipefail
+          scripts/scan-images.sh | tee "$RUNNER_TEMP/scanned"
+
       - name: Install syft for SPDX SBOM generation
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
@@ -36,7 +52,38 @@ jobs:
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.20.6
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the uploaded draft before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/release"
+          scripts/verify-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
+
+      - name: Log in to the image registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Promote only the scanned indexes and publish the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          version=${GITHUB_REF_NAME#v}
+          for image in ghcr.io/jonreyna/bgpsieve ghcr.io/jonreyna/bgpsieved; do
+            ref=$(awk -v commit="$commit" -v image="$image@" '$1 == commit && index($2,image)==1 {print $2}' "$RUNNER_TEMP/scanned")
+            [[ "$ref" == "$image"@sha256:* ]]
+            docker buildx imagetools create --tag "$image:$version" --tag "$image:${version%.*}" "$ref"
+            digest=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}' | jq -er .digest)
+            [[ "$ref" == "$image@$digest" ]]
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false
