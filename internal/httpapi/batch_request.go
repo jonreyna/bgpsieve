@@ -281,7 +281,7 @@ func encodeBatchResponse(ctx context.Context, writer http.ResponseWriter, respon
 	}
 
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.Header().Set("Cache-Control", "private, no-store")
+	writer.Header().Set("Cache-Control", privateNoStore)
 	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writer.WriteHeader(http.StatusOK)
 	bw := bufio.NewWriterSize(newWriteLimit(writer, maxJSONResponseBytes), streamBufSize)

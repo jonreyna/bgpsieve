@@ -150,6 +150,8 @@ Set `fail_on_missing=true` to require a usable expansion from each root in at le
 
 Weak entity tags identify the policy and renderer build. Per-call timing and cache statistics may change while the configuration stays the same. Each batch uses a single validator snapshot. A failed replacement keeps the previous policy until its source timestamp exceeds the age limit.
 
+Health, readiness, service information, status, validator state and administrative statistics send `Cache-Control: private, no-store`. Problem responses and stale fallback results use the same policy. Limit shared caching to fresh public filters. Forward conditional and authenticated requests to the service.
+
 A matching `If-None-Match` (including `*`) returns 304 for GET or HEAD and 412 for POST to `/v1/generate`. Missing required objects still return 404 and limit errors still return 422. A condition never suppresses these errors.
 
 ```bash

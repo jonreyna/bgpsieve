@@ -29,3 +29,17 @@ func TestClientCancellation(t *testing.T) {
 		t.Fatalf("wrote to disconnected client: %d", writer.Code)
 	}
 }
+
+func TestStaleResponseAndErrorsBypassCaches(t *testing.T) {
+	t.Parallel()
+	stale := httptest.NewRecorder()
+	setCacheResponseHeaders(stale, `"old"`, CacheStatusStale, true)
+	if stale.Header().Get("Warning") == "" || stale.Header().Get("Cache-Control") != "private, no-store" {
+		t.Errorf("unexpected stale headers %v", stale.Header())
+	}
+	missing := httptest.NewRecorder()
+	writeProblem(missing, http.StatusNotFound, "not_found", "missing object")
+	if missing.Header().Get("Cache-Control") != "private, no-store" {
+		t.Errorf("missing object could be cached: %v", missing.Header())
+	}
+}
