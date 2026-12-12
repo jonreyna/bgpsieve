@@ -330,7 +330,8 @@ func buildEndpointRequest(
 		rpkiRevision: rpkiRev, rendererVersion: deps.Version,
 		accept: request.Header.Get("Accept"),
 		method: request.Method, ifNoneMatch: strings.Join(request.Header.Values("If-None-Match"), ","),
-		publicCacheable: request.Method == http.MethodGet,
+		publicCacheable: (request.Method == http.MethodGet || request.Method == http.MethodHead) &&
+			request.Header.Get("Authorization") == "" && !req.RPKIDropInvalid,
 	}, nil
 }
 

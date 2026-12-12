@@ -245,7 +245,7 @@ func TestKnownFieldsEnvPrecedenceCLIOverridesAndRedaction(t *testing.T) {
 			"BGPSIEVE_PUBLIC_POLITE_MODE":   "true",
 			"BGPSIEVE_CACHE_TTL":            "5m",
 			"BGPSIEVE_CACHE_STALE_TTL":      "30m",
-			"BGPSIEVE_ADMIN_TOKEN":          "super-secret-token",
+			"BGPSIEVE_ADMIN_TOKEN":          "fixture-for-administrative-tests-only",
 			"BGPSIEVE_TRUSTED_PROXY_HEADER": "CF-Connecting-IP",
 			"BGPSIEVE_TRUSTED_PROXY_CIDRS":  "10.42.0.0/16, 172.16.0.0/12",
 		}),
@@ -281,11 +281,11 @@ func TestKnownFieldsEnvPrecedenceCLIOverridesAndRedaction(t *testing.T) {
 	}
 
 	text := string(redacted)
-	if strings.Contains(text, "super-secret-token") || !strings.Contains(text, "admin_token: REDACTED") {
+	if strings.Contains(text, "fixture-for-administrative-tests-only") || !strings.Contains(text, "admin_token: REDACTED") {
 		t.Fatalf("secret not redacted in YAML:\n%s", text)
 	}
 
-	if cfg.Security.AdminToken != "super-secret-token" {
+	if cfg.Security.AdminToken != "fixture-for-administrative-tests-only" {
 		t.Fatal("RedactedYAML mutated original Config")
 	}
 }
@@ -465,6 +465,48 @@ func TestMaxPrefixesDefaultAndEnv(t *testing.T) {
 
 			if cfg.Limits.MaxPrefixes != test.want {
 				t.Errorf("Limits.MaxPrefixes = %d, want %d", cfg.Limits.MaxPrefixes, test.want)
+			}
+		})
+	}
+}
+
+func TestExplicitBackendMap(t *testing.T) {
+
+	t.Parallel()
+	for _, test := range []struct {
+		name, body string
+		count      int
+	}{
+		{"omitted", "{}", 2},
+		{"empty", "irrd:\n  backends: {}", 0},
+		{"private", "irrd:\n  default_backend: local\n  backends:\n    local: 127.0.0.1:43", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "server.yaml")
+			if err := os.WriteFile(path, []byte(test.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := config.Load(&config.LoadOptions{ConfigPath: path, Getenv: mapEnv(nil)})
+			if test.count == 0 {
+				if err == nil {
+					t.Error("empty allowlist restored public defaults")
+				}
+
+				return
+			}
+
+			if err != nil || len(cfg.IRRd.Backends) != test.count {
+				t.Fatalf("backend replacement failed: %v, %v", cfg, err)
+			}
+
+			cfg.RPKI.VRPsURL = "https://validator.example/private"
+			cfg.RPKI.SLURMPath = "/private/override"
+			output, err := cfg.RedactedYAML()
+			if err != nil || strings.Contains(string(output), "private") {
+				t.Fatal("source exposed")
 			}
 		})
 	}

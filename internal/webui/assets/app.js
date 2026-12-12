@@ -178,6 +178,9 @@
       flags.push("--compat", "bgpq4");
     }
 
+    if (p.backend) {
+      flags.push("-h", '"${IRRD_SERVER:?Set IRRD_SERVER to the address of the selected backend}"');
+    }
     flags = flags.concat(vendorFlags(p.vendor));
 
     if (p.address_family === "ipv6") {
@@ -229,7 +232,7 @@
       flags.push("--fail-on-missing");
     }
     if (p.rpki_drop_invalid) {
-      flags.push("--rpki-vrps", "vrps.json", "--rpki-drop-invalid");
+      flags.push("--rpki-vrps", '"${VRP_FILE:?Set VRP_FILE to a full local validator export}"', "--rpki-drop-invalid");
       if (p.unknown_origin_policy) {
         flags.push("--unknown-origin", p.unknown_origin_policy);
       }
@@ -246,7 +249,7 @@
       });
     }
 
-    el("cli-preview").textContent = flags.join(" ");
+    el("cli-preview").textContent = (p.backend ? "# Selected backend " + shellQuote(p.backend) + "\n" : "") + flags.join(" ");
 
     var origin = window.location.origin;
     var curlCmd = "curl -sS -X POST " + origin + "/v1/generate \\\n" +
