@@ -17,7 +17,7 @@ type Table struct {
 	v4    *trieNode
 	v6    *trieNode
 	all   []VRP
-	byASN map[asn.ASN][]VRP
+	byASN map[asn.ASN][]int
 	meta  Metadata
 }
 
@@ -53,19 +53,24 @@ func NewTable(vrps []VRP, meta *Metadata) *Table {
 		normalized = append(normalized, value)
 	}
 
+	return indexRecords(normalized, &match)
+}
+
+// indexRecords takes ownership of already normalized records.
+func indexRecords(normalized []VRP, meta *Metadata) *Table {
 	slices.SortFunc(normalized, compareVRP)
 	normalized = slices.Compact(normalized)
 
 	table := &Table{
 		all:   normalized,
-		byASN: make(map[asn.ASN][]VRP),
-		meta:  match,
+		byASN: make(map[asn.ASN][]int),
+		meta:  *meta,
 	}
 
-	for _, v := range normalized {
-		table.insert(v)
+	for index, v := range normalized {
+		table.insert(index)
 		if v.ASN != 0 {
-			table.byASN[v.ASN] = append(table.byASN[v.ASN], v)
+			table.byASN[v.ASN] = append(table.byASN[v.ASN], index)
 		}
 	}
 
@@ -97,7 +102,7 @@ func (table *Table) Validate(prefix netip.Prefix, origin asn.ASN) State {
 	covered := false
 
 	for depth := 0; cur != nil; depth++ {
-		for _, v := range cur.vrps {
+		for _, v := range table.all[cur.first:cur.end] {
 			covered = true
 			if origin != 0 && v.ASN == origin && pLen <= v.MaxLength {
 				return Valid
@@ -147,7 +152,7 @@ func (table *Table) ValidateDetail(prefix netip.Prefix, origin asn.ASN) Validati
 	)
 
 	for depth := 0; cur != nil; depth++ {
-		for _, v := range cur.vrps {
+		for _, v := range table.all[cur.first:cur.end] {
 			covering = append(covering, v)
 			if matched == nil && origin != 0 && v.ASN == origin && pLen <= v.MaxLength {
 				vCopy := v
@@ -249,7 +254,11 @@ func (table *Table) VRPsForASN(origin asn.ASN) []VRP {
 		return nil
 	}
 
-	return slices.Clone(table.byASN[origin])
+	var result []VRP
+	for _, index := range table.byASN[origin] {
+		result = append(result, table.all[index])
+	}
+	return result
 }
 
 // MaxSafeLength returns the longest prefix length to which prefix can be
@@ -292,7 +301,7 @@ func (table *Table) MaxSafeLength(prefix netip.Prefix, origins []asn.ASN) uint8 
 	longest := pLen
 
 	for depth := 0; cur != nil; depth++ {
-		for _, v := range cur.vrps {
+		for _, v := range table.all[cur.first:cur.end] {
 			covered = true
 			if v.ASN != 0 && v.MaxLength > longest && slices.Contains(origins, v.ASN) {
 				longest = v.MaxLength
@@ -332,7 +341,8 @@ func (table *Table) Digest() string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func (table *Table) insert(value VRP) {
+func (table *Table) insert(index int) {
+	value := table.all[index]
 
 	var root **trieNode
 	if value.Prefix.Addr().Is6() {
@@ -357,7 +367,10 @@ func (table *Table) insert(value VRP) {
 		cur = cur.child[bit]
 	}
 
-	cur.vrps = append(cur.vrps, value)
+	if cur.end == 0 {
+		cur.first = index
+	}
+	cur.end = index + 1
 }
 
 // shortestVRPDepth returns the depth of the shallowest VRP below n, which sits
@@ -373,7 +386,7 @@ func shortestVRPDepth(n *trieNode, depth, familyMax uint8) uint8 {
 					continue
 				}
 
-				if len(char.vrps) > 0 {
+				if char.end > 0 {
 					return data
 				}
 
