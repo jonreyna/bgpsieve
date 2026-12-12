@@ -251,7 +251,6 @@ func TestPoolWaitCancelAndBrokenDiscard(t *testing.T) {
 	defer func() { _ = srv.Close() }()
 
 	srv.SetFixture("", "!gas1", "192.0.2.0/24")
-	srv.SetFaults(irrdtest.FaultConfig{PipelineDelay: 120 * time.Millisecond})
 
 	var errorEvicts atomic.Int64
 	pool := NewPool(&PoolConfig{
@@ -266,19 +265,12 @@ func TestPoolWaitCancelAndBrokenDiscard(t *testing.T) {
 
 	defer func() { _ = pool.Close() }()
 
-	// Occupy the single pool slot in a goroutine.
-	done := make(chan error, 1)
-	go func() {
-
-		_, qErr := pool.QueryBatch(context.Background(), &BatchRequest{
-			Addr:     srv.Addr(),
-			Commands: []string{"!gas1"},
-		})
-
-		done <- qErr
-	}()
-
-	time.Sleep(20 * time.Millisecond)
+	// Reserve the only slot before starting the waiter. A sleep can let the
+	// waiter dial first, turning its timeout into a second broken connection.
+	held, _, err := pool.acquire(t.Context(), poolKey{addr: srv.Addr()}, srv.Addr(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Second caller with short context cancels while waiting for the occupied slot.
 	waitCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
@@ -291,8 +283,9 @@ func TestPoolWaitCancelAndBrokenDiscard(t *testing.T) {
 		t.Fatalf("waiter err = %v, want context.DeadlineExceeded", err)
 	}
 
-	if firstErr := <-done; firstErr != nil {
-		t.Fatalf("first query failed: %v", firstErr)
+	pool.release(held)
+	if errorEvicts.Load() != 0 {
+		t.Fatal("the canceled waiter evicted a connection")
 	}
 
 	// Inject mid-payload drop to verify broken connection is discarded and next call redials cleanly.
