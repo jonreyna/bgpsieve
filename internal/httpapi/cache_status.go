@@ -126,6 +126,10 @@ func CacheKey(req *bgpsieve.ExpandRequest) string {
 		strings.Join(stoplist, ","),
 	)
 
+	if req.TrackRoots {
+		second.WriteString("|roots")
+	}
+
 	sum := sha256.Sum256([]byte(second.String()))
 	return hex.EncodeToString(sum[:16])
 }

@@ -13,6 +13,9 @@ type ExpandRequest struct {
 	// Objects is the list of IRR objects (AS-SETs, ROUTE-SETs, SOURCE::OBJECT,
 	// ASNs, CIDR prefixes, or RPSL prefix ranges) to expand.
 	Objects []string
+	// TrackRoots records separately whether each requested object supplied
+	// a usable route or autonomous system, even when objects overlap.
+	TrackRoots bool
 	// Stoplist lists case-insensitive AS-SETs or ASNs to skip (EXCEPT).
 	Stoplist []string
 	// AddressFamily selects IPv4, IPv6, or Mixed expansion.

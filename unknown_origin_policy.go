@@ -27,3 +27,12 @@ func (policy UnknownOriginPolicy) IsValid() bool {
 		return false
 	}
 }
+
+func (policy UnknownOriginPolicy) effective() UnknownOriginPolicy {
+
+	if policy == "" {
+		return UnknownOriginKeep
+	}
+
+	return policy
+}

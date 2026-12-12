@@ -83,6 +83,8 @@ func defaultTransform(ctx context.Context, raw *RawResult, opts *TransformOption
 	}
 
 	if options.RPKIDropInvalid && options.RPKITable != nil {
+		stats.UnknownOriginPolicy = options.UnknownOriginPolicy.effective()
+
 		pruneTreeRPKI(ipv4, origins, options.RPKITable, options.UnknownOriginPolicy, &stats)
 		pruneTreeRPKI(ipv6, origins, options.RPKITable, options.UnknownOriginPolicy, &stats)
 	}

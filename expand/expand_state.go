@@ -15,10 +15,11 @@ import (
 )
 
 type expandState struct {
-	engine    *Engine
-	q         *Query
-	includeV4 bool
-	includeV6 bool
+	engine         *Engine
+	q              *Query
+	includeV4      bool
+	includeV6      bool
+	suppliedPrefix bool
 
 	res                   *RawResult
 	expandedRangePrefixes int
@@ -165,6 +166,7 @@ func (state *expandState) addStaticPrefix(raw string) error {
 		return nil
 	}
 
+	state.suppliedPrefix = true
 	tree.Insert(prefix)
 	state.res.Origins.MarkUnknown(prefix, OriginSourceStatic)
 	return nil
@@ -208,6 +210,7 @@ func (state *expandState) addStaticRange(raw string) error {
 	}
 
 	for _, p := range expanded {
+		state.suppliedPrefix = true
 		tree.Insert(p)
 		state.res.Origins.MarkUnknown(p, OriginSourceStatic)
 	}
@@ -236,6 +239,7 @@ func (state *expandState) addIRRPrefix(tok string, origin asn.ASN, source string
 
 func (state *expandState) recordPrefixOrigin(prefix netip.Prefix, origin asn.ASN, source string) {
 
+	state.suppliedPrefix = true
 	if origin != 0 {
 		state.res.Origins.AddOrigin(prefix, origin, source)
 		return
@@ -944,15 +948,22 @@ func (state *expandState) resolveUnknownOrigins(ctx context.Context) error {
 	}
 
 	for i, resp := range resps {
-		if resp.Code != 'A' {
+		if resp.Code == 'C' || resp.Code == 'D' {
 			continue
+		}
+
+		if resp.Code != 'A' {
+			return resp.Err(cmds[i])
 		}
 
 		var discovered []asn.ASN
 		for _, tok := range resp.Tokens {
-			if a, parseErr := asn.Parse(tok); parseErr == nil && a != 0 {
-				discovered = append(discovered, a)
+			value, parseErr := asn.Parse(tok)
+			if parseErr != nil || value == 0 {
+				return fmt.Errorf("invalid origin reply: %w", irrd.ErrMalformedReply)
 			}
+
+			discovered = append(discovered, value)
 		}
 
 		if len(discovered) > 0 {

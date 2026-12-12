@@ -15,6 +15,8 @@ type ExpansionStats struct {
 	// their origins validated as RPKI Invalid (or were dropped by
 	// [UnknownOriginDrop]).
 	RPKIDroppedInvalid int
+	// UnknownOriginPolicy reports the policy used for pruning, or empty when disabled.
+	UnknownOriginPolicy UnknownOriginPolicy
 	// RPKIValid is the count of retained prefixes with at least one RPKI Valid origin.
 	RPKIValid int
 	// RPKINotFound is the count of retained prefixes with no Valid origin and

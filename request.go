@@ -215,7 +215,7 @@ func (request *Request) ExpandRequest() *ExpandRequest {
 		family = IPv4
 	}
 
-	return &ExpandRequest{
+	return &ExpandRequest{TrackRoots: request.FailOnMissing,
 		Backend:                  request.Backend,
 		Addr:                     request.Addr,
 		Sources:                  request.Sources,
@@ -233,7 +233,7 @@ func (request *Request) ExpandRequest() *ExpandRequest {
 		ParseOptions:             request.ParseOptions,
 		MaxExpandedRangePrefixes: request.MaxExpandedRangePrefixes,
 		MaxASNs:                  request.MaxASNs,
-		UseAQuery:                request.UseAQuery && !request.RPKIDropInvalid,
+		UseAQuery:                request.UseAQuery && !request.RPKIDropInvalid && !request.FailOnMissing,
 		UseServerExclude:         request.UseServerExclude,
 		RequireOrigins:           request.RPKIDropInvalid,
 		ResolveUnknownOrigins:    request.RPKIDropInvalid && request.UnknownOriginPolicy == UnknownOriginLookup,
