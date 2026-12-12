@@ -3,6 +3,7 @@ package irrd
 import (
 	"context"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -26,40 +27,37 @@ func BenchmarkIRRdPipelineVsSequential(b *testing.B) {
 		srv.SetFixture("", cmd, fmt.Sprintf("10.%d.0.0/24", i))
 	}
 
-	// Simulate modest loopback/WAN processing jitter.
-	srv.SetFaults(irrdtest.FaultConfig{PipelineDelay: 200 * time.Microsecond})
-
-	b.Run("Pipelined_Window64", func(b *testing.B) {
-
-		char, dialErr := Dial(context.Background(), srv.Addr(), WithPipelineWindow(64))
-		if dialErr != nil {
-			b.Fatal(dialErr)
+	for _, delay := range []time.Duration{0, 2 * time.Millisecond} {
+		for _, window := range []int{1, 64} {
+			name := fmt.Sprintf("WriteDelay_%s/Window%d", delay, window)
+			b.Run(name, func(b *testing.B) {
+				client, dialErr := Dial(b.Context(), srv.Addr())
+				if dialErr != nil {
+					b.Fatal(dialErr)
+				}
+				defer func() { _ = client.Close() }()
+				// Apply a fixed transport delay to each flush, never to individual
+				// command handling on the fixture server.
+				if delay > 0 {
+					client.pipeline.bw.Reset(delayedWriter{client.conn, delay})
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, queryErr := client.pipeline.ExecuteWithWindow(context.Background(), commands, window); queryErr != nil {
+						b.Fatal(queryErr)
+					}
+				}
+			})
 		}
+	}
+}
 
-		defer func() { _ = char.Close() }()
+type delayedWriter struct {
+	conn  net.Conn
+	delay time.Duration
+}
 
-		b.ReportAllocs()
-		for b.Loop() {
-			if _, qErr := char.QueryBatch(context.Background(), &BatchRequest{Commands: commands}); qErr != nil {
-				b.Fatal(qErr)
-			}
-		}
-	})
-
-	b.Run("Sequential_Window1", func(b *testing.B) {
-
-		chVal, dialErr := Dial(context.Background(), srv.Addr(), WithSequential(true))
-		if dialErr != nil {
-			b.Fatal(dialErr)
-		}
-
-		defer func() { _ = chVal.Close() }()
-
-		b.ReportAllocs()
-		for b.Loop() {
-			if _, qErr := chVal.QueryBatch(context.Background(), &BatchRequest{Commands: commands}); qErr != nil {
-				b.Fatal(qErr)
-			}
-		}
-	})
+func (writer delayedWriter) Write(payload []byte) (int, error) {
+	time.Sleep(writer.delay)
+	return writer.conn.Write(payload)
 }

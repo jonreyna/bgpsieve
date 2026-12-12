@@ -1,19 +1,17 @@
 package rpki
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jonreyna/bgpsieve/asn"
-
-	"github.com/jonreyna/bgpsieve/internal/ctxfile"
 )
 
 // LoadFile opens path, parses validator VRP JSON (rpki-client -j, Routinator
@@ -23,11 +21,23 @@ import (
 func LoadFile(ctx context.Context, path string, opts *LoadOptions) (*Table, error) {
 
 	options := normalizeLoadOptions(opts)
-	data, info, err := ctxfile.ReadFile(ctx, path, options.MaxBytes, nil)
-	if err != nil {
-		return nil, fmt.Errorf("read VRP file %q: %w", path, err)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
+	file, err := os.Open(path) //nolint:gosec // Operators supply the local validator file.
+	if err != nil {
+		return nil, fmt.Errorf("open validator export: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = file.Close() }) //nolint:errcheck,gosec // Interrupt reads.
+	defer func() {
+		if stop() {
+			_ = file.Close() //nolint:errcheck,gosec // Read-only file.
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat validator export: %w", err)
+	}
 	if options.Source == "" {
 		options.Source = path
 	}
@@ -36,7 +46,11 @@ func LoadFile(ctx context.Context, path string, opts *LoadOptions) (*Table, erro
 		options.FallbackTimestamp = info.ModTime().UTC()
 	}
 
-	return LoadJSON(bytes.NewReader(data), &options)
+	table, err := LoadJSON(file, &options)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return table, err
 }
 
 // LoadJSON parses validator VRP JSON from r into an immutable [*Table].
@@ -49,53 +63,26 @@ func LoadJSON(r io.Reader, opts *LoadOptions) (*Table, error) {
 
 	options := normalizeLoadOptions(opts)
 
-	rawBytes, err := io.ReadAll(io.LimitReader(r, options.MaxBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read VRP payload: %w", err)
-	}
-
-	if int64(len(rawBytes)) > options.MaxBytes {
+	limited := &io.LimitedReader{R: r, N: options.MaxBytes + 1}
+	doc, err := readDocument(json.NewDecoder(limited), options.MaxVRPs)
+	if limited.N == 0 {
 		return nil, fmt.Errorf("%w: VRP payload exceeds %d bytes", ErrPayloadTooLarge, options.MaxBytes)
 	}
-
-	var doc rawVRPDocument
-	if err := json.Unmarshal(rawBytes, &doc); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidVRP, err)
 	}
-
-	if doc.ROAs == nil {
-		return nil, fmt.Errorf("%w: missing \"roas\" array", ErrInvalidVRP)
+	if len(doc.records) == 0 {
+		return nil, fmt.Errorf("%w: no valid VRPs among %d entries", ErrInvalidVRP, doc.malformed)
 	}
-
-	if len(doc.ROAs) > options.MaxVRPs {
-		return nil, fmt.Errorf("%w: %d entries exceeds limit %d", ErrTooManyVRPs, len(doc.ROAs), options.MaxVRPs)
-	}
-
-	vrps := make([]VRP, 0, len(doc.ROAs))
-	malformed := 0
-	for _, entry := range doc.ROAs {
-		value, ok := decodeROAEntry(entry)
-		if !ok {
-			malformed++
-			continue
-		}
-
-		vrps = append(vrps, value)
-	}
-
-	if len(vrps) == 0 {
-		return nil, fmt.Errorf("%w: no valid VRPs among %d entries", ErrInvalidVRP, len(doc.ROAs))
-	}
-
 	meta := Metadata{
-		GeneratedAt: parseDocumentTimestamp(doc.Metadata),
+		GeneratedAt: parseDocumentTimestamp(doc.metadata),
 		ModifiedAt:  options.FallbackTimestamp.UTC(),
 		LoadedAt:    options.Now().UTC(),
 		Source:      options.Source,
-		Malformed:   malformed,
+		Malformed:   doc.malformed,
 	}
 
-	table := NewTable(vrps, &meta)
+	table := indexRecords(doc.records, &meta)
 	if options.MaxAge > 0 {
 		if err := table.CheckFreshness(options.Now().UTC(), options.MaxAge); err != nil {
 			return nil, err

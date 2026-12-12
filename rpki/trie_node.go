@@ -2,5 +2,6 @@ package rpki
 
 type trieNode struct {
 	child [2]*trieNode
-	vrps  []VRP
+	// Identical prefixes are adjacent in the canonical record slice.
+	first, end int
 }

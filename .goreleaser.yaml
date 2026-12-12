@@ -61,7 +61,7 @@ archives:
 nfpms:
   - id: bgpsieve
     package_name: bgpsieve
-    builds:
+    ids:
       - bgpsieve
     homepage: https://bgpsieve.jonreyna.dev
     maintainer: Jon Reyna <jon@jonreyna.dev>
@@ -92,7 +92,7 @@ nfpms:
 
   - id: bgpsieved
     package_name: bgpsieved
-    builds:
+    ids:
       - bgpsieved
     homepage: https://bgpsieve.jonreyna.dev
     maintainer: Jon Reyna <jon@jonreyna.dev>

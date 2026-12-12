@@ -13,6 +13,12 @@ import (
 
 func BenchmarkFormatVendors10kPrefixes(b *testing.B) {
 
+	b.Run("Emitted10000", func(b *testing.B) { benchmarkVendors(b, 10000) })
+	b.Run("Compressed5", func(b *testing.B) { benchmarkVendors(b, 5) })
+}
+
+func benchmarkVendors(b *testing.B, expected int) {
+	b.Helper()
 	tree := radix.NewTree(false)
 	for i := range 10000 {
 		hi := byte(i >> 8)
@@ -21,7 +27,12 @@ func BenchmarkFormatVendors10kPrefixes(b *testing.B) {
 		tree.Insert(netip.PrefixFrom(addr, 24))
 	}
 
-	tree.Aggregate()
+	if expected != 10000 {
+		tree.Aggregate()
+	}
+	if tree.Len() != expected {
+		b.Fatalf("rendering %d entries, want %d", tree.Len(), expected)
+	}
 	res := &format.Result{V4: tree}
 	reg := format.DefaultRegistry()
 
