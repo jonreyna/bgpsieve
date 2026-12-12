@@ -5,9 +5,9 @@ import (
 )
 
 type endpointGenerateRequest struct {
-	request         bgpsieve.Request
-	rpkiRevision    uint64
-	accept          string
-	ifNoneMatch     string
-	publicCacheable bool
+	request             bgpsieve.Request
+	rpkiRevision        uint64
+	accept              string
+	method, ifNoneMatch string
+	publicCacheable     bool
 }

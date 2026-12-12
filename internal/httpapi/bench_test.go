@@ -104,7 +104,7 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 		}
 	})
 
-	b.Run("cache_hit_etag_304", func(b *testing.B) {
+	b.Run("cache_hit_etag_412", func(b *testing.B) {
 
 		httpHandler := newBenchHandler(10 * time.Minute)
 
@@ -124,8 +124,8 @@ func BenchmarkHTTPGenerate(b *testing.B) {
 			req.Header.Set("If-None-Match", etag)
 			rec := httptest.NewRecorder()
 			httpHandler.ServeHTTP(rec, req)
-			if rec.Code != http.StatusNotModified {
-				b.Fatalf("status = %d, want 304", rec.Code)
+			if rec.Code != http.StatusPreconditionFailed {
+				b.Fatalf("status = %d, want 412", rec.Code)
 			}
 		}
 	})

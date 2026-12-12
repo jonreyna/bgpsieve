@@ -157,7 +157,7 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 		}
 	}
 
-	// 2. POST /v1/generate (text/plain streaming + ETag + 304 Not Modified).
+	// 2. POST /v1/generate (text/plain streaming + ETag + 412 Precondition Failed).
 	genPayload := `{"vendor":"juniper","generation":"eacl","name":"eltel/spec","objects":["AS-ELTEL"],"aggregate":true}`
 	req1, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/generate", strings.NewReader(genPayload))
 	req1.Header.Set("Content-Type", "application/json")
@@ -181,12 +181,12 @@ func TestHTTPDaemonBinaryHermeticIntegration(t *testing.T) {
 	req2.Header.Set("If-None-Match", etag)
 	resp2, err := client.Do(req2)
 	if err != nil {
-		t.Fatalf("second POST /v1/generate (304): %v", err)
+		t.Fatalf("second POST /v1/generate (412): %v", err)
 	}
 
 	_ = resp2.Body.Close()
-	if resp2.StatusCode != http.StatusNotModified || resp2.Header.Get("X-Cache") != "HIT" {
-		t.Fatalf("304 check failed: code=%d cache=%q", resp2.StatusCode, resp2.Header.Get("X-Cache"))
+	if resp2.StatusCode != http.StatusPreconditionFailed || resp2.Header.Get("X-Cache") != "HIT" {
+		t.Fatalf("412 check failed: code=%d cache=%q", resp2.StatusCode, resp2.Header.Get("X-Cache"))
 	}
 
 	// 3. Internal /metrics exposes bgpsieve_requests_total & bgpsieve_irrd_queries_total.

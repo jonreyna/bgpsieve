@@ -314,10 +314,10 @@ func buildEndpointRequest(
 	}
 
 	return &endpointGenerateRequest{
-		request:         req,
-		rpkiRevision:    rpkiRev,
-		accept:          request.Header.Get("Accept"),
-		ifNoneMatch:     request.Header.Get("If-None-Match"),
+		request:      req,
+		rpkiRevision: rpkiRev,
+		accept:       request.Header.Get("Accept"),
+		method:       request.Method, ifNoneMatch: strings.Join(request.Header.Values("If-None-Match"), ","),
 		publicCacheable: request.Method == http.MethodGet,
 	}, nil
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-kit/kit/endpoint"
@@ -184,21 +186,6 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 		}
 
 		etag := computeRequestETag(rev, greq.rpkiRevision, &greq.request, greq.accept)
-		if etagMatches(greq.ifNoneMatch, etag) {
-			if tel != nil {
-				tel.cacheStatus = info.status.HeaderValue()
-			}
-
-			return &endpointGenerateResponse{
-				request:         greq.request,
-				accept:          greq.accept,
-				etag:            etag,
-				cacheStatus:     info.status,
-				notModified:     true,
-				publicCacheable: greq.publicCacheable,
-			}, nil
-		}
-
 		res, err := xform.Transform(ctx, raw, greq.request.TransformOptions())
 		if err != nil {
 			return nil, err
@@ -216,7 +203,16 @@ func makeGenerateEndpoint(exp bgpsieve.Expander, xform bgpsieve.Transformer) end
 			tel.irrdQueries = res.Stats.IRRdQueries
 		}
 
-		return &endpointGenerateResponse{
+		status := 0
+		if etagMatches(greq.ifNoneMatch, etag) {
+			status = http.StatusNotModified
+			if greq.method == http.MethodPost {
+				status = http.StatusPreconditionFailed
+			}
+		}
+
+		return &endpointGenerateResponse{conditionalStatus: status,
+
 			request:         greq.request,
 			result:          res,
 			accept:          greq.accept,
@@ -240,8 +236,8 @@ func extractVendorGen(req any) (string, string) {
 func classifyEndpointStatus(resp any, err error) string {
 
 	if err == nil {
-		if gresp, ok := resp.(*endpointGenerateResponse); ok && gresp != nil && gresp.notModified {
-			return "304"
+		if gresp, ok := resp.(*endpointGenerateResponse); ok && gresp != nil && gresp.conditionalStatus != 0 {
+			return strconv.Itoa(gresp.conditionalStatus)
 		}
 
 		return "200"

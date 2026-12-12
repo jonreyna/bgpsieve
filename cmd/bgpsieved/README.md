@@ -28,10 +28,10 @@ sequenceDiagram
         IRRd-->>ExpMW: Raw prefixes/ASNs stored in RawCache
         ExpMW-->>EP: *RawResult (X-Cache: MISS or STALE on upstream failure)
     end
-    alt If-None-Match matches ETag
-        EP-->>OTelHTTP: 304 Not Modified (skips Transform & Render)
-    else Render required
-        EP->>Core: Transform(Tree.Clone + Refine/Aggregate/MaxPrefixes)
+    EP->>Core: Transform, check missing inputs, enforce render limits
+    alt If-None-Match matches ETag after successful generation
+        EP-->>OTelHTTP: 304 for GET or HEAD, 412 for POST
+    else Return body
         OTelHTTP->>Core: Stream via pooled 32 KiB bufio.Writer (text/plain) or JSON envelope
     end
     OTelHTTP-->>Client: Response + ETag + X-Cache + finalize RED metrics & wide Info log
@@ -122,13 +122,15 @@ curl -sS -X POST http://localhost:8080/v1/generate/batch \
   }'
 ```
 
-### Conditional Caching (`If-None-Match` → `304`) & Fresh Bypass (`Cache-Control: no-cache`)
+### Conditional requests and forced refresh
+
+A matching `If-None-Match` (including `*`) returns 304 for GET or HEAD and 412 for POST to `/v1/generate`. Missing required objects still return 404 and limit errors still return 422. A condition never suppresses these errors.
 
 ```bash
-# Capture ETag on first GET
+# Capture the entity tag with HEAD
 ETAG=$(curl -sSI http://localhost:8080/v1/prefix-lists/cisco/AS20597 | awk -F': ' '/^[Ee][Tt]ag:/ {gsub(/\r/,"",$2); print $2}')
 
-# Short-circuit with 304 Not Modified (skips Transform & Render)
+# A match returns 304 without a body after validation and size checks.
 curl -i -H "If-None-Match: ${ETAG}" http://localhost:8080/v1/prefix-lists/cisco/AS20597
 
 # Force fresh upstream IRRd lookup (subject to stricter per-IP no-cache rate limit)
