@@ -247,23 +247,22 @@ func readAResponse(
 		}
 	}
 
-	declaredLen, err := strconv.ParseInt(lenStr, 10, 64)
-	if err != nil || declaredLen < 0 {
+	payloadLen, err := strconv.Atoi(lenStr)
+	if err != nil || payloadLen < 0 {
 		return Response{}, fmt.Errorf("%w: invalid length %q in A reply", ErrMalformedReply, lenStr)
 	}
 
-	if declaredLen > int64(maxPayloadBytes) {
+	if payloadLen > maxPayloadBytes {
 		return Response{}, fmt.Errorf(
-			"%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, declaredLen, maxPayloadBytes,
+			"%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, payloadLen, maxPayloadBytes,
 		)
 	}
 
-	payloadLen := int(declaredLen)
 	if limitErr := charge(&budget.bytes, payloadLen, maxBytes, "payload bytes"); limitErr != nil {
 		return Response{}, limitErr
 	}
 
-	tokens, err := readTokens(ctx, reader, declaredLen, budget)
+	tokens, err := readTokens(ctx, reader, int64(payloadLen), budget)
 	if err != nil {
 		return Response{}, err
 	}
