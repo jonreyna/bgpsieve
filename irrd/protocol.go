@@ -233,29 +233,47 @@ func readBounded(ctx context.Context, reader *bufio.Reader, maxPayloadBytes int,
 	}
 }
 
-func readAResponse(
-	ctx context.Context, reader *bufio.Reader, lenStr string, maxPayloadBytes int, budget *workBudget,
-) (Response, error) {
+func parseAReplyLength(lenStr string, maxPayloadBytes int) (int, error) {
 
 	if lenStr == "" {
-		return Response{}, fmt.Errorf("%w: missing length in A reply", ErrMalformedReply)
+		return 0, fmt.Errorf("%w: missing length in A reply", ErrMalformedReply)
 	}
 
 	for i := range len(lenStr) {
 		if lenStr[i] < '0' || lenStr[i] > '9' {
-			return Response{}, fmt.Errorf("%w: non-numeric length %q in A reply", ErrMalformedReply, lenStr)
+			return 0, fmt.Errorf("%w: non-numeric length %q in A reply", ErrMalformedReply, lenStr)
 		}
 	}
 
 	payloadLen, err := strconv.Atoi(lenStr)
-	if err != nil || payloadLen < 0 {
-		return Response{}, fmt.Errorf("%w: invalid length %q in A reply", ErrMalformedReply, lenStr)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) {
+			if declaredLen, parseErr := strconv.ParseInt(lenStr, 10, 64); parseErr == nil {
+				return 0, fmt.Errorf(
+					"%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, declaredLen, maxPayloadBytes,
+				)
+			}
+		}
+
+		return 0, fmt.Errorf("%w: invalid length %q in A reply", ErrMalformedReply, lenStr)
 	}
 
 	if payloadLen > maxPayloadBytes {
-		return Response{}, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: declared %d bytes exceeds limit %d", ErrPayloadTooLarge, payloadLen, maxPayloadBytes,
 		)
+	}
+
+	return payloadLen, nil
+}
+
+func readAResponse(
+	ctx context.Context, reader *bufio.Reader, lenStr string, maxPayloadBytes int, budget *workBudget,
+) (Response, error) {
+
+	payloadLen, err := parseAReplyLength(lenStr, maxPayloadBytes)
+	if err != nil {
+		return Response{}, err
 	}
 
 	if limitErr := charge(&budget.bytes, payloadLen, maxBytes, "payload bytes"); limitErr != nil {
